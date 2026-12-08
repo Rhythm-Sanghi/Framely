@@ -1855,4 +1855,51 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     guards.assertClean();
   });
+
+  test('Test 32: Pre-rendered homepage HTML has readable content, aligned versions, docs, and CI workflow', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Raw HTTP response contains semantic readable homepage content before JS executes
+    const htmlRes = await page.request.get('/');
+    expect(htmlRes.status()).toBe(200);
+    const html = await htmlRes.text();
+    expect(html).toContain('<h1');
+    expect(html).toContain('Record &amp; polish product demos right in your browser.');
+    expect(html).toContain('<noscript>');
+
+    // 2. React mounts cleanly without errors on top of pre-rendered content
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: /Try Interactive Demo/i })).toBeVisible();
+
+    // 3. Version parity across package.json, extension, diagnostics, and error boundary
+    const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));
+    const extManifest = JSON.parse(
+      await fs.readFile(path.resolve('extension', 'manifest.json'), 'utf8')
+    );
+    const extContent = await fs.readFile(path.resolve('extension', 'content.js'), 'utf8');
+    const diagSrc = await fs.readFile(
+      path.resolve('src', 'components', 'common', 'DiagnosticsModal.tsx'),
+      'utf8'
+    );
+    const errSrc = await fs.readFile(
+      path.resolve('src', 'components', 'common', 'StudioErrorBoundary.tsx'),
+      'utf8'
+    );
+
+    expect(extManifest.version).toBe(pkg.version);
+    expect(extContent).toContain(`version: '${pkg.version}'`);
+    expect(diagSrc).not.toContain('Framely V4.0');
+    expect(errSrc).not.toContain('Framely V5.0');
+
+    // 4. README Known Limitations + CI workflow present
+    const readme = await fs.readFile(path.resolve('README.md'), 'utf8');
+    expect(readme).toContain('## Known Limitations');
+    const ciYml = await fs.readFile(path.resolve('.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ciYml).toContain('npm run typecheck');
+    expect(ciYml).toContain('npm run test:e2e');
+
+    guards.assertClean();
+  });
 });
