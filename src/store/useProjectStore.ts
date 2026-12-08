@@ -1,0 +1,1249 @@
+import { create } from 'zustand';
+import { temporal } from 'zundo';
+import { getClipDurationMs } from '../engine/compositor/timelineMath';
+import {
+  DEFAULT_LOWER_THIRD,
+  DEFAULT_RETENTION_BAR,
+  ensureProjectDefaults,
+  type AnnotationSegment,
+  type AudioConfig,
+  type BrandWatermarkConfig,
+  type CanvasStyle,
+  type CaptionConfig,
+  type ChapterMarker,
+  type Clip,
+  type ClipTransition,
+  type InspectorTab,
+  type LayoutSegment,
+  type LowerThirdConfig,
+  type MusicTrackConfig,
+  type PlaybackSpeed,
+  type Project,
+  type RetentionBarConfig,
+  type SilenceRegion,
+  type TitleCardSegment,
+  type TranscriptWord,
+  type VoiceoverClip,
+  type WebcamConfig,
+  type ZoomSegment,
+} from '../types/project';
+import {
+  DEFAULT_CURSOR_CONFIG,
+  DEFAULT_KEYSTROKE_HUD_CONFIG,
+  type CursorConfig,
+  type KeystrokeHudConfig,
+  type TelemetryTrack,
+} from '../types/telemetry';
+import { saveProject } from '../db/database';
+
+export type AppView = 'landing' | 'recording-setup' | 'recording' | 'editor';
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  type: 'info' | 'success' | 'error';
+}
+
+interface EditableProjectState {
+  project: Project | null;
+}
+
+interface UIAndPlaybackState {
+  view: AppView;
+  currentTimeMs: number;
+  isPlaying: boolean;
+  selectedClipId: string | null;
+  selectedZoomId: string | null;
+  selectedLayoutId: string | null;
+  selectedAnnotationId: string | null;
+  selectedTitleCardId: string | null;
+  selectedCanvasItem: 'webcam' | 'lower-third' | null;
+  activeInspectorTab: InspectorTab;
+  timelineZoom: number; // pixels per second (20..240)
+  detectedSilences: SilenceRegion[];
+  waveformPeaks: number[];
+  isExportModalOpen: boolean;
+  isShortcutsModalOpen: boolean;
+  isExtensionModalOpen: boolean;
+  isCommandPaletteOpen: boolean;
+  isThumbnailModalOpen: boolean;
+  isCroppingSource: boolean;
+  saveStatus: 'idle' | 'saving' | 'saved';
+  lastSavedAt: number | null;
+  toasts: ToastMessage[];
+}
+
+interface ProjectActions {
+  setView: (view: AppView) => void;
+  setProject: (project: Project | null) => void;
+  replaceProjectAtomic: (nextProject: Project) => void;
+  updateTitle: (title: string) => void;
+  updateCanvasStyle: (partial: Partial<CanvasStyle>) => void;
+  updateWebcamConfig: (partial: Partial<WebcamConfig>) => void;
+  updateAudioConfig: (partial: Partial<AudioConfig>) => void;
+  updateCursorConfig: (partial: Partial<CursorConfig>) => void;
+  updateKeystrokeHudConfig: (partial: Partial<KeystrokeHudConfig>) => void;
+  updateCaptionConfig: (partial: Partial<CaptionConfig>) => void;
+  updateMusicTrack: (partial: Partial<MusicTrackConfig>) => void;
+  updateBrandWatermark: (partial: Partial<BrandWatermarkConfig>) => void;
+
+  // Playback & UI
+  setCurrentTimeMs: (ms: number) => void;
+  setIsPlaying: (playing: boolean) => void;
+  togglePlay: () => void;
+  setSelectedClipId: (id: string | null) => void;
+  setSelectedZoomId: (id: string | null) => void;
+  setSelectedLayoutId: (id: string | null) => void;
+  setSelectedAnnotationId: (id: string | null) => void;
+  setSelectedTitleCardId: (id: string | null) => void;
+  setSelectedCanvasItem: (item: 'webcam' | 'lower-third' | null) => void;
+  setActiveInspectorTab: (tab: InspectorTab) => void;
+  setTimelineZoom: (pxPerSec: number) => void;
+  setDetectedSilences: (silences: SilenceRegion[]) => void;
+  setWaveformPeaks: (peaks: number[]) => void;
+  setExportModalOpen: (open: boolean) => void;
+  setShortcutsModalOpen: (open: boolean) => void;
+  setExtensionModalOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setThumbnailModalOpen: (open: boolean) => void;
+  setIsCroppingSource: (active: boolean) => void;
+  addToast: (message: string, type?: ToastMessage['type']) => void;
+  removeToast: (id: string) => void;
+
+  // Clip timeline mutations
+  splitClipAt: (timelineMs: number) => void;
+  insertFreezeFrameAt: (timelineMs: number, durationMs?: number) => void;
+  deleteClip: (clipId: string) => void;
+  trimClip: (clipId: string, sourceStartMs: number, sourceEndMs: number) => void;
+  setClipSpeed: (clipId: string, speed: PlaybackSpeed) => void;
+  setClipTransition: (clipId: string, transition: ClipTransition) => void;
+  appendClip: (clip: Omit<Clip, 'id'>) => void;
+  removeSilenceRegions: (silences: SilenceRegion[]) => void;
+  removeTimelineRanges: (ranges: { startTimeMs: number; endTimeMs: number }[]) => void;
+
+  // Zoom keyframe mutations
+  addZoomSegment: (segment: Omit<ZoomSegment, 'id'>) => string;
+  updateZoomSegment: (id: string, partial: Partial<ZoomSegment>) => void;
+  deleteZoomSegment: (id: string) => void;
+  setZoomSegments: (segments: ZoomSegment[]) => void;
+
+  // Telemetry & Transcript
+  setTelemetry: (telemetry: TelemetryTrack) => void;
+  setTranscript: (words: TranscriptWord[]) => void;
+  updateTranscriptWord: (id: string, partial: Partial<TranscriptWord>) => void;
+  deleteTranscriptWordsAndCut: (wordIds: string[]) => void;
+
+  // Scene Layout Track
+  addLayoutSegment: (segment: Omit<LayoutSegment, 'id'>) => string;
+  updateLayoutSegment: (id: string, partial: Partial<LayoutSegment>) => void;
+  deleteLayoutSegment: (id: string) => void;
+
+  // Overlays / Annotations Track
+  addAnnotation: (ann: Omit<AnnotationSegment, 'id'>) => string;
+  updateAnnotation: (id: string, partial: Partial<AnnotationSegment>) => void;
+  deleteAnnotation: (id: string) => void;
+
+  // Title Cards
+  addTitleCard: (card: Omit<TitleCardSegment, 'id'>) => string;
+  updateTitleCard: (id: string, partial: Partial<TitleCardSegment>) => void;
+  deleteTitleCard: (id: string) => void;
+
+  // Voiceover
+  addVoiceoverClip: (clip: Omit<VoiceoverClip, 'id'>) => string;
+  deleteVoiceoverClip: (id: string) => void;
+
+  // Retention Progress Bar, Chapters & Lower-Third
+  updateRetentionBar: (partial: Partial<RetentionBarConfig>) => void;
+  updateLowerThird: (partial: Partial<LowerThirdConfig>) => void;
+  addChapter: (timeMs: number, title?: string) => string;
+  updateChapter: (id: string, partial: Partial<ChapterMarker>) => void;
+  deleteChapter: (id: string) => void;
+}
+
+export type ProjectStore = EditableProjectState & UIAndPlaybackState & ProjectActions;
+
+let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+function schedulePersist(project: Project | null) {
+  if (!project) return;
+  queueMicrotask(() => {
+    useProjectStore.setState({ saveStatus: 'saving' });
+  });
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = setTimeout(() => {
+    void saveProject(project)
+      .then(() => {
+        useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
+      })
+      .catch(() => {
+        useProjectStore.setState({ saveStatus: 'idle' });
+      });
+  }, 350);
+}
+
+export function getEditedDurationMs(clips: Clip[]): number {
+  return clips.reduce((acc, clip) => acc + getClipDurationMs(clip), 0);
+}
+
+function createId(prefix: string): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function cutRangesFromClips(
+  clips: Clip[],
+  ranges: { startTimeMs: number; endTimeMs: number }[]
+): Clip[] {
+  const sorted = [...ranges]
+    .filter((r) => r.endTimeMs > r.startTimeMs)
+    .sort((a, b) => a.startTimeMs - b.startTimeMs);
+  if (sorted.length === 0) return clips;
+
+  let timelineCursor = 0;
+  const nextClips: Clip[] = [];
+
+  for (const clip of clips) {
+    const clipDuration = getClipDurationMs(clip);
+    const clipStart = timelineCursor;
+    const clipEnd = clipStart + clipDuration;
+
+    if (clip.isFreeze) {
+      let remaining = clipDuration;
+      for (const r of sorted) {
+        if (r.endTimeMs <= clipStart || r.startTimeMs >= clipEnd) continue;
+        remaining -= Math.min(r.endTimeMs, clipEnd) - Math.max(r.startTimeMs, clipStart);
+      }
+      if (remaining > 180) {
+        nextClips.push({ ...clip, freezeDurationMs: Math.round(remaining) });
+      }
+      timelineCursor = clipEnd;
+      continue;
+    }
+
+    let localStart = clipStart;
+    for (const r of sorted) {
+      if (r.endTimeMs <= localStart || r.startTimeMs >= clipEnd) continue;
+      const cutStart = Math.max(r.startTimeMs, localStart);
+      const cutEnd = Math.min(r.endTimeMs, clipEnd);
+
+      if (cutStart - localStart > 120) {
+        const segSourceStart = clip.sourceStartMs + (localStart - clipStart) * clip.speed;
+        const segSourceEnd = clip.sourceStartMs + (cutStart - clipStart) * clip.speed;
+        nextClips.push({
+          id: createId('clip'),
+          sourceBlobId: clip.sourceBlobId,
+          sourceStartMs: Math.round(segSourceStart),
+          sourceEndMs: Math.round(segSourceEnd),
+          speed: clip.speed,
+          transition: clip.transition,
+        });
+      }
+      localStart = cutEnd;
+    }
+
+    if (clipEnd - localStart > 120) {
+      const segSourceStart = clip.sourceStartMs + (localStart - clipStart) * clip.speed;
+      nextClips.push({
+        id: createId('clip'),
+        sourceBlobId: clip.sourceBlobId,
+        sourceStartMs: Math.round(segSourceStart),
+        sourceEndMs: clip.sourceEndMs,
+        speed: clip.speed,
+        transition: clip.transition,
+      });
+    }
+
+    timelineCursor = clipEnd;
+  }
+
+  return nextClips.length > 0 ? nextClips : clips;
+}
+
+export const useProjectStore = create<ProjectStore>()(
+  temporal(
+    (set, get) => ({
+      project: null,
+      view: 'landing',
+      currentTimeMs: 0,
+      isPlaying: false,
+      selectedClipId: null,
+      selectedZoomId: null,
+      selectedLayoutId: null,
+      selectedAnnotationId: null,
+      selectedTitleCardId: null,
+      selectedCanvasItem: null,
+      activeInspectorTab: 'background',
+      timelineZoom: 80,
+      detectedSilences: [],
+      waveformPeaks: [],
+      isExportModalOpen: false,
+      isShortcutsModalOpen: false,
+      isExtensionModalOpen: false,
+      isCommandPaletteOpen: false,
+      isThumbnailModalOpen: false,
+      isCroppingSource: false,
+      saveStatus: 'saved',
+      lastSavedAt: null,
+      toasts: [],
+
+      setView: (view) => set({ view }),
+
+      setProject: (rawProject) => {
+        const project = rawProject ? ensureProjectDefaults(rawProject) : null;
+        set({
+          project,
+          currentTimeMs: 0,
+          isPlaying: false,
+          selectedClipId: project?.clips[0]?.id ?? null,
+          selectedZoomId: null,
+          selectedLayoutId: null,
+          selectedAnnotationId: null,
+          selectedTitleCardId: null,
+          detectedSilences: [],
+          waveformPeaks: [],
+          isCroppingSource: false,
+        });
+      },
+
+      replaceProjectAtomic: (nextProject) =>
+        set((state) => {
+          const updated = { ...nextProject, updatedAt: Date.now() };
+          schedulePersist(updated);
+          const newTotal = getEditedDurationMs(updated.clips);
+          return {
+            project: updated,
+            selectedClipId: updated.clips[0]?.id ?? null,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+            detectedSilences: [],
+          };
+        }),
+
+      updateTitle: (title) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated = { ...state.project, title, updatedAt: Date.now() };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateCanvasStyle: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            canvasStyle: { ...state.project.canvasStyle, ...partial },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateWebcamConfig: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            webcamConfig: { ...state.project.webcamConfig, ...partial },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateAudioConfig: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            audioConfig: { ...state.project.audioConfig, ...partial },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateCursorConfig: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            cursorConfig: {
+              ...DEFAULT_CURSOR_CONFIG,
+              ...state.project.cursorConfig,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateKeystrokeHudConfig: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            keystrokeHudConfig: {
+              ...DEFAULT_KEYSTROKE_HUD_CONFIG,
+              ...state.project.keystrokeHudConfig,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateCaptionConfig: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            captionConfig: {
+              enabled: true,
+              preset: 'creator-pop',
+              fontSize: 32,
+              verticalPosition: 82,
+              maxWordsPerLine: 4,
+              textColor: '#ffffff',
+              highlightColor: '#6366f1',
+              ...state.project.captionConfig,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateMusicTrack: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            musicTrack: {
+              enabled: false,
+              sourceType: 'synth',
+              synthPreset: 'lofi-chill',
+              title: 'Lo-Fi Ambient Bed',
+              volume: 0.22,
+              autoDuck: true,
+              ...state.project.musicTrack,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateBrandWatermark: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            brandWatermark: {
+              enabled: false,
+              corner: 'top-right',
+              sizePx: 44,
+              opacity: 0.85,
+              ...state.project.brandWatermark,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setCurrentTimeMs: (ms) => {
+        const project = get().project;
+        const maxMs = project ? getEditedDurationMs(project.clips) : 0;
+        const clamped = Math.max(0, Math.min(ms, maxMs));
+        set({ currentTimeMs: clamped });
+      },
+
+      setIsPlaying: (isPlaying) => set({ isPlaying }),
+      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying })),
+      setSelectedClipId: (selectedClipId) => set({ selectedClipId }),
+      setSelectedZoomId: (selectedZoomId) =>
+        set((state) => ({
+          selectedZoomId,
+          selectedLayoutId: null,
+          selectedAnnotationId: null,
+          selectedTitleCardId: null,
+          selectedCanvasItem: null,
+          activeInspectorTab: selectedZoomId ? 'zoom' : state.activeInspectorTab,
+        })),
+      setSelectedLayoutId: (selectedLayoutId) =>
+        set((state) => ({
+          selectedLayoutId,
+          selectedZoomId: null,
+          selectedAnnotationId: null,
+          selectedTitleCardId: null,
+          selectedCanvasItem: null,
+          activeInspectorTab: selectedLayoutId ? 'camera' : state.activeInspectorTab,
+        })),
+      setSelectedAnnotationId: (selectedAnnotationId) =>
+        set((state) => ({
+          selectedAnnotationId,
+          selectedZoomId: null,
+          selectedLayoutId: null,
+          selectedTitleCardId: null,
+          selectedCanvasItem: null,
+          activeInspectorTab: selectedAnnotationId ? 'overlays' : state.activeInspectorTab,
+        })),
+      setSelectedTitleCardId: (selectedTitleCardId) =>
+        set({
+          selectedTitleCardId,
+          selectedZoomId: null,
+          selectedLayoutId: null,
+          selectedAnnotationId: null,
+          selectedCanvasItem: null,
+        }),
+      setSelectedCanvasItem: (selectedCanvasItem) =>
+        set(
+          selectedCanvasItem
+            ? {
+                selectedCanvasItem,
+                selectedZoomId: null,
+                selectedLayoutId: null,
+                selectedAnnotationId: null,
+                selectedTitleCardId: null,
+              }
+            : { selectedCanvasItem: null }
+        ),
+      setActiveInspectorTab: (activeInspectorTab) => set({ activeInspectorTab }),
+      setTimelineZoom: (timelineZoom) =>
+        set({ timelineZoom: Math.max(20, Math.min(260, timelineZoom)) }),
+      setDetectedSilences: (detectedSilences) => set({ detectedSilences }),
+      setWaveformPeaks: (waveformPeaks) => set({ waveformPeaks }),
+      setExportModalOpen: (isExportModalOpen) => set({ isExportModalOpen }),
+      setShortcutsModalOpen: (isShortcutsModalOpen) => set({ isShortcutsModalOpen }),
+      setExtensionModalOpen: (isExtensionModalOpen) => set({ isExtensionModalOpen }),
+      setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
+      setThumbnailModalOpen: (isThumbnailModalOpen) => set({ isThumbnailModalOpen }),
+      setIsCroppingSource: (isCroppingSource) => set({ isCroppingSource }),
+
+      addToast: (message, type = 'info') => {
+        const id = createId('toast');
+        set((state) => ({ toasts: [...state.toasts, { id, message, type }] }));
+        setTimeout(() => {
+          get().removeToast(id);
+        }, 3500);
+      },
+
+      removeToast: (id) =>
+        set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+      splitClipAt: (timelineMs) =>
+        set((state) => {
+          if (!state.project) return state;
+          let cursor = 0;
+          const nextClips: Clip[] = [];
+          let splitHappened = false;
+
+          for (const clip of state.project.clips) {
+            const clipDuration = getClipDurationMs(clip);
+            const clipEnd = cursor + clipDuration;
+
+            if (!splitHappened && timelineMs > cursor + 150 && timelineMs < clipEnd - 150) {
+              if (clip.isFreeze) {
+                const firstDur = Math.round(timelineMs - cursor);
+                const secondDur = Math.max(200, Math.round(clipDuration - firstDur));
+                nextClips.push({ ...clip, freezeDurationMs: firstDur });
+                nextClips.push({ ...clip, id: createId('clip'), freezeDurationMs: secondDur });
+                splitHappened = true;
+              } else {
+                const offsetSourceMs = (timelineMs - cursor) * clip.speed;
+                const splitSourceMs = Math.round(clip.sourceStartMs + offsetSourceMs);
+                nextClips.push({
+                  ...clip,
+                  sourceEndMs: splitSourceMs,
+                });
+                nextClips.push({
+                  id: createId('clip'),
+                  sourceBlobId: clip.sourceBlobId,
+                  sourceStartMs: splitSourceMs,
+                  sourceEndMs: clip.sourceEndMs,
+                  speed: clip.speed,
+                  transition: clip.transition,
+                });
+                splitHappened = true;
+              }
+            } else {
+              nextClips.push(clip);
+            }
+            cursor = clipEnd;
+          }
+
+          if (!splitHappened) return state;
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      insertFreezeFrameAt: (timelineMs, durationMs = 2000) =>
+        set((state) => {
+          if (!state.project || state.project.clips.length === 0) return state;
+          const safeDur = Math.max(300, Math.round(durationMs));
+          const nextClips: Clip[] = [];
+          let cursor = 0;
+          let inserted = false;
+          let freezeClipId: string | null = null;
+
+          for (let i = 0; i < state.project.clips.length; i++) {
+            const clip = state.project.clips[i];
+            const clipDuration = getClipDurationMs(clip);
+            const clipEnd = cursor + clipDuration;
+            const isLast = i === state.project.clips.length - 1;
+
+            if (!inserted && (timelineMs <= clipEnd + 1 || isLast)) {
+              if (clip.isFreeze) {
+                freezeClipId = clip.id;
+                nextClips.push({
+                  ...clip,
+                  freezeDurationMs: clipDuration + safeDur,
+                });
+              } else {
+                const localOffset = Math.max(0, Math.min(clipDuration, timelineMs - cursor));
+                const splitSourceMs = Math.round(
+                  Math.min(clip.sourceEndMs, clip.sourceStartMs + localOffset * clip.speed)
+                );
+                const freezeClip: Clip = {
+                  id: createId('clip'),
+                  sourceBlobId: clip.sourceBlobId,
+                  sourceStartMs: splitSourceMs,
+                  sourceEndMs: splitSourceMs,
+                  speed: 1,
+                  transition: 'cut',
+                  isFreeze: true,
+                  freezeDurationMs: safeDur,
+                };
+                freezeClipId = freezeClip.id;
+
+                if (localOffset <= 120) {
+                  nextClips.push(freezeClip, clip);
+                } else if (clipDuration - localOffset <= 120) {
+                  nextClips.push(clip, freezeClip);
+                } else {
+                  nextClips.push(
+                    { ...clip, sourceEndMs: splitSourceMs },
+                    freezeClip,
+                    {
+                      id: createId('clip'),
+                      sourceBlobId: clip.sourceBlobId,
+                      sourceStartMs: splitSourceMs,
+                      sourceEndMs: clip.sourceEndMs,
+                      speed: clip.speed,
+                      transition: clip.transition,
+                    }
+                  );
+                }
+              }
+              inserted = true;
+            } else {
+              nextClips.push(clip);
+            }
+            cursor = clipEnd;
+          }
+
+          if (!inserted) return state;
+
+          const shiftRange = <T extends { startTimeMs: number; endTimeMs: number }>(arr: T[]) =>
+            arr.map((seg) => {
+              if (seg.startTimeMs >= timelineMs) {
+                return {
+                  ...seg,
+                  startTimeMs: seg.startTimeMs + safeDur,
+                  endTimeMs: seg.endTimeMs + safeDur,
+                };
+              }
+              if (seg.endTimeMs > timelineMs) {
+                return { ...seg, endTimeMs: seg.endTimeMs + safeDur };
+              }
+              return seg;
+            });
+
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            zoomSegments: shiftRange(state.project.zoomSegments),
+            layoutSegments: state.project.layoutSegments
+              ? shiftRange(state.project.layoutSegments)
+              : undefined,
+            annotations: state.project.annotations
+              ? shiftRange(state.project.annotations)
+              : undefined,
+            titleCards: state.project.titleCards
+              ? shiftRange(state.project.titleCards)
+              : undefined,
+            chapters: state.project.chapters
+              ? state.project.chapters.map((ch) =>
+                  ch.timeMs >= timelineMs ? { ...ch, timeMs: ch.timeMs + safeDur } : ch
+                )
+              : undefined,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedClipId: freezeClipId ?? state.selectedClipId,
+          };
+        }),
+
+      deleteClip: (clipId) =>
+        set((state) => {
+          if (!state.project || state.project.clips.length <= 1) return state;
+          const nextClips = state.project.clips.filter((c) => c.id !== clipId);
+          const newTotal = getEditedDurationMs(nextClips);
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            zoomSegments: state.project.zoomSegments
+              .filter((z) => z.startTimeMs < newTotal)
+              .map((z) => ({ ...z, endTimeMs: Math.min(z.endTimeMs, newTotal) })),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedClipId: nextClips[0]?.id ?? null,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+          };
+        }),
+
+      trimClip: (clipId, sourceStartMs, sourceEndMs) =>
+        set((state) => {
+          if (!state.project) return state;
+          const nextClips = state.project.clips.map((c) => {
+            if (c.id !== clipId) return c;
+            const safeStart = Math.max(0, Math.min(sourceStartMs, sourceEndMs - 200));
+            const maxEnd = c.sourceBlobId ? Math.max(sourceEndMs, safeStart + 200) : state.project!.media.durationMs;
+            const safeEnd = Math.min(maxEnd, Math.max(sourceEndMs, safeStart + 200));
+            return { ...c, sourceStartMs: safeStart, sourceEndMs: safeEnd };
+          });
+          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setClipSpeed: (clipId, speed) =>
+        set((state) => {
+          if (!state.project) return state;
+          const nextClips = state.project.clips.map((c) =>
+            c.id === clipId ? { ...c, speed } : c
+          );
+          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setClipTransition: (clipId, transition) =>
+        set((state) => {
+          if (!state.project) return state;
+          const nextClips = state.project.clips.map((c) =>
+            c.id === clipId ? { ...c, transition } : c
+          );
+          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      appendClip: (clip) =>
+        set((state) => {
+          if (!state.project) return state;
+          const newClip: Clip = { ...clip, id: createId('clip') };
+          const updated: Project = {
+            ...state.project,
+            clips: [...state.project.clips, newClip],
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated, selectedClipId: newClip.id };
+        }),
+
+      removeSilenceRegions: (silences) =>
+        set((state) => {
+          if (!state.project || silences.length === 0) return state;
+          const nextClips = cutRangesFromClips(state.project.clips, silences);
+          const newTotal = getEditedDurationMs(nextClips);
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            detectedSilences: [],
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+            selectedClipId: nextClips[0]?.id ?? null,
+          };
+        }),
+
+      removeTimelineRanges: (ranges) =>
+        set((state) => {
+          if (!state.project || ranges.length === 0) return state;
+          const nextClips = cutRangesFromClips(state.project.clips, ranges);
+          const newTotal = getEditedDurationMs(nextClips);
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+            selectedClipId: nextClips[0]?.id ?? null,
+          };
+        }),
+
+      addZoomSegment: (segment) => {
+        const id = createId('zoom');
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const startTimeMs = Math.max(0, Math.min(segment.startTimeMs, Math.max(0, total - 400)));
+          const endTimeMs = Math.min(total, Math.max(startTimeMs + 400, segment.endTimeMs));
+          const newZoom: ZoomSegment = { ...segment, id, startTimeMs, endTimeMs };
+          const updated: Project = {
+            ...state.project,
+            zoomSegments: [...state.project.zoomSegments, newZoom].sort(
+              (a, b) => a.startTimeMs - b.startTimeMs
+            ),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedZoomId: id,
+            activeInspectorTab: 'zoom',
+          };
+        });
+        return id;
+      },
+
+      updateZoomSegment: (id, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const nextZooms = state.project.zoomSegments
+            .map((z) => {
+              if (z.id !== id) return z;
+              const merged = { ...z, ...partial };
+              const startTimeMs = Math.max(0, Math.min(merged.startTimeMs, total - 250));
+              const endTimeMs = Math.min(total, Math.max(startTimeMs + 250, merged.endTimeMs));
+              return {
+                ...merged,
+                startTimeMs,
+                endTimeMs,
+                scale: Math.max(1.15, Math.min(3.0, merged.scale)),
+                targetX: Math.max(0, Math.min(1, merged.targetX)),
+                targetY: Math.max(0, Math.min(1, merged.targetY)),
+              };
+            })
+            .sort((a, b) => a.startTimeMs - b.startTimeMs);
+
+          const updated: Project = {
+            ...state.project,
+            zoomSegments: nextZooms,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      deleteZoomSegment: (id) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            zoomSegments: state.project.zoomSegments.filter((z) => z.id !== id),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedZoomId: state.selectedZoomId === id ? null : state.selectedZoomId,
+          };
+        }),
+
+      setZoomSegments: (zoomSegments) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            zoomSegments: [...zoomSegments].sort((a, b) => a.startTimeMs - b.startTimeMs),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setTelemetry: (telemetry) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            telemetry,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setTranscript: (transcript) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            transcript,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateTranscriptWord: (id, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const next = (state.project.transcript ?? []).map((w) =>
+            w.id === id ? { ...w, ...partial } : w
+          );
+          const updated: Project = {
+            ...state.project,
+            transcript: next,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      deleteTranscriptWordsAndCut: (wordIds) =>
+        set((state) => {
+          if (!state.project || wordIds.length === 0) return state;
+          const idSet = new Set(wordIds);
+          const words = state.project.transcript ?? [];
+          const ranges = words
+            .filter((w) => idSet.has(w.id) && !w.deleted)
+            .map((w) => ({ startTimeMs: w.startMs, endTimeMs: w.endMs }));
+
+          const nextTranscript = words.map((w) =>
+            idSet.has(w.id) ? { ...w, deleted: true } : w
+          );
+          const nextClips = cutRangesFromClips(state.project.clips, ranges);
+          const newTotal = getEditedDurationMs(nextClips);
+
+          const updated: Project = {
+            ...state.project,
+            transcript: nextTranscript,
+            clips: nextClips,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+          };
+        }),
+
+      addLayoutSegment: (segment) => {
+        const id = createId('layout');
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const startTimeMs = Math.max(0, Math.min(segment.startTimeMs, Math.max(0, total - 300)));
+          const endTimeMs = Math.min(total, Math.max(startTimeMs + 300, segment.endTimeMs));
+          const seg: LayoutSegment = { ...segment, id, startTimeMs, endTimeMs };
+          const updated: Project = {
+            ...state.project,
+            layoutSegments: [...(state.project.layoutSegments ?? []), seg].sort(
+              (a, b) => a.startTimeMs - b.startTimeMs
+            ),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated, selectedLayoutId: id };
+        });
+        return id;
+      },
+
+      updateLayoutSegment: (id, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const next = (state.project.layoutSegments ?? [])
+            .map((l) => {
+              if (l.id !== id) return l;
+              const merged = { ...l, ...partial };
+              const startTimeMs = Math.max(0, Math.min(merged.startTimeMs, total - 200));
+              const endTimeMs = Math.min(total, Math.max(startTimeMs + 200, merged.endTimeMs));
+              return { ...merged, startTimeMs, endTimeMs };
+            })
+            .sort((a, b) => a.startTimeMs - b.startTimeMs);
+          const updated: Project = {
+            ...state.project,
+            layoutSegments: next,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      deleteLayoutSegment: (id) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            layoutSegments: (state.project.layoutSegments ?? []).filter((l) => l.id !== id),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedLayoutId: state.selectedLayoutId === id ? null : state.selectedLayoutId,
+          };
+        }),
+
+      addAnnotation: (ann) => {
+        const id = createId('ann');
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const startTimeMs = Math.max(0, Math.min(ann.startTimeMs, Math.max(0, total - 300)));
+          const endTimeMs = Math.min(total, Math.max(startTimeMs + 300, ann.endTimeMs));
+          const created: AnnotationSegment = { ...ann, id, startTimeMs, endTimeMs };
+          const updated: Project = {
+            ...state.project,
+            annotations: [...(state.project.annotations ?? []), created].sort(
+              (a, b) => a.startTimeMs - b.startTimeMs
+            ),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedAnnotationId: id,
+            activeInspectorTab: 'overlays',
+          };
+        });
+        return id;
+      },
+
+      updateAnnotation: (id, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const next = (state.project.annotations ?? []).map((a) => {
+            if (a.id !== id) return a;
+            const merged = { ...a, ...partial };
+            const startTimeMs = Math.max(0, Math.min(merged.startTimeMs, total - 200));
+            const endTimeMs = Math.min(total, Math.max(startTimeMs + 200, merged.endTimeMs));
+            return { ...merged, startTimeMs, endTimeMs };
+          });
+          const updated: Project = {
+            ...state.project,
+            annotations: next,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      deleteAnnotation: (id) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            annotations: (state.project.annotations ?? []).filter((a) => a.id !== id),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedAnnotationId:
+              state.selectedAnnotationId === id ? null : state.selectedAnnotationId,
+          };
+        }),
+
+      addTitleCard: (card) => {
+        const id = createId('title');
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const startTimeMs = Math.max(0, Math.min(card.startTimeMs, Math.max(0, total - 300)));
+          const endTimeMs = Math.min(total, Math.max(startTimeMs + 300, card.endTimeMs));
+          const created: TitleCardSegment = { ...card, id, startTimeMs, endTimeMs };
+          const updated: Project = {
+            ...state.project,
+            titleCards: [...(state.project.titleCards ?? []), created].sort(
+              (a, b) => a.startTimeMs - b.startTimeMs
+            ),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated, selectedTitleCardId: id };
+        });
+        return id;
+      },
+
+      updateTitleCard: (id, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const total = getEditedDurationMs(state.project.clips);
+          const next = (state.project.titleCards ?? []).map((c) => {
+            if (c.id !== id) return c;
+            const merged = { ...c, ...partial };
+            return {
+              ...merged,
+              startTimeMs: Math.max(0, Math.min(merged.startTimeMs, total - 200)),
+              endTimeMs: Math.min(total, Math.max(merged.startTimeMs + 200, merged.endTimeMs)),
+            };
+          });
+          const updated: Project = {
+            ...state.project,
+            titleCards: next,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      deleteTitleCard: (id) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            titleCards: (state.project.titleCards ?? []).filter((c) => c.id !== id),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return {
+            project: updated,
+            selectedTitleCardId:
+              state.selectedTitleCardId === id ? null : state.selectedTitleCardId,
+          };
+        }),
+
+      addVoiceoverClip: (clip) => {
+        const id = createId('vo');
+        set((state) => {
+          if (!state.project) return state;
+          const created: VoiceoverClip = { ...clip, id };
+          const updated: Project = {
+            ...state.project,
+            voiceoverClips: [...(state.project.voiceoverClips ?? []), created],
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        });
+        return id;
+      },
+
+      deleteVoiceoverClip: (id) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            voiceoverClips: (state.project.voiceoverClips ?? []).filter((v) => v.id !== id),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateRetentionBar: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            retentionBar: {
+              ...DEFAULT_RETENTION_BAR,
+              ...state.project.retentionBar,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      updateLowerThird: (partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            lowerThird: {
+              ...DEFAULT_LOWER_THIRD,
+              ...state.project.lowerThird,
+              ...partial,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      addChapter: (timeMs, title) => {
+        const id = createId('chap');
+        set((state) => {
+          if (!state.project) return state;
+          const existing = state.project.chapters ?? [];
+          const total = getEditedDurationMs(state.project.clips);
+          const clamped = Math.max(0, Math.min(Math.round(timeMs), total));
+          const ch: ChapterMarker = {
+            id,
+            timeMs: clamped,
+            title: title?.trim() || `Section ${existing.length + 1}`,
+          };
+          const updated: Project = {
+            ...state.project,
+            chapters: [...existing, ch].sort((a, b) => a.timeMs - b.timeMs),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        });
+        return id;
+      },
+
+      updateChapter: (id, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            chapters: (state.project.chapters ?? [])
+              .map((c) => (c.id === id ? { ...c, ...partial } : c))
+              .sort((a, b) => a.timeMs - b.timeMs),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      deleteChapter: (id) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            chapters: (state.project.chapters ?? []).filter((c) => c.id !== id),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+    }),
+    {
+      partialize: (state): EditableProjectState => ({
+        project: state.project,
+      }),
+      equality: (past, current) => past.project === current.project,
+      limit: 50,
+    }
+  )
+);

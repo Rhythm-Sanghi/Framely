@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-ssr/
+playwright-report/
+test-results/
+.playwright/
+desktop-bridge/.venv/
+.venv/
+__pycache__/
+*.local
+.DS_Store

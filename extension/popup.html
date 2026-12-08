@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Framely Cursor Companion</title>
+    <style>
+      body {
+        width: 280px;
+        margin: 0;
+        padding: 14px;
+        background: #09090b;
+        color: #f4f4f5;
+        font-family: -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+      }
+      .title {
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .sub {
+        font-size: 11px;
+        color: #a1a1aa;
+        margin-bottom: 12px;
+        line-height: 1.4;
+      }
+      .stats {
+        background: #18181b;
+        border: 1px solid #27272a;
+        border-radius: 10px;
+        padding: 10px;
+        font-size: 11px;
+        margin-bottom: 12px;
+        display: flex;
+        justify-content: space-between;
+      }
+      button {
+        width: 100%;
+        padding: 8px 12px;
+        border-radius: 8px;
+        border: 0;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        margin-bottom: 6px;
+      }
+      .primary {
+        background: #6366f1;
+        color: #ffffff;
+      }
+      .danger {
+        background: #e11d48;
+        color: #ffffff;
+      }
+      .secondary {
+        background: #27272a;
+        color: #e4e4e7;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="title">Framely Cursor Companion</div>
+    <div class="sub">
+      Captures 60Hz cursor moves, clicks &amp; shortcuts locally. Auto-syncs with Framely.
+    </div>
+    <div class="stats">
+      <span id="statusText">Idle</span>
+      <span id="countsText">0 moves • 0 keys</span>
+    </div>
+    <button id="toggleBtn" class="primary">Start Telemetry Capture</button>
+    <button id="downloadBtn" class="secondary">Download .telemetry.json</button>
+    <script src="popup.js"></script>
+  </body>
+</html>

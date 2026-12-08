@@ -1,0 +1,39 @@
+{
+  "name": "framely",
+  "version": "2.0.1",
+  "description": "Framely — Open-source 100% client-side screen recorder and polished demo video studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "pack:extension": "node scripts/zip-extension.mjs",
+    "prebuild": "node scripts/zip-extension.mjs && node scripts/generate-brand-assets.mjs",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "@mediapipe/tasks-vision": "^1.3.0",
+    "dexie": "^4.4.7",
+    "gifenc": "^1.0.3",
+    "lucide-react": "^1.88.0",
+    "mp4-muxer": "^5.2.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0",
+    "zundo": "^2.3.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

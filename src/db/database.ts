@@ -1,0 +1,272 @@
+import Dexie, { type Table } from 'dexie';
+import type { BrandPreset, Project } from '../types/project';
+
+export interface MediaBlobRecord {
+  id: string;
+  blob: Blob;
+  mimeType: string;
+  createdAt: number;
+}
+
+export interface RecordingChunkRecord {
+  id?: number;
+  sessionId: string;
+  track: 'screen' | 'webcam';
+  index: number;
+  blob: Blob;
+  timestamp: number;
+}
+
+class ScreenStudioDatabase extends Dexie {
+  projects!: Table<Project, string>;
+  mediaBlobs!: Table<MediaBlobRecord, string>;
+  recordingChunks!: Table<RecordingChunkRecord, number>;
+  brandPresets!: Table<BrandPreset, string>;
+
+  constructor() {
+    super('ScreenStudioWebDB');
+    this.version(1).stores({
+      projects: 'id, updatedAt, createdAt',
+      mediaBlobs: 'id, createdAt',
+      recordingChunks: '++id, [sessionId+track], sessionId',
+    });
+    this.version(2).stores({
+      projects: 'id, updatedAt, createdAt',
+      mediaBlobs: 'id, createdAt',
+      recordingChunks: '++id, [sessionId+track], sessionId',
+      brandPresets: 'id, createdAt',
+    });
+  }
+}
+
+export const db = new ScreenStudioDatabase();
+
+export async function saveBrandPreset(preset: BrandPreset): Promise<void> {
+  await db.brandPresets.put(preset);
+}
+
+export async function listBrandPresets(): Promise<BrandPreset[]> {
+  return db.brandPresets.orderBy('createdAt').reverse().toArray();
+}
+
+export async function deleteBrandPreset(id: string): Promise<void> {
+  await db.brandPresets.delete(id);
+}
+
+export async function saveProject(project: Project): Promise<void> {
+  await db.projects.put({
+    ...project,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function loadProject(id: string): Promise<Project | undefined> {
+  return db.projects.get(id);
+}
+
+export async function listProjects(): Promise<Project[]> {
+  return db.projects.orderBy('updatedAt').reverse().toArray();
+}
+
+export async function deleteProjectAndMedia(project: Project): Promise<void> {
+  await db.transaction('rw', db.projects, db.mediaBlobs, db.recordingChunks, async () => {
+    await db.projects.delete(project.id);
+    const remaining = await db.projects.toArray();
+    const stillReferenced = new Set<string>();
+    for (const p of remaining) {
+      if (p.media.screenBlobId) stillReferenced.add(p.media.screenBlobId);
+      if (p.media.webcamBlobId) stillReferenced.add(p.media.webcamBlobId);
+      if (p.canvasStyle.customImageId) stillReferenced.add(p.canvasStyle.customImageId);
+      if (p.musicTrack?.blobId) stillReferenced.add(p.musicTrack.blobId);
+      if (p.brandWatermark?.logoBlobId) stillReferenced.add(p.brandWatermark.logoBlobId);
+      p.clips?.forEach((c) => c.sourceBlobId && stillReferenced.add(c.sourceBlobId));
+      p.voiceoverClips?.forEach((v) => v.blobId && stillReferenced.add(v.blobId));
+      p.titleCards?.forEach((t) => t.logoBlobId && stillReferenced.add(t.logoBlobId));
+    }
+
+    const candidates = [
+      project.media.screenBlobId,
+      project.media.webcamBlobId,
+      project.canvasStyle.customImageId,
+    ].filter((id): id is string => Boolean(id));
+
+    for (const blobId of candidates) {
+      if (!stillReferenced.has(blobId)) {
+        await db.mediaBlobs.delete(blobId);
+      }
+    }
+
+    // Remove any orphaned blobs/chunks left behind by crashed sessions
+    const allBlobIds = await db.mediaBlobs.toCollection().primaryKeys();
+    for (const id of allBlobIds) {
+      if (!stillReferenced.has(id)) {
+        await db.mediaBlobs.delete(id);
+      }
+    }
+    await db.recordingChunks.clear();
+  });
+}
+
+export async function cleanupOrphanedStorage(): Promise<number> {
+  let removed = 0;
+  await db.transaction('rw', db.projects, db.mediaBlobs, db.recordingChunks, async () => {
+    const projects = await db.projects.toArray();
+    const referenced = new Set<string>();
+    for (const p of projects) {
+      if (p.media.screenBlobId) referenced.add(p.media.screenBlobId);
+      if (p.media.webcamBlobId) referenced.add(p.media.webcamBlobId);
+      if (p.canvasStyle.customImageId) referenced.add(p.canvasStyle.customImageId);
+      if (p.musicTrack?.blobId) referenced.add(p.musicTrack.blobId);
+      if (p.brandWatermark?.logoBlobId) referenced.add(p.brandWatermark.logoBlobId);
+      p.clips?.forEach((c) => c.sourceBlobId && referenced.add(c.sourceBlobId));
+      p.voiceoverClips?.forEach((v) => v.blobId && referenced.add(v.blobId));
+      p.titleCards?.forEach((t) => t.logoBlobId && referenced.add(t.logoBlobId));
+    }
+
+    const allBlobIds = await db.mediaBlobs.toCollection().primaryKeys();
+    for (const id of allBlobIds) {
+      if (!referenced.has(id)) {
+        await db.mediaBlobs.delete(id);
+        removed++;
+      }
+    }
+
+    const chunkCount = await db.recordingChunks.count();
+    if (chunkCount > 0) {
+      await db.recordingChunks.clear();
+      removed += chunkCount;
+    }
+  });
+  return removed;
+}
+
+export async function getStorageEstimate(): Promise<{
+  usageBytes: number;
+  quotaBytes: number | null;
+}> {
+  if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      if (typeof est.usage === 'number') {
+        return {
+          usageBytes: est.usage,
+          quotaBytes: typeof est.quota === 'number' ? est.quota : null,
+        };
+      }
+    } catch {
+      // Fallback to summing IndexedDB records
+    }
+  }
+
+  let total = 0;
+  await db.mediaBlobs.each((rec) => {
+    total += rec.blob.size;
+  });
+  await db.recordingChunks.each((chunk) => {
+    total += chunk.blob.size;
+  });
+  return { usageBytes: total, quotaBytes: null };
+}
+
+export const LOW_STORAGE_THRESHOLD_BYTES = 250 * 1024 * 1024;
+
+export async function getFreeStorageStatus(): Promise<{
+  freeBytes: number | null;
+  usageBytes: number;
+  quotaBytes: number | null;
+  isLow: boolean;
+}> {
+  const { usageBytes, quotaBytes } = await getStorageEstimate();
+  const freeBytes = quotaBytes !== null ? Math.max(0, quotaBytes - usageBytes) : null;
+  return {
+    freeBytes,
+    usageBytes,
+    quotaBytes,
+    isLow: freeBytes !== null && freeBytes < LOW_STORAGE_THRESHOLD_BYTES,
+  };
+}
+
+export async function saveMediaBlob(id: string, blob: Blob, mimeType: string): Promise<void> {
+  await db.mediaBlobs.put({
+    id,
+    blob,
+    mimeType,
+    createdAt: Date.now(),
+  });
+}
+
+export async function loadMediaBlob(id: string): Promise<MediaBlobRecord | undefined> {
+  return db.mediaBlobs.get(id);
+}
+
+export async function appendRecordingChunk(
+  sessionId: string,
+  track: 'screen' | 'webcam',
+  index: number,
+  blob: Blob
+): Promise<void> {
+  await db.recordingChunks.add({
+    sessionId,
+    track,
+    index,
+    blob,
+    timestamp: Date.now(),
+  });
+}
+
+export async function assembleAndClearChunks(
+  sessionId: string,
+  track: 'screen' | 'webcam',
+  mimeType: string
+): Promise<Blob | null> {
+  const chunks = await db.recordingChunks
+    .where('[sessionId+track]')
+    .equals([sessionId, track])
+    .sortBy('index');
+
+  if (chunks.length === 0) return null;
+  const blob = new Blob(
+    chunks.map((c) => c.blob),
+    { type: mimeType }
+  );
+  await db.recordingChunks.where('[sessionId+track]').equals([sessionId, track]).delete();
+  return blob;
+}
+
+export async function clearSessionChunks(sessionId: string): Promise<void> {
+  await db.recordingChunks.where('sessionId').equals(sessionId).delete();
+}
+
+export interface OrphanedRecordingSession {
+  sessionId: string;
+  chunkCount: number;
+  totalBytes: number;
+  timestamp: number;
+  hasWebcam: boolean;
+}
+
+export async function listOrphanedRecordingSessions(): Promise<OrphanedRecordingSession[]> {
+  const chunks = await db.recordingChunks.toArray();
+  if (chunks.length === 0) return [];
+
+  const grouped = new Map<string, OrphanedRecordingSession>();
+  for (const ch of chunks) {
+    const existing = grouped.get(ch.sessionId);
+    if (!existing) {
+      grouped.set(ch.sessionId, {
+        sessionId: ch.sessionId,
+        chunkCount: 1,
+        totalBytes: ch.blob.size,
+        timestamp: ch.timestamp,
+        hasWebcam: ch.track === 'webcam',
+      });
+    } else {
+      existing.chunkCount += 1;
+      existing.totalBytes += ch.blob.size;
+      existing.timestamp = Math.max(existing.timestamp, ch.timestamp);
+      if (ch.track === 'webcam') existing.hasWebcam = true;
+    }
+  }
+
+  return Array.from(grouped.values()).sort((a, b) => b.timestamp - a.timestamp);
+}

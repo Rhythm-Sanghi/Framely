@@ -1,0 +1,741 @@
+import { useEffect, useRef, useState, useCallback } from 'react';
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  ZoomIn,
+  Crosshair,
+} from 'lucide-react';
+import { loadMediaBlob } from '../../db/database';
+import { buildVoiceProcessingGraph } from '../../engine/audio/audioProcessor';
+import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
+import {
+  computeScreenFrameRect,
+  renderFrame,
+} from '../../engine/compositor/renderFrame';
+import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
+import {
+  getCanvasDimensions,
+  mapTimelineToSource,
+} from '../../engine/compositor/timelineMath';
+import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
+import { CanvasOverlayController } from './CanvasOverlayController';
+
+function formatTimecode(ms: number): string {
+  const totalSec = Math.max(0, ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const tenths = Math.floor((totalSec * 10) % 10);
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${tenths}`;
+}
+
+export function PreviewStage({
+  onScreenVideoReady,
+}: {
+  onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
+}) {
+  const project = useProjectStore((s) => s.project);
+  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
+  const isPlaying = useProjectStore((s) => s.isPlaying);
+  const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
+  const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
+  const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
+  const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
+  const togglePlay = useProjectStore((s) => s.togglePlay);
+  const addZoomSegment = useProjectStore((s) => s.addZoomSegment);
+  const updateZoomSegment = useProjectStore((s) => s.updateZoomSegment);
+  const updateAnnotation = useProjectStore((s) => s.updateAnnotation);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const extraVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const segmentedWebcamRef = useRef<CanvasImageSource | null>(null);
+  const isSegmentingRef = useRef(false);
+  const customBgRef = useRef<HTMLImageElement | null>(null);
+  const brandLogoRef = useRef<HTMLImageElement | null>(null);
+  const voiceGraphRef = useRef<{
+    ctx: AudioContext;
+    updateConfig: (cfg: NonNullable<typeof project>['audioConfig']) => void;
+    pulseCutFade: () => void;
+    disconnect: () => void;
+  } | null>(null);
+  const seekStateRef = useRef(
+    new WeakMap<HTMLVideoElement, { inFlight: boolean; pendingSec: number | null }>()
+  );
+
+  const requestCoalescedSeek = useCallback((video: HTMLVideoElement, targetSec: number) => {
+    const map = seekStateRef.current;
+    let st = map.get(video);
+    if (!st) {
+      st = { inFlight: false, pendingSec: null };
+      map.set(video, st);
+    }
+    const maxSec =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? Math.max(0, video.duration - 0.01)
+        : Math.max(0, targetSec);
+    const clamped = Math.max(0, Math.min(targetSec, maxSec));
+    if (Math.abs(video.currentTime - clamped) <= 0.015 && !st.inFlight) return;
+
+    st.pendingSec = clamped;
+    if (st.inFlight) return;
+
+    const drainNext = () => {
+      if (!st || st.pendingSec === null) {
+        if (st) st.inFlight = false;
+        return;
+      }
+      const nextSec = st.pendingSec;
+      st.pendingSec = null;
+      if (Math.abs(video.currentTime - nextSec) <= 0.01) {
+        st.inFlight = false;
+        return;
+      }
+      st.inFlight = true;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        video.removeEventListener('seeked', finish);
+        drainNext();
+      };
+      const timer = setTimeout(finish, 180);
+      video.addEventListener('seeked', finish);
+      video.currentTime = nextSec;
+    };
+
+    drainNext();
+  }, []);
+
+  const [mediaReady, setMediaReady] = useState(false);
+  const [isDraggingTarget, setIsDraggingTarget] = useState(false);
+
+  // Load screen & webcam blobs from IndexedDB into hidden <video> elements
+  useEffect(() => {
+    if (!project) return;
+    let screenUrl: string | null = null;
+    let webcamUrl: string | null = null;
+    let cancelled = false;
+
+    setMediaReady(false);
+
+    const loadMedia = async () => {
+      const screenRec = await loadMediaBlob(project.media.screenBlobId);
+      if (cancelled || !screenRec) return;
+
+      screenUrl = URL.createObjectURL(screenRec.blob);
+      const sv = document.createElement('video');
+      sv.src = screenUrl;
+      sv.preload = 'auto';
+      sv.playsInline = true;
+      sv.preservesPitch = true;
+      await new Promise<void>((resolve) => {
+        sv.onloadeddata = () => resolve();
+        sv.onerror = () => resolve();
+      });
+      if (cancelled) return;
+      screenVideoRef.current = sv;
+      onScreenVideoReady?.(sv);
+
+      if (project.media.webcamBlobId) {
+        const camRec = await loadMediaBlob(project.media.webcamBlobId);
+        if (!cancelled && camRec) {
+          webcamUrl = URL.createObjectURL(camRec.blob);
+          const wv = document.createElement('video');
+          wv.src = webcamUrl;
+          wv.preload = 'auto';
+          wv.muted = true;
+          wv.playsInline = true;
+          await new Promise<void>((resolve) => {
+            wv.onloadeddata = () => resolve();
+            wv.onerror = () => resolve();
+          });
+          if (!cancelled) webcamVideoRef.current = wv;
+        }
+      } else {
+        webcamVideoRef.current = null;
+      }
+
+      if (!cancelled) setMediaReady(true);
+    };
+
+    void loadMedia();
+
+    return () => {
+      cancelled = true;
+      onScreenVideoReady?.(null);
+      if (screenVideoRef.current) {
+        screenVideoRef.current.pause();
+        screenVideoRef.current.src = '';
+        screenVideoRef.current = null;
+      }
+      if (webcamVideoRef.current) {
+        webcamVideoRef.current.pause();
+        webcamVideoRef.current.src = '';
+        webcamVideoRef.current = null;
+      }
+      extraVideosRef.current.forEach((v) => {
+        v.pause();
+        v.removeAttribute('src');
+        v.load();
+      });
+      extraVideosRef.current.clear();
+      if (voiceGraphRef.current) {
+        voiceGraphRef.current.disconnect();
+        void voiceGraphRef.current.ctx.close().catch(() => {});
+        voiceGraphRef.current = null;
+      }
+      if (screenUrl) URL.revokeObjectURL(screenUrl);
+      if (webcamUrl) URL.revokeObjectURL(webcamUrl);
+    };
+  }, [project?.id, project?.media.screenBlobId, project?.media.webcamBlobId]);
+
+  // Load custom background image from IndexedDB if selected
+  useEffect(() => {
+    const customId = project?.canvasStyle.customImageId;
+    if (!customId) {
+      customBgRef.current = null;
+      return;
+    }
+    let bgUrl: string | null = null;
+    let cancelled = false;
+
+    void loadMediaBlob(customId).then((rec) => {
+      if (cancelled || !rec) return;
+      bgUrl = URL.createObjectURL(rec.blob);
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) customBgRef.current = img;
+      };
+      img.src = bgUrl;
+    });
+
+    return () => {
+      cancelled = true;
+      if (bgUrl) URL.revokeObjectURL(bgUrl);
+    };
+  }, [project?.canvasStyle.customImageId]);
+
+  // Load brand logo watermark image if set
+  useEffect(() => {
+    const logoId = project?.brandWatermark?.logoBlobId;
+    if (!logoId) {
+      brandLogoRef.current = null;
+      return;
+    }
+    let logoUrl: string | null = null;
+    let cancelled = false;
+    void loadMediaBlob(logoId).then((rec) => {
+      if (cancelled || !rec) return;
+      logoUrl = URL.createObjectURL(rec.blob);
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) brandLogoRef.current = img;
+      };
+      img.src = logoUrl;
+    });
+    return () => {
+      cancelled = true;
+      if (logoUrl) URL.revokeObjectURL(logoUrl);
+    };
+  }, [project?.brandWatermark?.logoBlobId]);
+
+  // Load any extra appended video clips
+  useEffect(() => {
+    if (!project) return;
+    const neededIds = Array.from(
+      new Set(
+        project.clips
+          .map((c) => c.sourceBlobId)
+          .filter((id): id is string => Boolean(id && id !== project.media.screenBlobId))
+      )
+    );
+    const createdUrls: string[] = [];
+    let cancelled = false;
+
+    void Promise.all(
+      neededIds.map(async (id) => {
+        if (extraVideosRef.current.has(id)) return;
+        const rec = await loadMediaBlob(id);
+        if (cancelled || !rec) return;
+        const url = URL.createObjectURL(rec.blob);
+        createdUrls.push(url);
+        const v = document.createElement('video');
+        v.src = url;
+        v.preload = 'auto';
+        v.playsInline = true;
+        v.preservesPitch = true;
+        await new Promise<void>((r) => {
+          v.onloadeddata = () => r();
+          v.onerror = () => r();
+        });
+        if (!cancelled) extraVideosRef.current.set(id, v);
+      })
+    );
+
+    return () => {
+      cancelled = true;
+      createdUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [project?.clips, project?.media.screenBlobId]);
+
+  // Sync audio volume, mute & Studio Voice Enhance Web Audio DSP graph
+  useEffect(() => {
+    const sv = screenVideoRef.current;
+    if (!sv || !project) return;
+
+    if (!voiceGraphRef.current && isPlaying) {
+      try {
+        const audioCtx = new AudioContext();
+        const source = audioCtx.createMediaElementSource(sv);
+        const graph = buildVoiceProcessingGraph(
+          audioCtx,
+          source,
+          audioCtx.destination,
+          project.audioConfig
+        );
+        voiceGraphRef.current = {
+          ctx: audioCtx,
+          updateConfig: graph.updateConfig,
+          pulseCutFade: graph.pulseCutFade,
+          disconnect: graph.disconnect,
+        };
+      } catch {
+        // Fallback to native element volume if MediaElementSource cannot attach
+      }
+    }
+
+    if (voiceGraphRef.current) {
+      if (isPlaying && voiceGraphRef.current.ctx.state === 'suspended') {
+        void voiceGraphRef.current.ctx.resume().catch(() => {});
+      }
+      voiceGraphRef.current.updateConfig(project.audioConfig);
+      sv.muted = project.audioConfig.muted;
+      sv.volume = 1;
+    } else {
+      sv.muted = project.audioConfig.muted;
+      sv.volume = Math.max(0, Math.min(1, project.audioConfig.volume));
+    }
+  }, [project?.audioConfig, mediaReady, isPlaying]);
+
+  // Sync video seek position when paused or scrubbed (coalesced to prevent Chrome decoder stalls)
+  useEffect(() => {
+    if (!project || !mediaReady || isPlaying) return;
+    const sv = screenVideoRef.current;
+    const wv = webcamVideoRef.current;
+    if (!sv) return;
+
+    const mapping = mapTimelineToSource(project.clips, currentTimeMs);
+    if (!mapping) return;
+    const activeSv =
+      (mapping.clip.sourceBlobId ? extraVideosRef.current.get(mapping.clip.sourceBlobId) : null) ??
+      sv;
+    const targetSec = mapping.sourceTimeMs / 1000;
+
+    requestCoalescedSeek(activeSv, targetSec);
+    if (wv) {
+      requestCoalescedSeek(wv, targetSec);
+    }
+  }, [project, currentTimeMs, isPlaying, mediaReady, requestCoalescedSeek]);
+
+  // Playback loop + continuous Canvas rendering
+  useEffect(() => {
+    const initialProject = useProjectStore.getState().project;
+    if (!initialProject || !mediaReady) return;
+    const canvas = canvasRef.current;
+    const sv = screenVideoRef.current;
+    if (!canvas || !sv) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const baseDims = getCanvasDimensions(
+      initialProject.canvasStyle.aspectRatio,
+      initialProject.media.width,
+      initialProject.media.height,
+      '720p'
+    );
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    const renderW = Math.max(2, Math.floor((baseDims.width * dpr) / 2) * 2);
+    const renderH = Math.max(2, Math.floor((baseDims.height * dpr) / 2) * 2);
+    if (canvas.width !== renderW || canvas.height !== renderH) {
+      canvas.width = renderW;
+      canvas.height = renderH;
+    }
+
+    let rafId = 0;
+    let lastWallMs = performance.now();
+    let activeTimeMs = useProjectStore.getState().currentTimeMs;
+    let prevSourceMs = mapTimelineToSource(initialProject.clips, activeTimeMs)?.sourceTimeMs ?? 0;
+    let prevClipId = mapTimelineToSource(initialProject.clips, activeTimeMs)?.clip.id ?? null;
+    let lastClickKey = '';
+    let wasFreeze = false;
+
+    if (isPlaying) {
+      const mapping = mapTimelineToSource(initialProject.clips, activeTimeMs);
+      if (mapping) {
+        sv.preservesPitch = true;
+        sv.playbackRate = mapping.speed;
+        if (Math.abs(sv.currentTime - mapping.sourceTimeMs / 1000) > 0.06) {
+          sv.currentTime = mapping.sourceTimeMs / 1000;
+        }
+        if (mapping.clip.isFreeze) {
+          wasFreeze = true;
+          sv.pause();
+          webcamVideoRef.current?.pause();
+        } else {
+          void sv.play().catch(() => {});
+          const wv = webcamVideoRef.current;
+          if (wv) {
+            wv.playbackRate = mapping.speed;
+            if (Math.abs(wv.currentTime - mapping.sourceTimeMs / 1000) > 0.08) {
+              wv.currentTime = mapping.sourceTimeMs / 1000;
+            }
+            void wv.play().catch(() => {});
+          }
+        }
+      }
+    } else {
+      sv.pause();
+      webcamVideoRef.current?.pause();
+    }
+
+    const drawLoop = (now: number) => {
+      const latestProject = useProjectStore.getState().project;
+      if (!latestProject) return;
+
+      const dtMs = now - lastWallMs;
+      lastWallMs = now;
+      const totalDuration = getEditedDurationMs(latestProject.clips);
+
+      if (isPlaying) {
+        activeTimeMs += dtMs;
+        if (activeTimeMs >= totalDuration) {
+          activeTimeMs = 0;
+          lastClickKey = '';
+          setCurrentTimeMs(0);
+          setIsPlaying(false);
+          return;
+        }
+
+        const mapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
+        if (mapping) {
+          const deltaSrcMs = mapping.sourceTimeMs - prevSourceMs;
+          if (
+            !mapping.clip.isFreeze &&
+            deltaSrcMs > 0 &&
+            deltaSrcMs <= 250 &&
+            latestProject.cursorConfig?.clickSoundEnabled &&
+            latestProject.telemetry?.cursorEvents.length
+          ) {
+            for (const ev of latestProject.telemetry.cursorEvents) {
+              if (
+                (ev.type === 'click' || ev.type === 'mousedown') &&
+                ev.t > prevSourceMs &&
+                ev.t <= mapping.sourceTimeMs
+              ) {
+                const key = `${mapping.clip.id}:${ev.t}`;
+                if (key !== lastClickKey) {
+                  lastClickKey = key;
+                  playLiveClickSound(
+                    latestProject.cursorConfig?.clickSoundStyle ?? 'macos-trackpad',
+                    latestProject.cursorConfig?.clickSoundVolume ?? 0.45
+                  );
+                }
+                break;
+              }
+            }
+          }
+          prevSourceMs = mapping.sourceTimeMs;
+          if (mapping.clip.id !== prevClipId) {
+            prevClipId = mapping.clip.id;
+            voiceGraphRef.current?.pulseCutFade();
+          }
+
+          const expectedSec = mapping.sourceTimeMs / 1000;
+          if (mapping.clip.isFreeze) {
+            if (!wasFreeze) {
+              wasFreeze = true;
+              sv.pause();
+              webcamVideoRef.current?.pause();
+            }
+            if (Math.abs(sv.currentTime - expectedSec) > 0.04) {
+              sv.currentTime = expectedSec;
+            }
+            const wv = webcamVideoRef.current;
+            if (wv && Math.abs(wv.currentTime - expectedSec) > 0.06) {
+              wv.currentTime = expectedSec;
+            }
+          } else {
+            if (wasFreeze) {
+              wasFreeze = false;
+              void sv.play().catch(() => {});
+              void webcamVideoRef.current?.play().catch(() => {});
+            }
+            sv.preservesPitch = true;
+            if (sv.playbackRate !== mapping.speed) sv.playbackRate = mapping.speed;
+            if (Math.abs(sv.currentTime - expectedSec) > 0.09) {
+              sv.currentTime = expectedSec;
+            }
+            const wv = webcamVideoRef.current;
+            if (wv) {
+              if (wv.playbackRate !== mapping.speed) wv.playbackRate = mapping.speed;
+              if (Math.abs(wv.currentTime - expectedSec) > 0.11) {
+                wv.currentTime = expectedSec;
+              }
+            }
+          }
+        }
+        setCurrentTimeMs(activeTimeMs);
+      } else {
+        activeTimeMs = useProjectStore.getState().currentTimeMs;
+      }
+
+      // Async non-blocking AI webcam segmentation refresh
+      const wv = webcamVideoRef.current;
+      if (
+        wv &&
+        latestProject.webcamConfig.enabled &&
+        latestProject.webcamConfig.bgMode !== 'original' &&
+        !isSegmentingRef.current
+      ) {
+        isSegmentingRef.current = true;
+        void processWebcamFrame(wv, latestProject.webcamConfig)
+          .then((res) => {
+            segmentedWebcamRef.current = res;
+          })
+          .finally(() => {
+            isSegmentingRef.current = false;
+          });
+      } else if (!wv || latestProject.webcamConfig.bgMode === 'original') {
+        segmentedWebcamRef.current = null;
+      }
+
+      const activeMapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
+      const activeScreenVid =
+        (activeMapping?.clip.sourceBlobId
+          ? extraVideosRef.current.get(activeMapping.clip.sourceBlobId)
+          : null) ?? sv;
+
+      renderFrame(
+        ctx,
+        latestProject,
+        activeTimeMs,
+        {
+          screenVideo: activeScreenVid,
+          webcamVideo: webcamVideoRef.current,
+          segmentedWebcam: segmentedWebcamRef.current,
+          customBgImage: customBgRef.current,
+          brandLogoImage: brandLogoRef.current,
+        },
+        canvas.width,
+        canvas.height
+      );
+
+      rafId = requestAnimationFrame(drawLoop);
+    };
+
+    rafId = requestAnimationFrame(drawLoop);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      sv.pause();
+      webcamVideoRef.current?.pause();
+    };
+  }, [mediaReady, isPlaying, project?.id, project?.canvasStyle.aspectRatio, setCurrentTimeMs, setIsPlaying]);
+
+  // Convert pointer event on preview canvas into normalized (0..1) video target coordinates
+  const pointerToVideoCoords = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } | null => {
+      const canvas = canvasRef.current;
+      if (!canvas || !project) return null;
+      const rect = canvas.getBoundingClientRect();
+      const canvasX = ((clientX - rect.left) / rect.width) * canvas.width;
+      const canvasY = ((clientY - rect.top) / rect.height) * canvas.height;
+
+      const frameRect = computeScreenFrameRect(
+        canvas.width,
+        canvas.height,
+        project.media.width,
+        project.media.height,
+        project
+      );
+
+      const normX = (canvasX - frameRect.x) / frameRect.width;
+      const normY = (canvasY - frameRect.videoY) / frameRect.videoHeight;
+
+      return {
+        x: Math.max(0, Math.min(1, normX)),
+        y: Math.max(0, Math.min(1, normY)),
+      };
+    },
+    [project]
+  );
+
+  const selectedZoom = project?.zoomSegments.find((z) => z.id === selectedZoomId) ?? null;
+  const selectedAnnotation =
+    (project?.annotations ?? []).find((a) => a.id === selectedAnnotationId) ?? null;
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!project) return;
+    const coords = pointerToVideoCoords(e.clientX, e.clientY);
+    if (!coords) return;
+
+    if (selectedZoom) {
+      setIsDraggingTarget(true);
+      updateZoomSegment(selectedZoom.id, { targetX: coords.x, targetY: coords.y });
+    } else if (selectedAnnotation) {
+      setIsDraggingTarget(true);
+      updateAnnotation(selectedAnnotation.id, {
+        x: Math.max(0, Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)),
+        y: Math.max(0, Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)),
+      });
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDraggingTarget) return;
+    const coords = pointerToVideoCoords(e.clientX, e.clientY);
+    if (!coords) return;
+    if (selectedZoom) {
+      updateZoomSegment(selectedZoom.id, { targetX: coords.x, targetY: coords.y });
+    } else if (selectedAnnotation) {
+      updateAnnotation(selectedAnnotation.id, {
+        x: Math.max(0, Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)),
+        y: Math.max(0, Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)),
+      });
+    }
+  };
+
+  const handleCanvasPointerUp = () => {
+    setIsDraggingTarget(false);
+  };
+
+  if (!project) return null;
+  const totalDurationMs = getEditedDurationMs(project.clips);
+
+  // Compute crosshair CSS position over the rendered canvas element
+  let crosshairStyle: { left: string; top: string } | null = null;
+  if (selectedZoom && canvasRef.current) {
+    const dims = getCanvasDimensions(
+      project.canvasStyle.aspectRatio,
+      project.media.width,
+      project.media.height,
+      '720p'
+    );
+    const frameRect = computeScreenFrameRect(
+      dims.width,
+      dims.height,
+      project.media.width,
+      project.media.height,
+      project
+    );
+    const px = frameRect.x + selectedZoom.targetX * frameRect.width;
+    const py = frameRect.videoY + selectedZoom.targetY * frameRect.videoHeight;
+    crosshairStyle = {
+      left: `${(px / dims.width) * 100}%`,
+      top: `${(py / dims.height) * 100}%`,
+    };
+  }
+
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center p-4 min-h-0 bg-[#09090B] relative overflow-hidden">
+      {/* Canvas Stage */}
+      <div className="relative flex-1 w-full flex items-center justify-center min-h-0 overflow-hidden">
+        <div className="relative max-w-full max-h-full flex items-center justify-center">
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
+            onPointerLeave={handleCanvasPointerUp}
+            className={`max-w-full max-h-full w-auto h-auto rounded-xl shadow-2xl border border-zinc-800/70 ${
+              selectedZoom ? 'cursor-crosshair' : ''
+            }`}
+          />
+
+          <CanvasOverlayController stageElement={canvasRef.current} isPlaying={isPlaying} />
+
+          {/* Interactive Zoom Target Crosshair */}
+          {selectedZoom && crosshairStyle && (
+            <div
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-10"
+              style={crosshairStyle}
+            >
+              <div className="w-9 h-9 rounded-full border-2 border-indigo-400 bg-indigo-500/20 shadow-[0_0_20px_rgba(99,102,241,0.6)] flex items-center justify-center">
+                <Crosshair className="w-4 h-4 text-white" />
+              </div>
+              <span className="block mt-1 text-[10px] font-mono text-center px-1.5 py-0.5 rounded bg-black/80 text-indigo-200 whitespace-nowrap">
+                {selectedZoom.scale.toFixed(1)}x Target
+              </span>
+            </div>
+          )}
+
+          {!mediaReady && (
+            <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/70 rounded-xl backdrop-blur-sm text-xs text-zinc-400">
+              Loading media from IndexedDB...
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Floating Playback Controls */}
+      <div className="mt-3 flex items-center gap-3 px-4 py-2 rounded-full bg-[#18181B] border border-[#27272A] shadow-xl">
+        <button
+          onClick={() => setCurrentTimeMs(0)}
+          className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+          title="Jump to start"
+        >
+          <SkipBack className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          onClick={togglePlay}
+          className="w-8 h-8 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white flex items-center justify-center shadow-md shadow-indigo-500/25 transition-colors cursor-pointer"
+          title="Play / Pause (Space)"
+        >
+          {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+        </button>
+
+        <button
+          onClick={() => setCurrentTimeMs(totalDurationMs)}
+          className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+          title="Jump to end"
+        >
+          <SkipForward className="w-3.5 h-3.5" />
+        </button>
+
+        <div className="h-4 w-px bg-zinc-800" />
+
+        <div className="font-mono text-xs text-zinc-300 tabular-nums">
+          <span>{formatTimecode(currentTimeMs)}</span>
+          <span className="text-zinc-600 mx-1">/</span>
+          <span className="text-zinc-500">{formatTimecode(totalDurationMs)}</span>
+        </div>
+
+        <div className="h-4 w-px bg-zinc-800" />
+
+        <button
+          onClick={() =>
+            addZoomSegment({
+              startTimeMs: currentTimeMs,
+              endTimeMs: currentTimeMs + 2200,
+              scale: 1.8,
+              targetX: 0.5,
+              targetY: 0.5,
+              preset: 'snappy',
+            })
+          }
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-medium transition-colors cursor-pointer"
+          title="Add Zoom Keyframe at playhead (Z)"
+        >
+          <ZoomIn className="w-3.5 h-3.5" />
+          Add Zoom
+        </button>
+      </div>
+    </div>
+  );
+}

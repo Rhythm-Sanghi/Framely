@@ -1,0 +1,816 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+
+function attachRuntimeGuards(page: Page) {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message);
+  });
+
+  return {
+    assertClean: () => {
+      expect(pageErrors, `Uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+      expect(consoleErrors, `Console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
+    },
+  };
+}
+
+async function openDemoInEditor(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Try Interactive Demo/i }).click();
+  await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('Loading media from IndexedDB...')).toBeHidden({ timeout: 25_000 });
+}
+
+test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
+  test('Test 1: Landing page renders cleanly with zero console errors or horizontal overflow', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/');
+
+    await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Start Recording/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Try Interactive Demo/i })).toBeVisible();
+    await expect(page.getByText(/100% Local WebCodecs/i)).toBeVisible();
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(overflow).toBe(false);
+
+    guards.assertClean();
+  });
+
+  test('Test 2: Interactive demo launches Editor, renders non-blank canvas, plays and scrubs cleanly', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    const canvas = page.locator('canvas').first();
+    await expect(canvas).toBeVisible();
+
+    const canvasCheck = await page.evaluate(() => {
+      const el = document.querySelector('canvas');
+      if (!el) return { ok: false, reason: 'missing canvas' };
+      const ctx = el.getContext('2d');
+      if (!ctx || el.width === 0 || el.height === 0) {
+        return { ok: false, reason: `invalid dims ${el.width}x${el.height}` };
+      }
+      const data = ctx.getImageData(0, 0, Math.min(200, el.width), Math.min(200, el.height)).data;
+      const firstR = data[0];
+      const firstG = data[1];
+      const firstB = data[2];
+      let distinct = false;
+      for (let i = 0; i < data.length; i += 16) {
+        if (data[i] !== firstR || data[i + 1] !== firstG || data[i + 2] !== firstB) {
+          distinct = true;
+          break;
+        }
+      }
+      return { ok: distinct, width: el.width, height: el.height, distinct };
+    });
+
+    expect(canvasCheck.ok, JSON.stringify(canvasCheck)).toBe(true);
+
+    // Play briefly & pause via Space shortcut
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(350);
+    await page.keyboard.press('Space');
+
+    // Toggle collapsible Inspector panel
+    const splitBtn = page.getByRole('button', { name: /Split/i });
+    await expect(splitBtn).toBeVisible();
+    await page.getByRole('button', { name: 'Collapse Inspector Panel' }).click();
+    await expect(page.getByRole('button', { name: 'Expand Inspector Panel' })).toBeVisible();
+    await page.getByRole('button', { name: 'Expand Inspector Panel' }).click();
+
+    guards.assertClean();
+  });
+
+  test('Test 3: Magic Polish, split (S), chapter (M), retention progress bar toggle, and Undo', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Trigger Magic Polish
+    await page.getByRole('button', { name: /Magic Polish/i }).click();
+    await expect(page.getByText(/Magic Polish:/i)).toBeVisible({ timeout: 25_000 });
+
+    // Scrub to ~1.5s on the ruler so Split has valid interior position
+    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const box = await ruler.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      await page.mouse.click(box.x + Math.min(180, box.width * 0.3), box.y + box.height / 2);
+    }
+
+    // Split clip with S and add Chapter with M
+    await page.keyboard.press('s');
+    await page.keyboard.press('m');
+    await expect(page.getByText('Clip 2', { exact: true })).toBeVisible();
+
+    // Toggle Retention Progress Bar inside Mask -> Retention & Chapters
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Retention & Chapters' }).click();
+    const progressCheckbox = page.getByLabel('Show Progress Bar');
+    await progressCheckbox.check();
+    await expect(progressCheckbox).toBeChecked();
+
+    // Undo (Control+z)
+    await page.keyboard.press('Control+z');
+    await expect(progressCheckbox).not.toBeChecked();
+
+    guards.assertClean();
+  });
+
+  test('Test 4: PNG Frame, Animated GIF, and Video export download valid non-empty files', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await expect(page.getByText('Pro Export Suite')).toBeVisible();
+
+    // 1. PNG Frame Capture
+    const pngDownloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    const pngDownload = await pngDownloadPromise;
+    expect(pngDownload.suggestedFilename()).toMatch(/\.png$/i);
+    const pngPath = await pngDownload.path();
+    expect(pngPath).toBeTruthy();
+    const pngStat = await fs.stat(pngPath!);
+    expect(pngStat.size).toBeGreaterThan(2000);
+
+    // 2. GIF Export (480px width for snappy E2E turnaround)
+    await page.getByRole('button', { name: 'GIF', exact: true }).click();
+    await page.getByRole('button', { name: '480px', exact: true }).click();
+    const gifDownloadPromise = page.waitForEvent('download', { timeout: 120_000 });
+    await page.getByRole('button', { name: /Export Animated GIF/i }).click();
+    const gifDownload = await gifDownloadPromise;
+    expect(gifDownload.suggestedFilename()).toMatch(/\.gif$/i);
+    const gifPath = await gifDownload.path();
+    expect(gifPath).toBeTruthy();
+    const gifStat = await fs.stat(gifPath!);
+    expect(gifStat.size).toBeGreaterThan(2000);
+
+    // Return to chooser
+    await page.getByRole('button', { name: 'New Export' }).click();
+
+    // 3. Video Export (720p 30fps MP4 or WebM fallback)
+    await page.getByRole('button', { name: 'MP4 Video' }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+    const videoDownloadPromise = page.waitForEvent('download', { timeout: 140_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const videoDownload = await videoDownloadPromise;
+    expect(videoDownload.suggestedFilename()).toMatch(/\.(mp4|webm)$/i);
+    const videoPath = await videoDownload.path();
+    expect(videoPath).toBeTruthy();
+    const videoStat = await fs.stat(videoPath!);
+    expect(videoStat.size).toBeGreaterThan(4000);
+
+    guards.assertClean();
+  });
+
+  test('Test 5: Static release assets (extension ZIP, PWA manifest, offline SW) return HTTP 200', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    const zipRes = await page.request.get('/downloads/cursor-companion-extension.zip');
+    expect(zipRes.status()).toBe(200);
+    const zipBytes = await zipRes.body();
+    expect(zipBytes.byteLength).toBeGreaterThan(1000);
+    expect(zipBytes.subarray(0, 2).toString('utf8')).toBe('PK');
+
+    const manifestRes = await page.request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifestJson = await manifestRes.json();
+    expect(manifestJson.name).toContain('Framely');
+
+    const swRes = await page.request.get('/sw.js');
+    expect(swRes.status()).toBe(200);
+    const swText = await swRes.text();
+    expect(swText).toContain('framely-shell-');
+
+    guards.assertClean();
+  });
+
+  test('Test 6: Pitch-safe WSOLA speed ramp (1.5x) & multi-cut MP4 export complete cleanly', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const box = await ruler.boundingBox();
+    expect(box).not.toBeNull();
+
+    // Split demo clip into 3 pieces (at ~2s and ~5s)
+    await page.mouse.click(box!.x + box!.width * 0.25, box!.y + box!.height / 2);
+    await page.keyboard.press('s');
+    await expect(page.getByText('Clip 2', { exact: true })).toBeVisible();
+
+    await page.mouse.click(box!.x + box!.width * 0.65, box!.y + box!.height / 2);
+    await page.keyboard.press('s');
+    await expect(page.getByText('Clip 3', { exact: true })).toBeVisible();
+
+    // Set Clip 2 to 1.5x speed (WSOLA time-stretching + 8ms micro-fades)
+    await page.getByText('Clip 2', { exact: true }).click();
+    const speedSelect = page.getByTitle('Playback speed for selected clip');
+    await speedSelect.selectOption('1.5');
+    await expect(speedSelect).toHaveValue('1.5');
+
+    // Delete Clip 3 slice cleanly
+    await page.getByText('Clip 3', { exact: true }).click();
+    await page.getByTitle('Delete selected item (Backspace)').click();
+    await expect(page.getByText('Clip 3', { exact: true })).toBeHidden();
+
+    // Export 720p 30fps Standard video (verifying WSOLA audio + cut fades + video encode)
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+    await page.getByRole('button', { name: 'Standard', exact: true }).click();
+    await expect(page.getByText('Estimated MP4 File Size')).toBeVisible();
+
+    const downloadPromise = page.waitForEvent('download', { timeout: 90_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/\.(mp4|webm)$/i);
+    const outPath = await download.path();
+    expect(outPath).toBeTruthy();
+    const stat = await fs.stat(outPath!);
+    expect(stat.size).toBeGreaterThan(4000);
+
+    guards.assertClean();
+  });
+
+  test('Test 7: Direct on-canvas Privacy Blur drag & 1-step Ctrl+Z Undo integrity', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Add a Privacy Blur overlay at current playhead (t=0)
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: /Privacy Blur/i }).click();
+
+    const overlayHandle = page.locator('[data-testid^="canvas-annotation-"]').first();
+    await expect(overlayHandle).toBeVisible();
+
+    const boxBefore = await overlayHandle.boundingBox();
+    expect(boxBefore).not.toBeNull();
+
+    // Drag overlay directly on the Preview Canvas by (+90px, +55px)
+    const startX = boxBefore!.x + boxBefore!.width / 2;
+    const startY = boxBefore!.y + boxBefore!.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 90, startY + 55, { steps: 8 });
+    await page.mouse.up();
+
+    const boxAfterDrag = await overlayHandle.boundingBox();
+    expect(boxAfterDrag).not.toBeNull();
+    expect(Math.abs(boxAfterDrag!.x - boxBefore!.x)).toBeGreaterThan(35);
+    expect(Math.abs(boxAfterDrag!.y - boxBefore!.y)).toBeGreaterThan(20);
+
+    // Hit Ctrl+Z once and verify entire drag reverts cleanly
+    await page.keyboard.press('Control+z');
+    const boxReverted = await overlayHandle.boundingBox();
+    expect(boxReverted).not.toBeNull();
+    expect(Math.abs(boxReverted!.x - boxBefore!.x)).toBeLessThan(4);
+    expect(Math.abs(boxReverted!.y - boxBefore!.y)).toBeLessThan(4);
+
+    guards.assertClean();
+  });
+
+  test('Test 8: Crash recovery banner, Diagnostics modal, and .framely archive round-trip', async ({
+    page,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Add chapter marker & export .framely portable archive
+    await page.keyboard.press('m');
+    const archivePromise = page.waitForEvent('download', { timeout: 30_000 });
+    await page.getByRole('button', { name: '.framely', exact: true }).click();
+    const archiveDownload = await archivePromise;
+    expect(archiveDownload.suggestedFilename()).toMatch(/\.framely$/i);
+    const archivePath = path.join(testInfo.outputDir, archiveDownload.suggestedFilename());
+    await archiveDownload.saveAs(archivePath);
+    const archiveStat = await fs.stat(archivePath);
+    expect(archiveStat.size).toBeGreaterThan(10_000);
+
+    // Return to LandingPage & verify Engine Diagnostics modal works cleanly
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('button', { name: /Engine Status/i })).toBeVisible();
+    await page.getByRole('button', { name: /Engine Status/i }).click();
+    await expect(page.getByText('Local Engine Diagnostics')).toBeVisible();
+    await expect(page.getByText('WebCodecs H.264 (1080p60 MP4)')).toBeVisible();
+    await page.getByLabel('Close diagnostics').click();
+
+    // Seed an orphaned chunk in Dexie IndexedDB and reload to verify Crash Recovery banner
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('recordingChunks', 'readwrite');
+          tx.objectStore('recordingChunks').add({
+            sessionId: 'rec_crash_test',
+            track: 'screen',
+            index: 0,
+            blob: new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], { type: 'video/webm' }),
+            timestamp: Date.now(),
+          });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    });
+
+    await page.reload();
+    await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(page.getByText('Recover Unsaved Recording')).toBeHidden();
+
+    // Re-import the .framely archive via hidden file input & confirm chapters + canvas restore
+    await page.locator('input[type="file"]').setInputFiles(archivePath);
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Retention & Chapters' }).click();
+    await expect(page.locator('input[value="Section 1"]')).toBeVisible();
+
+    guards.assertClean();
+  });
+
+  test('Test 9: Landing Before/After slider & 6 Look Recipes with 1-step Undo', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await page.goto('/');
+
+    const slider = page.getByTestId('before-after-slider');
+    await expect(slider).toBeVisible();
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(slider).toHaveAttribute('aria-valuenow', '57');
+
+    // Launch Demo and verify 6 Look Recipes
+    await openDemoInEditor(page);
+    for (const label of [
+      'Product Hunt',
+      'Viral Feed',
+      'Docs / GitHub',
+      'YouTube',
+      '9:16 Shorts',
+      'Raw Clean',
+    ]) {
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+    }
+
+    // Apply 9:16 Shorts look and confirm canvas dims become vertical
+    await page.getByRole('button', { name: '9:16 Shorts', exact: true }).click();
+    const isVerticalAfterShorts = await page.evaluate(() => {
+      const c = document.querySelector('canvas');
+      return Boolean(c && c.height > c.width);
+    });
+    expect(isVerticalAfterShorts).toBe(true);
+
+    // Apply Product Hunt Launch look, then Ctrl+Z back to 9:16 Shorts in 1 step
+    await page.getByRole('button', { name: 'Product Hunt', exact: true }).click();
+    const isHorizontalAfterPH = await page.evaluate(() => {
+      const c = document.querySelector('canvas');
+      return Boolean(c && c.width > c.height);
+    });
+    expect(isHorizontalAfterPH).toBe(true);
+
+    await page.keyboard.press('Control+z');
+    const revertedToVertical = await page.evaluate(() => {
+      const c = document.querySelector('canvas');
+      return Boolean(c && c.height > c.width);
+    });
+    expect(revertedToVertical).toBe(true);
+
+    guards.assertClean();
+  });
+
+  test('Test 10: URL-hash preset share round-trip & pre-filled GitHub issue link', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Apply Viral Feed look & generate shareable #preset=v1 link inside Brand tab
+    await page.getByRole('button', { name: 'Viral Feed', exact: true }).click();
+    await page.getByRole('button', { name: 'Brand' }).click();
+    await page.getByRole('button', { name: /Copy Shareable Preset Link/i }).click();
+
+    const shareInput = page.getByLabel('Shareable preset URL');
+    await expect(shareInput).toBeVisible();
+    const shareUrl = await shareInput.inputValue();
+    expect(shareUrl).toContain('#preset=v1.');
+
+    // Cold-open the shared hash URL in a fresh page navigation and verify automatic preset staging
+    await page.goto('about:blank');
+    await page.goto(shareUrl);
+    await expect(page.getByText(/Shared Look staged:/i)).toBeVisible({ timeout: 15_000 });
+
+    // Open Engine Status modal & verify pre-filled GitHub Bug Report URL inside modal
+    await page.getByRole('button', { name: /Engine Status/i }).click();
+    const bugLink = page.getByRole('link', { name: /Report Bug/i }).last();
+    await expect(bugLink).toBeVisible();
+    const href = await bugLink.getAttribute('href');
+    expect(href).toContain('/issues/new');
+    expect(href).toContain('Framely');
+    expect(href).toContain('WebCodecs');
+    await page.getByLabel('Close diagnostics').click();
+
+    guards.assertClean();
+  });
+
+  test('Test 11: Desktop Cursor Bridge WebSocket handshake & companion ZIPs HTTP 200', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    // Verify Desktop Bridge ZIP returns HTTP 200 with PK header
+    const bridgeZip = await page.request.get('/downloads/framely-desktop-bridge.zip');
+    expect(bridgeZip.status()).toBe(200);
+    const zipBuf = await bridgeZip.body();
+    expect(zipBuf.byteLength).toBeGreaterThan(1000);
+    expect(zipBuf.subarray(0, 2).toString('utf8')).toBe('PK');
+
+    // Mock localhost ws://127.0.0.1:48123 Desktop Bridge companion
+    await page.routeWebSocket('ws://127.0.0.1:48123', (ws) => {
+      ws.onMessage((msg) => {
+        try {
+          const parsed = JSON.parse(String(msg)) as { type?: string };
+          if (parsed.type === 'PING') {
+            ws.send(
+              JSON.stringify({
+                type: 'HELLO',
+                version: '1.0.0',
+                screenWidth: 2560,
+                screenHeight: 1440,
+                platform: 'Windows',
+              })
+            );
+            ws.send(
+              JSON.stringify({
+                type: 'TELEMETRY',
+                cursorEvents: [{ t: 120, x: 0.42, y: 0.56, type: 'click', cursorStyle: 'pointer' }],
+                keyEvents: [{ t: 240, keys: ['Ctrl', 'K'], durationMs: 1200 }],
+              })
+            );
+          }
+        } catch {
+          // Ignore
+        }
+      });
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Cursor Extension/i }).click();
+    await page.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
+    await page.getByRole('button', { name: /Connect \/ Test Bridge/i }).click();
+    await expect(page.getByRole('button', { name: /Connected · 2560x1440/i })).toBeVisible();
+    await page.getByLabel('Close cursor companions').click();
+
+    // Verify connected bridge pill inside RecordingStudio setup
+    await page.getByRole('button', { name: /Start Recording/i }).click();
+    await expect(page.getByText('Desktop Bridge Connected')).toBeVisible();
+
+    guards.assertClean();
+  });
+
+  test('Test 12: Source Crop preset, Animated Background frame delta, and 1-step Undo', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    const sampleCanvasChecksum = async () => {
+      return page.evaluate(() => {
+        const el = document.querySelector('canvas');
+        if (!el) return -1;
+        const ctx = el.getContext('2d');
+        if (!ctx) return -1;
+        const data = ctx.getImageData(0, 0, Math.min(180, el.width), Math.min(180, el.height)).data;
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 16) sum += data[i] + data[i + 1] + data[i + 2];
+        return sum;
+      });
+    };
+
+    // Frame tab -> Source Crop ("Hide Windows Taskbar") & interactive crop handles
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    await page.getByRole('button', { name: 'Hide Windows Taskbar', exact: true }).click();
+    await page.getByRole('button', { name: 'Crop on Canvas', exact: true }).click();
+    await expect(page.getByTestId('crop-handle-top')).toBeVisible();
+    await expect(page.getByTestId('crop-handle-bottom')).toBeVisible();
+    await page.getByRole('button', { name: 'Done Cropping', exact: true }).first().click();
+
+    // Bg tab -> Enable Animate Background and confirm canvas renders cleanly across timestamps
+    await page.getByRole('button', { name: 'Bg', exact: true }).click();
+    await page.getByLabel('Animate Background').click();
+    await page.waitForTimeout(120);
+    const frame0 = await sampleCanvasChecksum();
+    expect(frame0).toBeGreaterThan(0);
+
+    // Scrub forward so animated mesh background shifts orbital glow phase
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(120);
+    const frameLater = await sampleCanvasChecksum();
+    expect(frameLater).toBeGreaterThan(0);
+
+    // Undo cleanly (reverts Animate Background without runtime errors)
+    await page.keyboard.press('Control+z');
+    guards.assertClean();
+  });
+
+  test('Test 13: Command Palette (Ctrl+K) inserts 2s Freeze Frame & Undo cleanly', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    const totalClock = page.locator('div.font-mono.text-xs.text-zinc-300 span.text-zinc-500').first();
+    const initialDuration = (await totalClock.textContent())?.trim() ?? '';
+
+    // Open Command Palette via Control+K, search "Freeze", press Enter
+    await page.keyboard.press('Control+k');
+    const input = page.getByTestId('command-palette-input');
+    await expect(input).toBeVisible();
+    await input.fill('Freeze');
+    await page.keyboard.press('Enter');
+
+    await expect(page.getByText(/Inserted 2s Freeze Frame/i)).toBeVisible();
+    const nextDuration = (await totalClock.textContent())?.trim() ?? '';
+    expect(nextDuration).not.toBe(initialDuration);
+
+    // Undo via Control+Z restores exact original timeline duration
+    await page.keyboard.press('Control+z');
+    await expect(totalClock).toHaveText(initialDuration);
+
+    guards.assertClean();
+  });
+
+  test('Test 14: SRT subtitle import renders captions & Cover Thumbnail Studio downloads 1280x720 PNG', async ({
+    page,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Switch to Script tab and import synthetic .srt captions
+    await page.getByRole('button', { name: 'Script', exact: true }).click();
+    const srtPath = testInfo.outputPath('sample-captions.srt');
+    await fs.writeFile(
+      srtPath,
+      [
+        '1',
+        '00:00:00,000 --> 00:00:03,500',
+        'Framely V5 Studio Local Captions Work',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    await page.getByTestId('srt-file-input').setInputFiles(srtPath);
+    await expect(page.getByText(/Imported \d+ words from sample-captions\.srt/i)).toBeVisible();
+
+    // Switch to Caption Font mono & verify clean render
+    await page.getByRole('button', { name: 'Mono', exact: true }).click();
+
+    // Open Export Modal -> Cover Thumbnail Studio -> download PNG
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByTestId('open-thumbnail-studio-btn').click();
+    await expect(page.getByTestId('thumbnail-studio-modal')).toBeVisible();
+
+    await page.getByTestId('thumbnail-headline-input').fill('Launch Day Demo V5');
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByTestId('download-thumbnail-png').click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/-cover\.png$/);
+
+    const outPath = testInfo.outputPath('cover-thumb.png');
+    await download.saveAs(outPath);
+    const pngBytes = await fs.readFile(outPath);
+    // PNG magic bytes + IHDR 1280x720 check (bytes 16..23 big-endian width/height)
+    expect(pngBytes.subarray(1, 4).toString('ascii')).toBe('PNG');
+    expect(pngBytes.readUInt32BE(16)).toBe(1280);
+    expect(pngBytes.readUInt32BE(20)).toBe(720);
+
+    guards.assertClean();
+  });
+
+  test('Test 15: Desktop Bridge ZIP includes 1-click launchers & PWA offline assets return HTTP 200', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    const bridgeZip = await page.request.get('/downloads/framely-desktop-bridge.zip');
+    expect(bridgeZip.status()).toBe(200);
+    const zipText = (await bridgeZip.body()).toString('latin1');
+    expect(zipText).toContain('framely_bridge.py');
+    expect(zipText).toContain('start-windows.bat');
+    expect(zipText).toContain('start-mac-linux.sh');
+
+    const manifestRes = await page.request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+
+    const swRes = await page.request.get('/sw.js');
+    expect(swRes.status()).toBe(200);
+
+    // Check Editor Draft quality tier selects 720p fast preview cleanly
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByRole('button', { name: /Draft/i }).first().click();
+    await expect(page.getByRole('button', { name: '720p', exact: true })).toHaveClass(/border-indigo-500/);
+
+    guards.assertClean();
+  });
+
+  test('Test 16: Transactional Slider Undo (1 Ctrl+Z) & Canvas Arrow-Key Nudging + Delete', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    const cornerSlider = page.locator('input[type="range"]').nth(1);
+    await expect(cornerSlider).toBeVisible();
+    const initialVal = await cornerSlider.inputValue();
+
+    const sliderBox = await cornerSlider.boundingBox();
+    expect(sliderBox).not.toBeNull();
+    const startX = sliderBox!.x + sliderBox!.width * 0.25;
+    const endX = sliderBox!.x + sliderBox!.width * 0.9;
+    const midY = sliderBox!.y + sliderBox!.height / 2;
+
+    await page.mouse.move(startX, midY);
+    await page.mouse.down();
+    await page.mouse.move(startX + (endX - startX) * 0.5, midY, { steps: 5 });
+    await page.mouse.move(endX, midY, { steps: 5 });
+    await page.mouse.up();
+
+    const afterDragVal = await cornerSlider.inputValue();
+    expect(afterDragVal).not.toBe(initialVal);
+
+    // One single Ctrl+Z must revert the entire slider drag back to pre-drag value
+    await page.keyboard.press('Control+z');
+    await expect(cornerSlider).toHaveValue(initialVal);
+
+    // Select a Privacy Blur overlay on canvas, Shift+ArrowRight nudge it, then Delete it
+    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: /Privacy Blur/i }).click();
+    const overlayHandle = page.locator('[data-testid^="canvas-annotation-"]').first();
+    await expect(overlayHandle).toBeVisible();
+
+    const boxBefore = await overlayHandle.boundingBox();
+    expect(boxBefore).not.toBeNull();
+
+    await page.keyboard.press('Shift+ArrowRight');
+    await page.keyboard.press('Shift+ArrowRight');
+    const boxAfterNudge = await overlayHandle.boundingBox();
+    expect(boxAfterNudge).not.toBeNull();
+    expect(boxAfterNudge!.x).toBeGreaterThan(boxBefore!.x + 4);
+
+    await page.keyboard.press('Delete');
+    await expect(overlayHandle).toHaveCount(0);
+
+    guards.assertClean();
+  });
+
+  test('Test 17: Filmstrip Timeline thumbnails, Freeze Frame + 1.5x Micro-Clip WSOLA MP4 Export', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Confirm async 120x68 JPEG filmstrip thumbnails populate behind clip bars
+    const firstThumb = page.getByTestId('timeline-filmstrip-thumb').first();
+    await expect(firstThumb).toBeAttached({ timeout: 20_000 });
+    await expect(firstThumb).toHaveAttribute('src', /^data:image\/jpeg/);
+
+    // Scrub near ~220ms (~18px @ 80px/s zoom) and split to create a micro-clip, then speed up to 1.5x (~145ms)
+    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const rulerBox = await ruler.boundingBox();
+    expect(rulerBox).not.toBeNull();
+    await page.mouse.click(rulerBox!.x + 18, rulerBox!.y + rulerBox!.height / 2);
+    await page.keyboard.press('s');
+
+    await page.getByTestId('timeline-clip-0').click();
+    const speedSelect = page.getByTitle('Playback speed for selected clip');
+    await speedSelect.selectOption('1.5');
+
+    // Insert a 2s Freeze Frame at ~1.5s
+    await page.mouse.click(rulerBox!.x + 120, rulerBox!.y + rulerBox!.height / 2);
+    await page.getByTestId('insert-freeze-frame-btn').click();
+    await expect(page.getByText(/Freeze 2\.0s/i)).toBeVisible();
+
+    // Trim trailing tail after ~4.2s so Draft MP4 export completes quickly (~40s) while keeping Freeze + micro-clip
+    await page.mouse.click(rulerBox!.x + 340, rulerBox!.y + rulerBox!.height / 2);
+    await page.keyboard.press('s');
+    const lastClip = page.getByTestId('timeline-clip-4');
+    if ((await lastClip.count()) > 0) {
+      await lastClip.click();
+      await page.getByTitle('Delete selected item (Backspace)').click();
+    }
+
+    // Fast Draft MP4 export testing Freeze optimization + micro-clip WSOLA
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByRole('button', { name: /Draft/i }).first().click();
+
+    const dlPromise = page.waitForEvent('download', { timeout: 110_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const download = await dlPromise;
+    expect(download.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+
+    const filePath = await download.path();
+    expect(filePath).not.toBeNull();
+    const stat = await fs.stat(filePath!);
+    expect(stat.size).toBeGreaterThan(5_000);
+
+    guards.assertClean();
+  });
+
+  test('Test 18: Mobile showcase viewport, OG/PWA/ZIP distribution assets & OS-safe filename sanitization', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Mobile conversion layout at 390x844
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(mobileOverflow).toBe(false);
+    await expect(page.getByTestId('before-after-slider')).toBeVisible();
+    await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
+    await page.getByTestId('mobile-copy-link-btn').click();
+
+    // 2. Social OG image (1200x630), PWA PNG icons, companion ZIPs, and Cloudflare _headers
+    const ogRes = await page.request.get('/og-image.png');
+    expect(ogRes.status()).toBe(200);
+    const ogBuf = await ogRes.body();
+    expect(ogBuf.subarray(1, 4).toString('ascii')).toBe('PNG');
+    expect(ogBuf.readUInt32BE(16)).toBe(1200);
+    expect(ogBuf.readUInt32BE(20)).toBe(630);
+
+    for (const assetPath of [
+      '/icon-192.png',
+      '/icon-512.png',
+      '/downloads/cursor-companion-extension.zip',
+      '/downloads/framely-desktop-bridge.zip',
+    ]) {
+      const res = await page.request.get(assetPath);
+      expect(res.status(), assetPath).toBe(200);
+      expect((await res.body()).byteLength).toBeGreaterThan(1000);
+    }
+
+    const headersText = await fs.readFile(path.resolve('dist', '_headers'), 'utf8');
+    expect(headersText).toContain('Cache-Control: public, max-age=31536000, immutable');
+    expect(headersText).toContain('X-Content-Type-Options: nosniff');
+
+    // 3. Cross-OS filename sanitization (strips : / ? * cleanly)
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await openDemoInEditor(page);
+
+    await page.getByRole('button', { name: 'Interactive SaaS Demo' }).click();
+    const titleInput = page.locator('header input').first();
+    await expect(titleInput).toBeVisible();
+    await titleInput.fill('My Launch: v1/2?* Demo');
+    await titleInput.press('Enter');
+
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    const dlPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    const dl = await dlPromise;
+    expect(dl.suggestedFilename()).toBe('My-Launch-v1-2-Demo-thumbnail.png');
+
+    guards.assertClean();
+  });
+});

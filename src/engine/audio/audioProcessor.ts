@@ -1,0 +1,598 @@
+import { loadMediaBlob } from '../../db/database';
+import { getClipDurationMs } from '../compositor/timelineMath';
+import { getEditedDurationMs } from '../../store/useProjectStore';
+import type {
+  AudioConfig,
+  MusicTrackConfig,
+  Project,
+  SynthMusicPreset,
+} from '../../types/project';
+import { decodeAudioFromBlob } from '../analysis/audioAnalyzer';
+import { synthesizeClickSamples } from './clickSoundSynthesizer';
+
+/**
+ * Attaches the deterministic Studio Voice Enhance Web Audio graph for live preview.
+ */
+export function buildVoiceProcessingGraph(
+  ctx: BaseAudioContext,
+  sourceNode: AudioNode,
+  destination: AudioNode,
+  config: AudioConfig
+): { updateConfig: (next: AudioConfig) => void; pulseCutFade: () => void; disconnect: () => void } {
+  let activeConfig = config;
+  const highPass = ctx.createBiquadFilter();
+  highPass.type = 'highpass';
+  highPass.frequency.value = config.voiceEnhance || config.noiseReduction ? 85 : 20;
+
+  const warmthEq = ctx.createBiquadFilter();
+  warmthEq.type = 'lowshelf';
+  warmthEq.frequency.value = 160;
+  warmthEq.gain.value = config.voiceEnhance ? 1.8 : 0;
+
+  const presenceEq = ctx.createBiquadFilter();
+  presenceEq.type = 'peaking';
+  presenceEq.frequency.value = 3500;
+  presenceEq.Q.value = 1.1;
+  presenceEq.gain.value = config.voiceEnhance ? 2.5 : 0;
+
+  const deEsser = ctx.createBiquadFilter();
+  deEsser.type = 'peaking';
+  deEsser.frequency.value = 6800;
+  deEsser.Q.value = 2.2;
+  deEsser.gain.value = config.voiceEnhance ? -3.0 : 0;
+
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = config.autoLevel ? -22 : -14;
+  compressor.knee.value = 18;
+  compressor.ratio.value = config.voiceEnhance || config.autoLevel ? 4.5 : 1.0;
+  compressor.attack.value = 0.004;
+  compressor.release.value = 0.18;
+
+  const gainNode = ctx.createGain();
+  const computeTargetGain = (c: AudioConfig) => {
+    const makeup = c.autoLevel ? 1.35 : 1.0;
+    return c.muted ? 0 : Math.max(0, Math.min(2, c.volume * makeup));
+  };
+  gainNode.gain.value = computeTargetGain(config);
+
+  sourceNode
+    .connect(highPass)
+    .connect(warmthEq)
+    .connect(presenceEq)
+    .connect(deEsser)
+    .connect(compressor)
+    .connect(gainNode)
+    .connect(destination);
+
+  return {
+    updateConfig: (next: AudioConfig) => {
+      activeConfig = next;
+      highPass.frequency.value = next.voiceEnhance || next.noiseReduction ? 85 : 20;
+      warmthEq.gain.value = next.voiceEnhance ? 1.8 : 0;
+      presenceEq.gain.value = next.voiceEnhance ? 2.5 : 0;
+      deEsser.gain.value = next.voiceEnhance ? -3.0 : 0;
+      compressor.threshold.value = next.autoLevel ? -22 : -14;
+      compressor.ratio.value = next.voiceEnhance || next.autoLevel ? 4.5 : 1.0;
+      gainNode.gain.value = computeTargetGain(next);
+    },
+    pulseCutFade: () => {
+      try {
+        const now = ctx.currentTime;
+        const target = computeTargetGain(activeConfig);
+        gainNode.gain.cancelScheduledValues(now);
+        gainNode.gain.setValueAtTime(0, now);
+        gainNode.gain.linearRampToValueAtTime(target, now + 0.008);
+      } catch {
+        // Ignore if context is closed
+      }
+    },
+    disconnect: () => {
+      try {
+        highPass.disconnect();
+        warmthEq.disconnect();
+        presenceEq.disconnect();
+        deEsser.disconnect();
+        compressor.disconnect();
+        gainNode.disconnect();
+      } catch {
+        // Ignore
+      }
+    },
+  };
+}
+
+/**
+ * Generates a copyright-free deterministic synthesized ambient audio loop (48kHz stereo).
+ */
+export async function generateSynthMusicBed(
+  preset: SynthMusicPreset,
+  durationSec: number,
+  sampleRate = 48000
+): Promise<AudioBuffer | null> {
+  if (preset === 'none') return null;
+
+  const length = Math.max(sampleRate, Math.ceil(durationSec * sampleRate));
+  const ctx = new OfflineAudioContext(2, length, sampleRate);
+
+  const chordFreqs =
+    preset === 'lofi-chill'
+      ? [
+          [220, 261.63, 329.63, 392], // Am7
+          [174.61, 220, 261.63, 329.63], // Fmaj7
+          [196, 246.94, 293.66, 349.23], // G6
+          [164.81, 196, 246.94, 293.66], // Em7
+        ]
+      : preset === 'tech-pulse'
+      ? [
+          [130.81, 196, 261.63, 311.13],
+          [116.54, 174.61, 233.08, 293.66],
+          [146.83, 220, 261.63, 349.23],
+          [130.81, 196, 246.94, 329.63],
+        ]
+      : [
+          [146.83, 220, 293.66, 440],
+          [164.81, 246.94, 329.63, 493.88],
+        ];
+
+  const master = ctx.createGain();
+  master.gain.value = 0.25;
+  const lowpass = ctx.createBiquadFilter();
+  lowpass.type = 'lowpass';
+  lowpass.frequency.value = preset === 'tech-pulse' ? 1400 : 850;
+  master.connect(lowpass).connect(ctx.destination);
+
+  const barDuration = preset === 'ambient-pad' ? 4.0 : 2.5;
+  for (let t = 0, idx = 0; t < durationSec; t += barDuration, idx++) {
+    const chord = chordFreqs[idx % chordFreqs.length];
+    chord.forEach((freq, voiceIdx) => {
+      const osc = ctx.createOscillator();
+      osc.type = preset === 'tech-pulse' && voiceIdx === 0 ? 'triangle' : 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18 / chord.length, t + 0.35);
+      g.gain.linearRampToValueAtTime(0.001, Math.min(durationSec, t + barDuration));
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(Math.min(durationSec, t + barDuration + 0.05));
+    });
+  }
+
+  return ctx.startRendering();
+}
+
+/**
+ * Normalizes any AudioBuffer to 48000Hz Stereo.
+ */
+async function to48kStereo(buf: AudioBuffer): Promise<AudioBuffer> {
+  const rate = 48000;
+  if (buf.sampleRate === rate && buf.numberOfChannels === 2) return buf;
+  const len = Math.max(1, Math.ceil(buf.duration * rate));
+  const off = new OfflineAudioContext(2, len, rate);
+  const src = off.createBufferSource();
+  src.buffer = buf;
+  src.connect(off.destination);
+  src.start(0);
+  return off.startRendering();
+}
+
+/**
+ * Applies symmetric cosine micro fade-in and fade-out ramps (default 8ms) in-place
+ * to eliminate DC-offset clicks or pops at every non-destructive cut boundary.
+ */
+function applyMicroFadeInPlace(
+  left: Float32Array,
+  right: Float32Array,
+  startIdx: number,
+  length: number,
+  fadeSamples = 384
+): void {
+  if (length <= 4) return;
+  const rampLen = Math.min(fadeSamples, Math.floor(length / 2));
+  if (rampLen <= 1) return;
+
+  for (let i = 0; i < rampLen; i++) {
+    const fadeIn = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
+    const headIdx = startIdx + i;
+    if (headIdx >= 0 && headIdx < left.length) {
+      left[headIdx] *= fadeIn;
+      right[headIdx] *= fadeIn;
+    }
+
+    const fadeOut = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
+    const tailIdx = startIdx + length - 1 - i;
+    if (tailIdx >= 0 && tailIdx < left.length) {
+      left[tailIdx] *= fadeOut;
+      right[tailIdx] *= fadeOut;
+    }
+  }
+}
+
+/**
+ * Deterministic pure-TS WSOLA (Waveform Similarity Overlap-Add) pitch-preserving
+ * time-stretcher using a 25ms Hann window (50% COLA overlap) at 48kHz stereo.
+ */
+function stretchStereoClipWSOLA(
+  srcL: Float32Array,
+  srcR: Float32Array,
+  srcStartSample: number,
+  srcEndSample: number,
+  outSamples: number,
+  speed: number,
+  sampleRate: number
+): { left: Float32Array; right: Float32Array } {
+  const outL = new Float32Array(outSamples);
+  const outR = new Float32Array(outSamples);
+  if (outSamples <= 0) return { left: outL, right: outR };
+
+  // Unity speed fast path
+  if (Math.abs(speed - 1) < 0.01) {
+    const startInt = Math.max(0, Math.floor(srcStartSample));
+    const copyLen = Math.min(outSamples, Math.max(0, srcL.length - startInt));
+    outL.set(srcL.subarray(startInt, startInt + copyLen), 0);
+    outR.set(srcR.subarray(startInt, startInt + copyLen), 0);
+    return { left: outL, right: outR };
+  }
+
+  // 25ms COLA Hann window (1200 samples @ 48kHz, Hs = 600 = W/2)
+  const winSize = Math.round(0.025 * sampleRate) & ~1;
+  const halfWin = winSize >> 1;
+  const searchRadius = Math.round(0.008 * sampleRate); // ±8ms similarity search
+  const analysisHop = halfWin * speed;
+
+  const maxSrcIdx = Math.min(srcL.length - 1, Math.max(0, Math.floor(srcEndSample)));
+  const minSrcIdx = Math.max(0, Math.min(maxSrcIdx, Math.floor(srcStartSample)));
+  const srcSpan = Math.max(0, maxSrcIdx - minSrcIdx + 1);
+
+  // Guard micro-clips (< ~60ms or smaller than 2 Hann windows) against NaN/attenuation
+  if (srcSpan < winSize * 2 || outSamples < winSize * 2) {
+    if (srcL.length === 0 || srcSpan === 0) return { left: outL, right: outR };
+    const maxOffset = Math.max(0, srcSpan - 1);
+    const denomOut = Math.max(1, outSamples - 1);
+    for (let i = 0; i < outSamples; i++) {
+      const fIdx = minSrcIdx + (i / denomOut) * maxOffset;
+      const i0 = Math.max(minSrcIdx, Math.min(maxSrcIdx, Math.floor(fIdx)));
+      const i1 = Math.max(minSrcIdx, Math.min(maxSrcIdx, i0 + 1));
+      const frac = fIdx - i0;
+      const l = srcL[i0] * (1 - frac) + srcL[i1] * frac;
+      const r = srcR[i0] * (1 - frac) + srcR[i1] * frac;
+      outL[i] = Number.isFinite(l) ? l : 0;
+      outR[i] = Number.isFinite(r) ? r : 0;
+    }
+    return { left: outL, right: outR };
+  }
+
+  const hann = new Float32Array(winSize);
+  for (let n = 0; n < winSize; n++) {
+    hann[n] = 0.5 * (1 - Math.cos((2 * Math.PI * n) / winSize));
+  }
+
+  const readMono = (idx: number) => (idx >= minSrcIdx && idx <= maxSrcIdx ? 0.5 * (srcL[idx] + srcR[idx]) : 0);
+
+  let prevNaturalNext = minSrcIdx;
+
+  for (let outPos = 0, frameIdx = 0; outPos < outSamples; outPos += halfWin, frameIdx++) {
+    const nominalStart = Math.round(minSrcIdx + frameIdx * analysisHop);
+    let bestStart = nominalStart;
+
+    if (frameIdx > 0) {
+      let bestCorr = -Infinity;
+      let coarseBestOffset = 0;
+
+      // Coarse correlation scan (stride 4)
+      for (let off = -searchRadius; off <= searchRadius; off += 4) {
+        let dot = 0;
+        let energyRef = 1e-8;
+        let energyCand = 1e-8;
+        const candBase = nominalStart + off;
+        for (let k = 0; k < halfWin; k += 4) {
+          const refVal = readMono(prevNaturalNext + k);
+          const candVal = readMono(candBase + k);
+          dot += refVal * candVal;
+          energyRef += refVal * refVal;
+          energyCand += candVal * candVal;
+        }
+        const denom = Math.sqrt(energyRef * energyCand);
+        const norm = denom > 1e-12 && Number.isFinite(denom) ? dot / denom : 0;
+        if (norm > bestCorr) {
+          bestCorr = norm;
+          coarseBestOffset = off;
+        }
+      }
+
+      // Fine sample-accurate refinement around coarse peak
+      let fineBestOffset = coarseBestOffset;
+      bestCorr = -Infinity;
+      const fineMin = Math.max(-searchRadius, coarseBestOffset - 4);
+      const fineMax = Math.min(searchRadius, coarseBestOffset + 4);
+      for (let off = fineMin; off <= fineMax; off++) {
+        let dot = 0;
+        let energyRef = 1e-8;
+        let energyCand = 1e-8;
+        const candBase = nominalStart + off;
+        for (let k = 0; k < halfWin; k += 2) {
+          const refVal = readMono(prevNaturalNext + k);
+          const candVal = readMono(candBase + k);
+          dot += refVal * candVal;
+          energyRef += refVal * refVal;
+          energyCand += candVal * candVal;
+        }
+        const denom = Math.sqrt(energyRef * energyCand);
+        const norm = denom > 1e-12 && Number.isFinite(denom) ? dot / denom : 0;
+        if (norm > bestCorr) {
+          bestCorr = norm;
+          fineBestOffset = off;
+        }
+      }
+
+      bestStart = nominalStart + fineBestOffset;
+    }
+
+    const grainWriteLen = Math.min(winSize, outSamples - outPos);
+    for (let n = 0; n < grainWriteLen; n++) {
+      const sIdx = bestStart + n;
+      if (sIdx >= minSrcIdx && sIdx <= maxSrcIdx) {
+        const w = hann[n];
+        outL[outPos + n] += srcL[sIdx] * w;
+        outR[outPos + n] += srcR[sIdx] * w;
+      }
+    }
+
+    prevNaturalNext = bestStart + halfWin;
+  }
+
+  return { left: outL, right: outR };
+}
+
+/**
+ * Produces the final deterministic 48kHz Stereo mix for MP4 export:
+ * - Main edited video clips (with 8ms zero-click fades & WSOLA pitch-safe speed ramps)
+ * - Voiceover clips inserted at timeline timestamps (with 8ms micro-fades)
+ * - Studio Voice Enhance (85Hz HPF, Noise Gate, EQ, Compressor, -14 LUFS normalize)
+ * - Background music (uploaded or synthesized) with smooth -14dB auto-ducking on speech
+ */
+export async function renderDeterministicExportAudio(
+  project: Project
+): Promise<{ left: Float32Array; right: Float32Array; totalSamples: number } | null> {
+  const targetRate = 48000;
+  const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
+  const totalSamples = Math.max(1, Math.floor((editedDurationMs / 1000) * targetRate));
+  const fadeSamples = Math.round(0.008 * targetRate); // 8ms cosine fade-in/out
+
+  const speechLeft = new Float32Array(totalSamples);
+  const speechRight = new Float32Array(totalSamples);
+  let hasAnyAudio = false;
+
+  // 1. Mix primary & appended video clip audio
+  const decodedCache = new Map<string, AudioBuffer | null>();
+  const loadClipAudio = async (blobId: string): Promise<AudioBuffer | null> => {
+    if (decodedCache.has(blobId)) return decodedCache.get(blobId) ?? null;
+    const rec = await loadMediaBlob(blobId);
+    if (!rec) {
+      decodedCache.set(blobId, null);
+      return null;
+    }
+    const raw = await decodeAudioFromBlob(rec.blob);
+    const norm = raw && raw.length > 0 ? await to48kStereo(raw) : null;
+    decodedCache.set(blobId, norm);
+    return norm;
+  };
+
+  if (!project.audioConfig.muted) {
+    let outOffset = 0;
+    for (let ci = 0; ci < project.clips.length; ci++) {
+      const clip = project.clips[ci];
+      const clipOutMs = getClipDurationMs(clip);
+      const clipOutSamples = Math.max(
+        0,
+        Math.min(totalSamples - outOffset, Math.floor((clipOutMs / 1000) * targetRate))
+      );
+
+      if (clip.isFreeze || clipOutSamples <= 0) {
+        outOffset += clipOutSamples;
+        continue;
+      }
+
+      const blobId = clip.sourceBlobId ?? project.media.screenBlobId;
+      const buf = await loadClipAudio(blobId);
+
+      if (buf) {
+        hasAnyAudio = true;
+        const srcL = buf.getChannelData(0);
+        const srcR = buf.numberOfChannels > 1 ? buf.getChannelData(1) : srcL;
+        const startSample = (clip.sourceStartMs / 1000) * targetRate;
+        const endSample = (clip.sourceEndMs / 1000) * targetRate;
+
+        const stretched = stretchStereoClipWSOLA(
+          srcL,
+          srcR,
+          startSample,
+          endSample,
+          clipOutSamples,
+          clip.speed,
+          targetRate
+        );
+        const prevClip = ci > 0 ? project.clips[ci - 1] : null;
+        const nextClip = ci < project.clips.length - 1 ? project.clips[ci + 1] : null;
+        const speedTransition =
+          (prevClip && prevClip.speed !== clip.speed) ||
+          (nextClip && nextClip.speed !== clip.speed);
+        const transitionFade = speedTransition ? Math.round(0.015 * targetRate) : fadeSamples;
+        applyMicroFadeInPlace(stretched.left, stretched.right, 0, clipOutSamples, transitionFade);
+
+        for (let i = 0; i < clipOutSamples; i++) {
+          speechLeft[outOffset + i] += stretched.left[i];
+          speechRight[outOffset + i] += stretched.right[i];
+        }
+      }
+      outOffset += clipOutSamples;
+    }
+  }
+  decodedCache.clear();
+
+  // 2. Mix Voiceover clips with symmetric 8ms micro-fades
+  for (const vo of project.voiceoverClips ?? []) {
+    const rec = await loadMediaBlob(vo.blobId);
+    if (!rec) continue;
+    const raw = await decodeAudioFromBlob(rec.blob);
+    if (!raw || raw.length === 0) continue;
+    const buf = await to48kStereo(raw);
+    hasAnyAudio = true;
+    const srcL = buf.getChannelData(0);
+    const srcR = buf.numberOfChannels > 1 ? buf.getChannelData(1) : srcL;
+    const startIdx = Math.max(0, Math.floor((vo.startTimeMs / 1000) * targetRate));
+    const voLen = Math.min(srcL.length, Math.max(0, totalSamples - startIdx));
+    if (voLen > 0) {
+      const rampLen = Math.min(fadeSamples, Math.floor(voLen / 2));
+      for (let i = 0; i < voLen; i++) {
+        let env = 1;
+        if (rampLen > 1) {
+          if (i < rampLen) env = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
+          else if (i >= voLen - rampLen) {
+            const distFromEnd = voLen - 1 - i;
+            env = 0.5 * (1 - Math.cos((Math.PI * distFromEnd) / rampLen));
+          }
+        }
+        speechLeft[startIdx + i] += srcL[i] * vo.volume * env;
+        speechRight[startIdx + i] += srcR[i] * vo.volume * env;
+      }
+    }
+  }
+
+  // 3. Apply Studio Voice Enhance OfflineAudioContext DSP + Noise Gate
+  if (hasAnyAudio) {
+    if (project.audioConfig.noiseReduction) {
+      // Soft adaptive noise gate with subtle -58dB warm pink comfort floor
+      const win = 480; // 10ms
+      let pinkState = 0;
+      let rngState = 0x9e3779b9;
+      for (let i = 0; i < totalSamples; i += win) {
+        let sum = 0;
+        const end = Math.min(totalSamples, i + win);
+        for (let j = i; j < end; j++) {
+          sum += speechLeft[j] * speechLeft[j];
+        }
+        const rms = Math.sqrt(sum / Math.max(1, end - i));
+        if (rms < 0.008) {
+          for (let j = i; j < end; j++) {
+            rngState = (1664525 * rngState + 1013904223) >>> 0;
+            const white = (rngState / 0xffffffff) * 2 - 1;
+            pinkState = 0.85 * pinkState + 0.15 * white;
+            const comfort = pinkState * 0.0012; // ~-58dBFS warm room tone
+            speechLeft[j] = speechLeft[j] * 0.15 + comfort;
+            speechRight[j] = speechRight[j] * 0.15 + comfort;
+          }
+        }
+      }
+    }
+
+    const speechCtx = new OfflineAudioContext(2, totalSamples, targetRate);
+    const speechBuf = speechCtx.createBuffer(2, totalSamples, targetRate);
+    speechBuf.copyToChannel(speechLeft, 0);
+    speechBuf.copyToChannel(speechRight, 1);
+    const src = speechCtx.createBufferSource();
+    src.buffer = speechBuf;
+    buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
+    src.start(0);
+    const processedSpeech = await speechCtx.startRendering();
+    speechLeft.set(processedSpeech.getChannelData(0));
+    speechRight.set(processedSpeech.getChannelData(1));
+
+    // Normalize toward -14 LUFS approx (~0.2 RMS) if autoLevel is enabled
+    if (project.audioConfig.autoLevel) {
+      let peak = 0;
+      for (let i = 0; i < totalSamples; i++) {
+        const a = Math.max(Math.abs(speechLeft[i]), Math.abs(speechRight[i]));
+        if (a > peak) peak = a;
+      }
+      if (peak > 0.02 && peak < 0.89) {
+        const gain = Math.min(2.4, 0.89 / peak);
+        for (let i = 0; i < totalSamples; i++) {
+          speechLeft[i] *= gain;
+          speechRight[i] *= gain;
+        }
+      }
+    }
+  }
+
+  // 4. Background Music + Auto-Ducking (-14dB)
+  const musicCfg: MusicTrackConfig | undefined = project.musicTrack;
+  if (musicCfg?.enabled) {
+    let musicBuf: AudioBuffer | null = null;
+    if (musicCfg.sourceType === 'upload' && musicCfg.blobId) {
+      const rec = await loadMediaBlob(musicCfg.blobId);
+      if (rec) {
+        const raw = await decodeAudioFromBlob(rec.blob);
+        if (raw) musicBuf = await to48kStereo(raw);
+      }
+    } else if (musicCfg.sourceType === 'synth' && musicCfg.synthPreset !== 'none') {
+      musicBuf = await generateSynthMusicBed(
+        musicCfg.synthPreset,
+        editedDurationMs / 1000,
+        targetRate
+      );
+    }
+
+    if (musicBuf && musicBuf.length > 0) {
+      hasAnyAudio = true;
+      const mL = musicBuf.getChannelData(0);
+      const mR = musicBuf.numberOfChannels > 1 ? musicBuf.getChannelData(1) : mL;
+      let duckGain = 1.0;
+
+      for (let i = 0; i < totalSamples; i++) {
+        const speechAmp = Math.max(Math.abs(speechLeft[i]), Math.abs(speechRight[i]));
+        const targetDuck = musicCfg.autoDuck && speechAmp > 0.03 ? 0.2 : 1.0; // ~ -14dB
+        duckGain += (targetDuck - duckGain) * (targetDuck < duckGain ? 0.008 : 0.0005);
+
+        const mIdx = i % mL.length;
+        speechLeft[i] += mL[mIdx] * musicCfg.volume * duckGain;
+        speechRight[i] += mR[mIdx] * musicCfg.volume * duckGain;
+      }
+    }
+  }
+
+  if (!hasAnyAudio && !project.cursorConfig?.clickSoundEnabled) return null;
+
+  // 5. Mix Tactile Click SFX at exact telemetry click timestamps
+  if (project.cursorConfig?.clickSoundEnabled && project.telemetry?.cursorEvents.length) {
+    const clickStyle = project.cursorConfig.clickSoundStyle ?? 'macos-trackpad';
+    const clickVol = Math.max(0, Math.min(1, project.cursorConfig.clickSoundVolume ?? 0.45));
+    const clickPcm = synthesizeClickSamples(clickStyle, targetRate);
+
+    const mapSourceToTimelineMs = (sourceMs: number): number | null => {
+      let cursor = 0;
+      for (const clip of project.clips) {
+        const dur = getClipDurationMs(clip);
+        if (!clip.isFreeze && sourceMs >= clip.sourceStartMs && sourceMs <= clip.sourceEndMs) {
+          return cursor + (sourceMs - clip.sourceStartMs) / clip.speed;
+        }
+        cursor += dur;
+      }
+      return null;
+    };
+
+    for (const ev of project.telemetry.cursorEvents) {
+      if (ev.type !== 'click' && ev.type !== 'mousedown') continue;
+      const tMs = mapSourceToTimelineMs(ev.t);
+      if (tMs === null) continue;
+      const startSample = Math.max(0, Math.floor((tMs / 1000) * targetRate));
+      if (startSample >= totalSamples) continue;
+      hasAnyAudio = true;
+      for (let k = 0; k < clickPcm.length && startSample + k < totalSamples; k++) {
+        const sample = clickPcm[k] * clickVol;
+        speechLeft[startSample + k] += sample;
+        speechRight[startSample + k] += sample;
+      }
+    }
+  }
+
+  if (!hasAnyAudio) return null;
+
+  // Soft limiter to prevent digital clipping
+  for (let i = 0; i < totalSamples; i++) {
+    speechLeft[i] = Math.tanh(speechLeft[i]);
+    speechRight[i] = Math.tanh(speechRight[i]);
+  }
+
+  return { left: speechLeft, right: speechRight, totalSamples };
+}
