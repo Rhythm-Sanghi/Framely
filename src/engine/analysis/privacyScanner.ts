@@ -26,6 +26,17 @@ export async function scanFrameForSensitiveText(
   ctx.drawImage(video, 0, 0, w, h);
 
   try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Browser is offline');
+    }
+    // Pre-flight CDN reachability before spawning Tesseract Web Worker so offline/firewall blocks
+    // fail cleanly without triggering an uncaught WorkerGlobalScope importScripts exception.
+    const probe = await fetch('https://cdn.jsdelivr.net/npm/tesseract.js@v7.0.0/dist/worker.min.js', {
+      method: 'HEAD',
+    });
+    if (!probe.ok) {
+      throw new Error(`OCR CDN returned HTTP ${probe.status}`);
+    }
     const Tesseract = await import('tesseract.js');
     const result = await Tesseract.recognize(canvas, 'eng');
     const proposals: Omit<AnnotationSegment, 'id'>[] = [];
@@ -56,7 +67,16 @@ export async function scanFrameForSensitiveText(
       }
     }
     return proposals;
-  } catch {
-    return [];
+  } catch (err) {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (offline) {
+      throw new Error(
+        'Offline — OCR model unavailable without initial download. Add Privacy Blur or Mosaic boxes manually.'
+      );
+    }
+    const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+    throw new Error(
+      `OCR model unavailable or failed to initialize${detail}. Add Privacy Blur or Mosaic boxes manually.`
+    );
   }
 }

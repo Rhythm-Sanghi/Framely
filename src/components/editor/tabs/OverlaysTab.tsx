@@ -119,8 +119,13 @@ export function OverlaysTab() {
       } finally {
         URL.revokeObjectURL(url);
       }
-    } catch {
-      addToast('Sensitive text scan failed.', 'error');
+    } catch (err) {
+      addToast(
+        err instanceof Error
+          ? err.message
+          : 'OCR scan unavailable — add Privacy Blur or Mosaic boxes manually.',
+        'error'
+      );
     } finally {
       setIsScanning(false);
     }

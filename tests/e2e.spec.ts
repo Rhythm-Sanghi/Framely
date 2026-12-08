@@ -1712,4 +1712,147 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     guards.assertClean();
   });
+
+  test('Test 29: Keyboard navigation — project card Enter opens editor, Escape & ARIA close modals cleanly', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // 1. Export modal has role=dialog, accessible close button, and closes on Escape
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByLabel('Close export modal')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+
+    // 2. Shortcuts modal opens with ?, has role=dialog, lists Ctrl+S, and closes on Escape
+    await page.keyboard.press('?');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByText(/Save project locally/i)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+
+    // 3. Project card on LandingPage is keyboard-focusable and opens with Enter
+    await page.getByTitle('Back to Projects').click();
+    const projectCard = page.locator('[data-testid^="project-card-"]').first();
+    await expect(projectCard).toBeVisible();
+    await projectCard.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 15_000 });
+
+    // 4. Extension modal & Diagnostics modal both support role=dialog + Escape
+    await page.getByTitle('Back to Projects').click();
+    await page.getByRole('button', { name: /Cursor Extension/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+
+    await page.getByRole('button', { name: /Engine Status/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+
+    guards.assertClean();
+  });
+
+  test('Test 30: Actionable offline/OCR/import error messages & accurate desktop unsupported-capture banner', async ({
+    page,
+    baseURL,
+  }, testInfo) => {
+    test.setTimeout(90_000);
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Desktop browser without getDisplayMedia must NOT display mobile "open on your laptop" copy
+    const noCapCtx = await page.context().browser()!.newContext({ viewport: { width: 1366, height: 768 } });
+    await noCapCtx.addInitScript(() => {
+      if (navigator.mediaDevices) {
+        Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+          value: undefined,
+          configurable: true,
+        });
+      }
+    });
+    const noCapPage = await noCapCtx.newPage();
+    await noCapPage.goto(baseURL!);
+    await expect(noCapPage.getByText(/Limited Browser Media Support Detected/i)).toBeVisible();
+    await expect(noCapPage.getByTestId('mobile-showcase-cta')).toHaveCount(0);
+    await noCapCtx.close();
+
+    // 2. Non-video file drop gives clear supported-formats error message
+    await page.goto('/');
+    await fs.mkdir(testInfo.outputDir, { recursive: true });
+    const txtPath = path.join(testInfo.outputDir, 'notes.txt');
+    await fs.writeFile(txtPath, 'not a video');
+    await page.locator('input[type="file"]').setInputFiles(txtPath);
+    await expect(page.getByText(/MP4, WebM, MOV/i).first()).toBeVisible({ timeout: 8_000 });
+
+    // 3. Offline OCR scan must surface OCR unavailable error cleanly (no worker crash or false "No sensitive text")
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.context().setOffline(true);
+    try {
+      await page.getByRole('button', { name: /Scan Frame for Emails/i }).click();
+      await expect(page.getByText(/OCR.*unavailable|offline|manually/i).first()).toBeVisible({
+        timeout: 15_000,
+      });
+    } finally {
+      await page.context().setOffline(false);
+    }
+
+    guards.assertClean();
+  });
+
+  test('Test 31: Common screen sizes (1920x1080, 1366x768, 1280x720, 768x1024, 390x844) render without overflow or offscreen buttons', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    for (const vp of [
+      { width: 1920, height: 1080 },
+      { width: 1366, height: 768 },
+      { width: 1280, height: 720 },
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/');
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+      );
+      expect(overflow, `Landing overflow at ${vp.width}x${vp.height}`).toBe(false);
+    }
+
+    // Check Editor + ExportModal fit cleanly on desktop, laptop (1280x720), and tablet (768x1024)
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await openDemoInEditor(page);
+
+    for (const vp of [
+      { width: 1920, height: 1080 },
+      { width: 1280, height: 720 },
+      { width: 768, height: 1024 },
+    ]) {
+      await page.setViewportSize(vp);
+      const exportBtn = page.getByRole('button', { name: /Export Video/i });
+      await expect(exportBtn).toBeVisible();
+      const box = await exportBtn.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width + 1);
+
+      const editorOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+      );
+      expect(editorOverflow, `Editor overflow at ${vp.width}x${vp.height}`).toBe(false);
+    }
+
+    // Verify ExportModal fits vertically inside 1280x720 laptop screen
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    const modalBox = await page.getByRole('dialog').boundingBox();
+    expect(modalBox).not.toBeNull();
+    expect(modalBox!.height).toBeLessThanOrEqual(720);
+
+    guards.assertClean();
+  });
 });

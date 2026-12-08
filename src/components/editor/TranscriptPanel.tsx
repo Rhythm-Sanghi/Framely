@@ -115,7 +115,16 @@ export function TranscriptPanel() {
       setTranscript(words);
       addToast(`Transcribed ${words.length} words locally!`, 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Transcription failed', 'error');
+      const rawMsg = err instanceof Error ? err.message : 'Transcription failed';
+      const offlineHint =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        /fetch|network|offline|download|failed to load/i.test(rawMsg);
+      addToast(
+        offlineHint
+          ? 'Whisper AI weights unavailable offline — connect once to cache the model, or import an .srt/.vtt subtitle file.'
+          : rawMsg,
+        'error'
+      );
     } finally {
       workerRef.current?.terminate();
       workerRef.current = null;

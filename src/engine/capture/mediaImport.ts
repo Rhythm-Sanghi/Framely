@@ -8,8 +8,9 @@ import {
 import { probeVideoMetadata } from './webmDurationFix';
 
 export async function importVideoFile(file: File): Promise<Project> {
-  if (!file.type.startsWith('video/')) {
-    throw new Error('Please choose a valid video file (MP4, WebM, or MOV).');
+  const hasVideoExt = /\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name);
+  if (!file.type.startsWith('video/') && !(file.type === '' && hasVideoExt)) {
+    throw new Error('Please choose a valid video file (MP4, WebM, MOV, MKV, or .framely).');
   }
 
   const meta = await probeVideoMetadata(file);

@@ -179,7 +179,7 @@ export function BentoFeatureGrid() {
               </div>
               <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-1 border-t border-white/5">
                 <span>Word-level captions + cuts</span>
-                <span className="text-sky-400 font-mono">100% offline</span>
+                <span className="text-sky-400 font-mono">Caches locally</span>
               </div>
             </div>
 
