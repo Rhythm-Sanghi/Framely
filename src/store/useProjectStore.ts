@@ -591,7 +591,13 @@ export const useProjectStore = create<ProjectStore>()(
 
       addToast: (message, type = 'info') => {
         const id = createId('toast');
-        set((state) => ({ toasts: [...state.toasts, { id, message, type }] }));
+        // Replace any identical active toast so fast repeat actions do not stack duplicates
+        set((state) => ({
+          toasts: [
+            ...state.toasts.filter((t) => !(t.message === message && t.type === type)),
+            { id, message, type },
+          ],
+        }));
         setTimeout(() => {
           get().removeToast(id);
         }, 3500);
