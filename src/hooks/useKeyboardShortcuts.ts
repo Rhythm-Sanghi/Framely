@@ -17,6 +17,15 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Explicit local save shortcut (Ctrl/Cmd+S) — flush immediately & prevent browser save dialog or clip split
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void state.flushPendingSave().then((ok) => {
+          if (ok) state.addToast('Saved project locally', 'success');
+        });
+        return;
+      }
+
       if (state.isCommandPaletteOpen) {
         return;
       }
@@ -136,11 +145,13 @@ export function useKeyboardShortcuts() {
           break;
         case 's':
         case 'S':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
           e.preventDefault();
           state.splitClipAt(state.currentTimeMs);
           break;
         case 'z':
         case 'Z':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
           e.preventDefault();
           state.addZoomSegment({
             startTimeMs: state.currentTimeMs,
@@ -153,12 +164,14 @@ export function useKeyboardShortcuts() {
           break;
         case 'm':
         case 'M':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
           e.preventDefault();
           state.addChapter(state.currentTimeMs);
           state.addToast('Added chapter marker at playhead', 'success');
           break;
         case 'f':
         case 'F':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
           e.preventDefault();
           state.insertFreezeFrameAt(state.currentTimeMs, 2000);
           state.addToast('Inserted 2s Freeze Frame at playhead', 'success');

@@ -1,4 +1,4 @@
-import { loadMediaBlob, saveMediaBlob, saveProject } from '../../db/database';
+import { deleteMediaBlob, loadMediaBlob, saveMediaBlob, saveProject } from '../../db/database';
 import { sanitizeExportFilename } from '../export/filenameUtils';
 import { ensureProjectDefaults, type Project } from '../../types/project';
 
@@ -171,17 +171,23 @@ export async function importFramelyArchive(file: File): Promise<Project> {
       throw new Error('Unsupported compressed .framely archive.');
     }
     const compSize = view.getUint32(pos + 18, true);
+    const uncompSize = view.getUint32(pos + 22, true);
+    const expectedCrc = view.getUint32(pos + 14, true);
     const nameLen = view.getUint16(pos + 26, true);
     const extraLen = view.getUint16(pos + 28, true);
     const nameStart = pos + 30;
     const dataStart = nameStart + nameLen + extraLen;
     const dataEnd = dataStart + compSize;
-    if (dataEnd > bytes.length) {
+    if (compSize !== uncompSize || dataEnd > bytes.length) {
       throw new Error('Corrupted .framely archive.');
     }
 
     const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
-    files.set(name, bytes.subarray(dataStart, dataEnd));
+    const entryBytes = bytes.subarray(dataStart, dataEnd);
+    if ((expectedCrc >>> 0) !== crc32Bytes(entryBytes)) {
+      throw new Error(`Corrupted .framely archive: CRC mismatch for ${name}.`);
+    }
+    files.set(name, entryBytes);
     pos = dataEnd;
   }
 
@@ -190,9 +196,30 @@ export async function importFramelyArchive(file: File): Promise<Project> {
     throw new Error('Missing project.json inside .framely archive.');
   }
 
-  const parsed = JSON.parse(decoder.decode(projectRaw)) as { project?: Project };
-  if (!parsed?.project) {
+  let parsed: { project?: Project };
+  try {
+    parsed = JSON.parse(decoder.decode(projectRaw)) as { project?: Project };
+  } catch {
+    throw new Error('Corrupted .framely archive: invalid project JSON.');
+  }
+  if (
+    !parsed?.project ||
+    typeof parsed.project !== 'object' ||
+    typeof parsed.project.title !== 'string' ||
+    !parsed.project.media ||
+    typeof parsed.project.media.width !== 'number' ||
+    typeof parsed.project.media.height !== 'number' ||
+    !Array.isArray(parsed.project.clips) ||
+    parsed.project.clips.length === 0
+  ) {
     throw new Error('Invalid project metadata inside .framely archive.');
+  }
+
+  if (
+    parsed.project.media.screenBlobId &&
+    !files.has(`media/${parsed.project.media.screenBlobId}`)
+  ) {
+    throw new Error('Corrupted .framely archive: missing primary media track.');
   }
 
   let mimeMap: Record<string, string> = {};
@@ -205,20 +232,69 @@ export async function importFramelyArchive(file: File): Promise<Project> {
     }
   }
 
-  for (const [name, data] of files.entries()) {
-    if (!name.startsWith('media/')) continue;
-    const id = name.slice('media/'.length);
-    const mimeType = mimeMap[id] || 'application/octet-stream';
-    const copy = new Uint8Array(data.length);
-    copy.set(data);
-    await saveMediaBlob(id, new Blob([copy.buffer], { type: mimeType }), mimeType);
-  }
+  const now = Date.now();
+  const blobIdMap = new Map<string, string>();
+  const writtenBlobIds: string[] = [];
 
-  const hydrated = ensureProjectDefaults({
-    ...parsed.project,
-    id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    updatedAt: Date.now(),
-  });
-  await saveProject(hydrated);
-  return hydrated;
+  try {
+    let idx = 0;
+    for (const [name, data] of files.entries()) {
+      if (!name.startsWith('media/')) continue;
+      const oldId = name.slice('media/'.length);
+      if (!oldId || oldId.includes('..') || oldId.includes('/')) continue;
+      const newId = `media_imp_${now}_${idx++}_${Math.random().toString(36).slice(2, 7)}`;
+      blobIdMap.set(oldId, newId);
+      const mimeType = mimeMap[oldId] || 'application/octet-stream';
+      const copy = new Uint8Array(data.length);
+      copy.set(data);
+      await saveMediaBlob(newId, new Blob([copy.buffer], { type: mimeType }), mimeType);
+      writtenBlobIds.push(newId);
+    }
+
+    const remap = (oldId?: string): string | undefined =>
+      oldId ? blobIdMap.get(oldId) ?? oldId : undefined;
+
+    const src = parsed.project;
+    const remapped: Project = {
+      ...src,
+      id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      updatedAt: now,
+      media: {
+        ...src.media,
+        screenBlobId: remap(src.media.screenBlobId) ?? src.media.screenBlobId,
+        webcamBlobId: remap(src.media.webcamBlobId),
+      },
+      canvasStyle: {
+        ...src.canvasStyle,
+        customImageId: remap(src.canvasStyle?.customImageId),
+      },
+      musicTrack: src.musicTrack
+        ? { ...src.musicTrack, blobId: remap(src.musicTrack.blobId) ?? src.musicTrack.blobId }
+        : src.musicTrack,
+      brandWatermark: src.brandWatermark
+        ? { ...src.brandWatermark, logoBlobId: remap(src.brandWatermark.logoBlobId) }
+        : src.brandWatermark,
+      clips: src.clips.map((c) => ({
+        ...c,
+        sourceBlobId: remap(c.sourceBlobId),
+      })),
+      voiceoverClips: src.voiceoverClips?.map((v) => ({
+        ...v,
+        blobId: remap(v.blobId) ?? v.blobId,
+      })),
+      titleCards: src.titleCards?.map((t) => ({
+        ...t,
+        logoBlobId: remap(t.logoBlobId),
+      })),
+    };
+
+    const hydrated = ensureProjectDefaults(remapped);
+    await saveProject(hydrated);
+    return hydrated;
+  } catch (err) {
+    for (const id of writtenBlobIds) {
+      await deleteMediaBlob(id).catch(() => {});
+    }
+    throw err;
+  }
 }

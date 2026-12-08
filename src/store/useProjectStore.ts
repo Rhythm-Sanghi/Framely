@@ -68,7 +68,7 @@ interface UIAndPlaybackState {
   isCommandPaletteOpen: boolean;
   isThumbnailModalOpen: boolean;
   isCroppingSource: boolean;
-  saveStatus: 'idle' | 'saving' | 'saved';
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt: number | null;
   toasts: ToastMessage[];
 }
@@ -77,6 +77,7 @@ interface ProjectActions {
   setView: (view: AppView) => void;
   setProject: (project: Project | null) => void;
   replaceProjectAtomic: (nextProject: Project) => void;
+  flushPendingSave: () => Promise<boolean>;
   updateTitle: (title: string) => void;
   updateCanvasStyle: (partial: Partial<CanvasStyle>) => void;
   updateWebcamConfig: (partial: Partial<WebcamConfig>) => void;
@@ -163,20 +164,57 @@ interface ProjectActions {
 export type ProjectStore = EditableProjectState & UIAndPlaybackState & ProjectActions;
 
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingProjectToSave: Project | null = null;
+let lastScheduledProject: Project | null = null;
+let suppressAutoPersistProject: Project | null = null;
+let activeSavePromise: Promise<boolean> | null = null;
+
+export function hasPendingProjectSave(): boolean {
+  const status = useProjectStore.getState().saveStatus;
+  return Boolean(saveDebounceTimer || activeSavePromise || pendingProjectToSave || status === 'error');
+}
+
+async function persistProjectNow(project: Project): Promise<boolean> {
+  pendingProjectToSave = null;
+  useProjectStore.setState({ saveStatus: 'saving' });
+
+  const run = (async () => {
+    try {
+      await saveProject(project);
+      if (pendingProjectToSave && pendingProjectToSave !== project) {
+        return true;
+      }
+      useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
+      return true;
+    } catch {
+      useProjectStore.setState({ saveStatus: 'error' });
+      useProjectStore
+        .getState()
+        .addToast('Failed to save changes locally (storage full or unavailable).', 'error');
+      return false;
+    } finally {
+      activeSavePromise = null;
+    }
+  })();
+
+  activeSavePromise = run;
+  return run;
+}
+
 function schedulePersist(project: Project | null) {
   if (!project) return;
+  lastScheduledProject = project;
+  pendingProjectToSave = project;
   queueMicrotask(() => {
     useProjectStore.setState({ saveStatus: 'saving' });
   });
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = setTimeout(() => {
-    void saveProject(project)
-      .then(() => {
-        useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
-      })
-      .catch(() => {
-        useProjectStore.setState({ saveStatus: 'idle' });
-      });
+    saveDebounceTimer = null;
+    const toSave = pendingProjectToSave || useProjectStore.getState().project;
+    if (toSave) {
+      void persistProjectNow(toSave);
+    }
   }, 350);
 }
 
@@ -288,6 +326,13 @@ export const useProjectStore = create<ProjectStore>()(
 
       setProject: (rawProject) => {
         const project = rawProject ? ensureProjectDefaults(rawProject) : null;
+        if (saveDebounceTimer) {
+          clearTimeout(saveDebounceTimer);
+          saveDebounceTimer = null;
+        }
+        pendingProjectToSave = null;
+        lastScheduledProject = project;
+        suppressAutoPersistProject = project;
         set({
           project,
           currentTimeMs: 0,
@@ -300,7 +345,28 @@ export const useProjectStore = create<ProjectStore>()(
           detectedSilences: [],
           waveformPeaks: [],
           isCroppingSource: false,
+          saveStatus: 'saved',
         });
+      },
+
+      flushPendingSave: async () => {
+        if (saveDebounceTimer) {
+          clearTimeout(saveDebounceTimer);
+          saveDebounceTimer = null;
+        }
+        if (activeSavePromise) {
+          await activeSavePromise;
+        }
+        const current = pendingProjectToSave || get().project;
+        if (!current) return true;
+        if (
+          pendingProjectToSave === current ||
+          get().saveStatus === 'saving' ||
+          get().saveStatus === 'error'
+        ) {
+          return persistProjectNow(current);
+        }
+        return persistProjectNow(current);
       },
 
       replaceProjectAtomic: (nextProject) =>
@@ -1247,3 +1313,16 @@ export const useProjectStore = create<ProjectStore>()(
     }
   )
 );
+
+// Automatically schedule IndexedDB persistence when Undo/Redo restores a previous Project snapshot.
+let lastObservedProjectRef: Project | null = useProjectStore.getState().project;
+useProjectStore.subscribe((state) => {
+  const cur = state.project;
+  if (cur === lastObservedProjectRef) return;
+  lastObservedProjectRef = cur;
+  if (!cur || cur === suppressAutoPersistProject || cur === lastScheduledProject) {
+    suppressAutoPersistProject = null;
+    return;
+  }
+  schedulePersist(cur);
+});

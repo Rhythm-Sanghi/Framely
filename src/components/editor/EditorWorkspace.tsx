@@ -21,7 +21,7 @@ import { disposeClickAudioContext } from '../../engine/audio/clickSoundSynthesiz
 import { exportFramelyArchive } from '../../engine/storage/projectArchive';
 import { disposeTiltGL } from '../../engine/compositor/deviceFrameRenderer';
 import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
-import { useProjectStore } from '../../store/useProjectStore';
+import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
 import type { AspectRatio } from '../../types/project';
 import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
@@ -51,6 +51,7 @@ export function EditorWorkspace({
   const setShortcutsModalOpen = useProjectStore((s) => s.setShortcutsModalOpen);
   const setCommandPaletteOpen = useProjectStore((s) => s.setCommandPaletteOpen);
   const replaceProjectAtomic = useProjectStore((s) => s.replaceProjectAtomic);
+  const flushPendingSave = useProjectStore((s) => s.flushPendingSave);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const isCroppingSource = useProjectStore((s) => s.isCroppingSource);
@@ -85,7 +86,27 @@ export function EditorWorkspace({
   };
 
   useEffect(() => {
+    const flushNow = () => {
+      void useProjectStore.getState().flushPendingSave();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      flushNow();
+      if (hasPendingProjectSave()) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', onBeforeUnload);
       disposeCameraSegmenter();
       disposeTiltGL();
       disposeClickAudioContext();
@@ -132,7 +153,9 @@ export function EditorWorkspace({
       <header className="h-13 border-b border-[#27272A] bg-[#18181B]/80 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-20">
         <div className="flex items-center gap-3 min-w-0">
           <button
-            onClick={() => setView('landing')}
+            onClick={() => {
+              void flushPendingSave().finally(() => setView('landing'));
+            }}
             className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
             title="Back to Projects"
           >
@@ -187,22 +210,30 @@ export function EditorWorkspace({
             </button>
           </div>
 
-          <span
-            className="hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-900/80 border border-zinc-800/80 text-[10px] text-zinc-400"
-            title="All edits auto-save to IndexedDB locally"
+          <button
+            type="button"
+            onClick={() => void flushPendingSave()}
+            className={`hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] transition-colors cursor-pointer ${
+              saveStatus === 'error'
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                : 'bg-zinc-900/80 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'
+            }`}
+            title="Click to force local IndexedDB save (Ctrl/Cmd+S)"
           >
             {saveStatus === 'saving' ? (
               <>
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
                 <span>Saving...</span>
               </>
+            ) : saveStatus === 'error' ? (
+              <span>Save failed (Retry)</span>
             ) : (
               <>
                 <Check className="w-3 h-3 text-emerald-400" />
                 <span>Saved locally</span>
               </>
             )}
-          </span>
+          </button>
         </div>
 
         {/* Aspect Ratio Switcher */}

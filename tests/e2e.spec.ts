@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { chromium, expect, test, type Page } from '@playwright/test';
 
 function attachRuntimeGuards(page: Page) {
   const consoleErrors: string[] = [];
@@ -816,6 +816,246 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByRole('button', { name: /PNG Frame/i }).click();
     const dl = await dlPromise;
     expect(dl.suggestedFilename()).toBe('My-Launch-v1-2-Demo-thumbnail.png');
+
+    guards.assertClean();
+  });
+
+  test('Test 19: Cache cleanup & project delete preserve recording chunks; two-tab active recording lock + crash recovery', async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Create a saved project, seed orphaned recording chunks, run Clean Cache & Delete Project -> chunks must remain intact
+    await openDemoInEditor(page);
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByText('Interactive SaaS Demo')).toBeVisible();
+
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('recordingChunks', 'readwrite');
+          tx.objectStore('recordingChunks').add({
+            sessionId: 'rec_keep_safe',
+            track: 'screen',
+            index: 0,
+            blob: new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], { type: 'video/webm' }),
+            timestamp: Date.now(),
+          });
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    });
+
+    await page.reload();
+    await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Clean Cache' }).click();
+    await expect(page.getByText(/Local IndexedDB storage is already clean|Cleaned \d+ orphaned/i)).toBeVisible();
+    await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Delete' }).first().click();
+    await expect(page.getByText(/Deleted project/i)).toBeVisible();
+    await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
+
+    const remainingSafeChunks = await page.evaluate(async () => {
+      return await new Promise<number>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('recordingChunks', 'readonly');
+          const countReq = tx.objectStore('recordingChunks').count();
+          countReq.onsuccess = () => {
+            db.close();
+            resolve(countReq.result);
+          };
+          countReq.onerror = () => reject(countReq.error);
+        };
+      });
+    });
+    expect(remainingSafeChunks).toBeGreaterThan(0);
+
+    // Discard test seed before live 2-tab capture check
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(page.getByText('Recover Unsaved Recording')).toBeHidden();
+    guards.assertClean();
+
+    // 2. Two-tab active recording lock + crash recovery with real MediaRecorder chunks
+    const browser = await chromium.launch({
+      headless: true,
+      args: [
+        '--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream',
+        '--enable-usermedia-screen-capturing',
+        '--allow-http-screen-capture',
+        '--auto-select-desktop-capture-source=Entire screen',
+        '--disable-features=MediaCaptureBlockInsecureOrigins',
+      ],
+    });
+    try {
+      const ctx = await browser.newContext({
+        permissions: ['camera', 'microphone'],
+        viewport: { width: 1366, height: 768 },
+      });
+      const tab1 = await ctx.newPage();
+      const tab2 = await ctx.newPage();
+
+      await tab1.goto(baseURL!);
+      await tab1.getByRole('button', { name: /Start Recording/i }).click();
+      await tab1.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await tab1.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
+
+      // Wait until at least one chunk is flushed to IndexedDB (timeslice = 1000ms)
+      await tab1.waitForFunction(async () => {
+        return await new Promise<boolean>((resolve) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction('recordingChunks', 'readonly');
+            const c = tx.objectStore('recordingChunks').count();
+            c.onsuccess = () => {
+              db.close();
+              resolve(c.result > 0);
+            };
+          };
+        });
+      }, undefined, { timeout: 15_000 });
+
+      // Tab 2 opens LandingPage while Tab 1 is actively recording: must NOT treat active chunks as orphaned
+      await tab2.goto(baseURL!);
+      await tab2.waitForTimeout(500);
+      await expect(tab2.getByText('Recover Unsaved Recording')).toBeHidden();
+
+      // Simulate Tab 1 crashing / closing mid-recording without Stop cleanup
+      await tab1.close({ runBeforeUnload: false });
+      await tab2.waitForTimeout(400);
+      await tab2.reload();
+      await expect(tab2.getByText('Recover Unsaved Recording')).toBeVisible({ timeout: 10_000 });
+      await tab2.getByRole('button', { name: 'Recover Project' }).click();
+      await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test('Test 20: Ctrl+S saves without splitting clip, Undo persists on reload, and Back flushes autosave', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Move playhead to interior (~2s) then press Ctrl+S: must NOT split Clip 1 into Clip 2
+    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const box = await ruler.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      await page.mouse.click(box.x + Math.min(180, box.width * 0.3), box.y + box.height / 2);
+    }
+    await page.keyboard.press('Control+s');
+    await expect(page.getByText('Clip 2', { exact: true })).toHaveCount(0);
+
+    // Add a chapter ('m'), verify it is present, then Undo (Ctrl+Z) and immediately reload
+    await page.keyboard.press('m');
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Retention & Chapters' }).click();
+    await expect(page.locator('input[value="Section 1"]')).toBeVisible();
+
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
+
+    // Immediate Back + reload (testing unload/back flush of undone state!)
+    await page.getByTitle('Back to Projects').click();
+    await page.reload();
+    await page.getByText('Interactive SaaS Demo').first().click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Retention & Chapters' }).click();
+    await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
+
+    guards.assertClean();
+  });
+
+  test('Test 21: Corrupted .framely archive fails cleanly without leaking orphan media blobs', async ({
+    page,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    const archivePromise = page.waitForEvent('download', { timeout: 30_000 });
+    await page.getByRole('button', { name: '.framely', exact: true }).click();
+    const dl = await archivePromise;
+    const validPath = path.join(testInfo.outputDir, dl.suggestedFilename());
+    await dl.saveAs(validPath);
+
+    const raw = await fs.readFile(validPath);
+    // Corrupt one byte inside the stored binary media payload (~midpoint of archive)
+    const corrupted = Buffer.from(raw);
+    const mid = Math.floor(corrupted.length / 2);
+    corrupted[mid] = corrupted[mid] ^ 0xff;
+    const corruptPath = path.join(testInfo.outputDir, 'corrupted.framely');
+    await fs.writeFile(corruptPath, corrupted);
+
+    await page.getByTitle('Back to Projects').click();
+    const beforeCounts = await page.evaluate(async () => {
+      return await new Promise<{ projects: number; blobs: number }>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['projects', 'mediaBlobs'], 'readonly');
+          let projects = 0;
+          let blobs = 0;
+          tx.objectStore('projects').count().onsuccess = (e) => {
+            projects = (e.target as IDBRequest<number>).result;
+          };
+          tx.objectStore('mediaBlobs').count().onsuccess = (e) => {
+            blobs = (e.target as IDBRequest<number>).result;
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve({ projects, blobs });
+          };
+        };
+      });
+    });
+
+    await page.locator('input[type="file"]').setInputFiles(corruptPath);
+    await expect(page.getByText(/Corrupted \.framely archive: CRC mismatch/i)).toBeVisible({
+      timeout: 15_000,
+    });
+
+    const afterCounts = await page.evaluate(async () => {
+      return await new Promise<{ projects: number; blobs: number }>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['projects', 'mediaBlobs'], 'readonly');
+          let projects = 0;
+          let blobs = 0;
+          tx.objectStore('projects').count().onsuccess = (e) => {
+            projects = (e.target as IDBRequest<number>).result;
+          };
+          tx.objectStore('mediaBlobs').count().onsuccess = (e) => {
+            blobs = (e.target as IDBRequest<number>).result;
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve({ projects, blobs });
+          };
+        };
+      });
+    });
+    expect(afterCounts).toEqual(beforeCounts);
 
     guards.assertClean();
   });
