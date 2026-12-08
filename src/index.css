@@ -3,11 +3,16 @@
 @layer base {
   :root {
     color-scheme: dark;
+    --brand-periwinkle: #596FC9;
+    --brand-obsidian: #0C0C0E;
+    --brand-porcelain: #F7F7F5;
+    --brand-graphite: #242429;
+    --brand-titanium: #A8A8B3;
   }
 
   body {
-    background-color: #09090b;
-    color: #f4f4f5;
+    background-color: #0c0c0e;
+    color: #f7f7f5;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
     overflow-x: hidden;
   }
@@ -49,7 +54,7 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   height: 14px;
   width: 14px;
   border-radius: 9999px;
-  background: #6366f1;
+  background: #596fc9;
   border: 2px solid #ffffff;
   margin-top: -5px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);

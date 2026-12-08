@@ -895,7 +895,7 @@ export function ExportModal() {
 
               <div className="h-2.5 rounded-full bg-zinc-900 border border-zinc-800 overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-indigo-500 to-violet-500 transition-all duration-150"
+                  className="h-full bg-[#596FC9] transition-all duration-150"
                   style={{ width: `${progress?.percent ?? 0}%` }}
                 />
               </div>

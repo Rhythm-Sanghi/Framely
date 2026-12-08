@@ -1,5 +1,7 @@
 # Framely ([framely.works](https://framely.works/))
 
+![Framely Studio Showcase](docs/framely-readme-hero.png)
+
 **Open-source, 100% client-side screen recorder and polished product-demo video studio.**  
 Record your screen, webcam, and microphone on separate tracks, add spring-physics zooms, on-device AI captions, 3D device frames, and export crisp 60fps MP4, GIF, or PNG directly in your browser — with **zero cloud uploads**, **zero watermarks**, and **₹0 server costs**.
 

@@ -854,8 +854,8 @@ export function RecordingStudio() {
               </button>
 
               {bridgeSnap.status === 'connected' && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/35 text-indigo-200 text-xs">
-                  <MonitorSmartphone className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#596FC9]/15 border border-[#596FC9]/40 text-[#DCE3FC] text-xs">
+                  <MonitorSmartphone className="w-3.5 h-3.5 text-[#8FA2F2]" />
                   Desktop Bridge Connected
                 </span>
               )}
@@ -863,7 +863,7 @@ export function RecordingStudio() {
             <button
               onClick={() => void handleBeginCapture()}
               disabled={isPreparing || countdown !== null}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white text-sm font-medium shadow-lg shadow-indigo-500/25 transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] disabled:opacity-60 text-white text-sm font-medium shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
             >
               {isPreparing ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Video,
   Upload,
-  Sparkles,
   Trash2,
   FolderOpen,
   ShieldCheck,
@@ -24,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
+import { BrandLockup, BrandSymbol } from '../brand';
 import { BentoFeatureGrid } from './BentoFeatureGrid';
 import { ComparisonTable } from './ComparisonTable';
 import {
@@ -269,7 +269,7 @@ export function LandingPage() {
 
   return (
     <div
-      className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col"
+      className="min-h-screen bg-[#0C0C0E] text-[#F7F7F5] flex flex-col"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingOver(true);
@@ -283,13 +283,11 @@ export function LandingPage() {
       }}
     >
       {/* Top Bar */}
-      <header className="h-14 border-b border-[#27272A] px-6 flex items-center justify-between bg-[#09090B]/90 backdrop-blur-md sticky top-0 z-20">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-            <Sparkles className="w-4 h-4 text-white" />
-          </div>
-          <span className="font-semibold tracking-tight text-zinc-100">Framely</span>
-          <span className="hidden sm:inline text-[11px] px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400">
+      <header className="h-14 border-b border-[#242429] px-6 flex items-center justify-between bg-[#0C0C0E]/92 backdrop-blur-md sticky top-0 z-20">
+        <div className="flex items-center gap-3">
+          <BrandLockup variant="compact" height={30} theme="dark" />
+          <span className="sr-only">Framely</span>
+          <span className="hidden sm:inline text-[11px] px-2 py-0.5 rounded-full bg-[#16161A] border border-[#242429] text-[#A8A8B3]">
             100% Local
           </span>
         </div>
@@ -297,7 +295,7 @@ export function LandingPage() {
           {canInstall && (
             <button
               onClick={() => void promptInstall()}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/40 text-indigo-200 font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#596FC9]/20 hover:bg-[#596FC9]/30 border border-[#596FC9]/45 text-[#DCE3FC] font-medium transition-colors cursor-pointer"
             >
               <MonitorDown className="w-3.5 h-3.5" />
               <span>Install Desktop App</span>
@@ -305,9 +303,9 @@ export function LandingPage() {
           )}
           <button
             onClick={() => setExtensionModalOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 transition-colors cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#16161A] hover:bg-[#242429] border border-[#242429] text-zinc-300 transition-colors cursor-pointer"
           >
-            <Puzzle className="w-3.5 h-3.5 text-indigo-400" />
+            <Puzzle className="w-3.5 h-3.5 text-[#8FA2F2]" />
             <span>Cursor Extension</span>
           </button>
           <span
@@ -372,23 +370,23 @@ export function LandingPage() {
 
         {/* Hero Card */}
         <section
-          className={`relative rounded-2xl border transition-all p-6 md:p-7 bg-gradient-to-b from-[#18181B] to-[#111114] overflow-hidden ${
+          className={`relative rounded-2xl border transition-all p-6 md:p-7 bg-gradient-to-b from-[#16161B] to-[#0E0E12] overflow-hidden ${
             isDraggingOver
-              ? 'border-indigo-500 ring-2 ring-indigo-500/30'
-              : 'border-[#27272A]'
+              ? 'border-[#596FC9] ring-2 ring-[#596FC9]/30'
+              : 'border-[#242429]'
           }`}
         >
-          <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
+          <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#596FC9]/10 blur-3xl pointer-events-none" />
           <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
             <div className="lg:col-span-7 space-y-4">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/25 text-indigo-300 text-xs font-medium">
-                <Sparkles className="w-3.5 h-3.5" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#596FC9]/15 border border-[#596FC9]/35 text-[#C5D0FA] text-xs font-medium">
+                <BrandSymbol size={12} variant="periwinkle" optical="favicon" />
                 Browser-Native Product Demo Studio
               </div>
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight text-white">
                 Record &amp; polish product demos right in your browser.
               </h1>
-              <p className="text-zinc-400 text-sm leading-relaxed">
+              <p className="text-[#A8A8B3] text-sm leading-relaxed">
                 Capture your screen, webcam, and mic on separate tracks. Add spring-physics zooms,
                 sleek macOS backgrounds, auto-remove silences, and export crisp 60fps MP4 locally.
               </p>
@@ -397,7 +395,7 @@ export function LandingPage() {
                 {isMobileShowcase && !showMobileEditorAnyway ? (
                   <div
                     data-testid="mobile-showcase-cta"
-                    className="w-full rounded-xl bg-zinc-900/90 border border-zinc-800 p-3.5 space-y-2.5"
+                    className="w-full rounded-xl bg-zinc-900/90 border border-[#242429] p-3.5 space-y-2.5"
                   >
                     <p className="text-xs text-zinc-300 leading-relaxed">
                       Framely runs WebCodecs screen &amp; webcam recording directly inside desktop
@@ -409,7 +407,7 @@ export function LandingPage() {
                         type="button"
                         data-testid="mobile-copy-link-btn"
                         onClick={handleCopyDesktopLink}
-                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold cursor-pointer"
+                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold cursor-pointer"
                       >
                         {copiedDesktopLink ? (
                           <Check className="w-3.5 h-3.5" />
@@ -421,9 +419,9 @@ export function LandingPage() {
                       <button
                         type="button"
                         onClick={handleShareDesktopLink}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-xs font-medium cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1C1C22] hover:bg-[#242429] border border-[#2E2E36] text-zinc-200 text-xs font-medium cursor-pointer"
                       >
-                        <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+                        <Share2 className="w-3.5 h-3.5 text-[#8FA2F2]" />
                         Send Link to Myself
                       </button>
                     </div>
@@ -433,7 +431,7 @@ export function LandingPage() {
                         setShowMobileEditorAnyway(true);
                         void handleLaunchDemo();
                       }}
-                      className="text-[11px] text-zinc-400 hover:text-indigo-300 underline cursor-pointer"
+                      className="text-[11px] text-zinc-400 hover:text-[#C5D0FA] underline cursor-pointer"
                     >
                       Explore Editor Preview Anyway &rarr;
                     </button>
@@ -448,7 +446,7 @@ export function LandingPage() {
                           ? 'Start a new screen recording'
                           : 'Screen recording requires a desktop browser with getDisplayMedia'
                       }
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-medium text-sm shadow-lg shadow-indigo-500/25 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-medium text-sm shadow-lg shadow-[#596FC9]/20 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Video className="w-4 h-4" />
                       Start Recording
@@ -457,7 +455,7 @@ export function LandingPage() {
                     <button
                       onClick={() => fileInputRef.current?.click()}
                       disabled={isImporting}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-200 font-medium text-sm transition-all cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#16161B] hover:bg-[#242429] border border-[#242429] text-zinc-200 font-medium text-sm transition-all cursor-pointer disabled:opacity-60"
                     >
                       {isImporting ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -470,12 +468,12 @@ export function LandingPage() {
                     <button
                       onClick={() => void handleLaunchDemo()}
                       disabled={isGeneratingDemo}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200 font-medium text-sm transition-all cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#596FC9]/15 hover:bg-[#596FC9]/25 border border-[#596FC9]/40 text-[#DCE3FC] font-medium text-sm transition-all cursor-pointer disabled:opacity-60"
                     >
                       {isGeneratingDemo ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
-                        <PlayCircle className="w-4 h-4 text-indigo-400" />
+                        <PlayCircle className="w-4 h-4 text-[#8FA2F2]" />
                       )}
                       {isGeneratingDemo
                         ? 'Building Demo...'
@@ -516,12 +514,12 @@ export function LandingPage() {
 
         {/* Interrupted Recording Recovery Banner */}
         {orphanedSessions.length > 0 && (
-          <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5 text-indigo-100">
-              <RotateCcw className="w-4 h-4 text-indigo-400 shrink-0" />
+          <div className="rounded-xl border border-[#596FC9]/40 bg-[#596FC9]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 text-[#DCE3FC]">
+              <RotateCcw className="w-4 h-4 text-[#8FA2F2] shrink-0" />
               <div>
                 <p className="font-semibold">Recover Unsaved Recording</p>
-                <p className="text-indigo-200/80">
+                <p className="text-[#C5D0FA]/80">
                   Found {orphanedSessions[0].chunkCount} interrupted chunks (
                   {formatStorageSize(orphanedSessions[0].totalBytes)}) from an unsaved session.
                 </p>
@@ -531,7 +529,7 @@ export function LandingPage() {
               <button
                 onClick={() => void handleRecoverSession(orphanedSessions[0].sessionId)}
                 disabled={isRecovering}
-                className="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-[#596FC9] hover:bg-[#6B80D6] text-white font-medium cursor-pointer disabled:opacity-50"
               >
                 {isRecovering ? 'Recovering...' : 'Recover Project'}
               </button>
@@ -550,14 +548,14 @@ export function LandingPage() {
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-zinc-200 uppercase tracking-wider flex items-center gap-2">
-              <FolderOpen className="w-4 h-4 text-indigo-400" />
+              <FolderOpen className="w-4 h-4 text-[#8FA2F2]" />
               Recent Local Projects
             </h2>
 
             <div className="flex items-center gap-3 text-xs text-zinc-400">
               {storageInfo && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800">
-                  <HardDrive className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#16161A] border border-[#242429]">
+                  <HardDrive className="w-3.5 h-3.5 text-[#8FA2F2]" />
                   <span>
                     {formatStorageSize(storageInfo.usageBytes)}
                     {storageInfo.quotaBytes
@@ -611,11 +609,11 @@ export function LandingPage() {
                         handleOpenProject(proj);
                       }
                     }}
-                    className="group rounded-xl bg-[#18181B] border border-[#27272A] hover:border-indigo-500/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 p-4 transition-all cursor-pointer flex flex-col justify-between gap-3"
+                    className="group rounded-xl bg-[#16161A] border border-[#242429] hover:border-[#596FC9]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8FA2F2] p-4 transition-all cursor-pointer flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1 min-w-0">
-                        <h3 className="text-sm font-medium text-zinc-100 truncate group-hover:text-indigo-300 transition-colors">
+                        <h3 className="text-sm font-medium text-[#F7F7F5] truncate group-hover:text-[#A3B3F7] transition-colors">
                           {proj.title}
                         </h3>
                         <p className="text-xs text-zinc-500">
@@ -670,24 +668,24 @@ export function LandingPage() {
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-1.5">
-              <div className="text-xs font-mono text-indigo-400">01 · Capture</div>
-              <h3 className="text-sm font-semibold text-zinc-100">Record or Import</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
+            <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
+              <div className="text-xs font-mono text-[#8FA2F2]">01 · Capture</div>
+              <h3 className="text-sm font-semibold text-[#F7F7F5]">Record or Import</h3>
+              <p className="text-xs text-[#A8A8B3] leading-relaxed">
                 Capture screen, webcam &amp; mic locally or drop any existing MP4/WebM/MKV clip straight onto the canvas.
               </p>
             </div>
-            <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-1.5">
-              <div className="text-xs font-mono text-violet-400">02 · Refine</div>
-              <h3 className="text-sm font-semibold text-zinc-100">Polish in One Click</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
+            <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
+              <div className="text-xs font-mono text-[#A3B3F7]">02 · Refine</div>
+              <h3 className="text-sm font-semibold text-[#F7F7F5]">Polish in One Click</h3>
+              <p className="text-xs text-[#A8A8B3] leading-relaxed">
                 Apply Magic Polish, Studio Look Recipes, spring auto-zooms, AI captions, and silence cuts effortlessly.
               </p>
             </div>
-            <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-1.5">
+            <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
               <div className="text-xs font-mono text-emerald-400">03 · Ship</div>
-              <h3 className="text-sm font-semibold text-zinc-100">Export Locally</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
+              <h3 className="text-sm font-semibold text-[#F7F7F5]">Export Locally</h3>
+              <p className="text-xs text-[#A8A8B3] leading-relaxed">
                 Stream 4K60 MP4, fast GIFs, or 4K stills directly to disk with zero watermarks or upload queues.
               </p>
             </div>
@@ -698,7 +696,7 @@ export function LandingPage() {
         <ComparisonTable />
 
         {/* Tight Final CTA Band */}
-        <section className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-indigo-500/10 via-[#111114] to-violet-500/10 p-6 sm:p-8 text-center space-y-4">
+        <section className="rounded-2xl border border-[#596FC9]/30 bg-gradient-to-br from-[#596FC9]/12 via-[#111115] to-[#0C0C0E] p-6 sm:p-8 text-center space-y-4">
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
             Ready in 10 seconds. Zero sign-up.
           </h2>
@@ -711,7 +709,7 @@ export function LandingPage() {
                 type="button"
                 aria-label="Open Studio Recorder"
                 onClick={() => setView('recording-setup')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-lg shadow-indigo-500/25 transition-colors cursor-pointer motion-reduce:transition-none"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-colors cursor-pointer motion-reduce:transition-none"
               >
                 <Video className="w-4 h-4" />
                 <span>Start Recording</span>
@@ -735,12 +733,15 @@ export function LandingPage() {
         </section>
 
         {/* Footer & Local Engine Diagnostics Trigger */}
-        <footer className="pt-5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-500">
-          <div className="space-y-0.5">
-            <div className="text-zinc-300 font-medium">
-              framely.works · Built in public · 100% open-source &amp; client-side
+        <footer className="pt-5 border-t border-[#242429] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#A8A8B3]">
+          <div className="flex items-center gap-3">
+            <BrandSymbol size={18} variant="periwinkle" optical="favicon" />
+            <div className="space-y-0.5">
+              <div className="text-[#F7F7F5] font-medium">
+                framely.works · Built in public · 100% open-source &amp; client-side
+              </div>
+              <div>Zero cloud uploads · Zero watermarks · WebCodecs + IndexedDB</div>
             </div>
-            <div>Zero cloud uploads · Zero watermarks · WebCodecs + IndexedDB</div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <a

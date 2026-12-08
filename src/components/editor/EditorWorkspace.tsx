@@ -5,7 +5,6 @@ import {
   Redo2,
   Download,
   Keyboard,
-  Sparkles,
   Wand2,
   Loader2,
   Archive,
@@ -23,6 +22,7 @@ import { disposeTiltGL } from '../../engine/compositor/deviceFrameRenderer';
 import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
 import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
 import type { AspectRatio } from '../../types/project';
+import { BrandIcon } from '../brand';
 import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
 
@@ -152,9 +152,9 @@ export function EditorWorkspace({
   };
 
   return (
-    <div className="h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-hidden">
+    <div className="h-screen bg-[#0C0C0E] text-[#F7F7F5] flex flex-col overflow-hidden">
       {/* Top Header */}
-      <header className="h-13 border-b border-[#27272A] bg-[#18181B]/80 backdrop-blur-md px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
+      <header className="h-13 border-b border-[#242429] bg-[#141418]/90 backdrop-blur-md px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
         <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <button
             onClick={() => {
@@ -167,9 +167,7 @@ export function EditorWorkspace({
           </button>
 
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-6 h-6 rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shrink-0">
-              <Sparkles className="w-3.5 h-3.5 text-white" />
-            </div>
+            <BrandIcon size={24} tone="obsidian" />
             {isEditingTitle ? (
               <input
                 autoFocus
@@ -179,7 +177,7 @@ export function EditorWorkspace({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === 'Escape') setIsEditingTitle(false);
                 }}
-                className="px-2 py-0.5 rounded bg-zinc-900 border border-indigo-500 text-sm font-medium text-zinc-100 focus:outline-none max-w-[140px] sm:max-w-[200px]"
+                className="px-2 py-0.5 rounded bg-zinc-900 border border-[#596FC9] text-sm font-medium text-zinc-100 focus:outline-none max-w-[140px] sm:max-w-[200px]"
               />
             ) : (
               <button
@@ -275,15 +273,15 @@ export function EditorWorkspace({
           <button
             onClick={() => void handleMagicPolish()}
             disabled={isPolishing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-500/20 to-violet-500/20 hover:from-indigo-500/30 hover:to-violet-500/30 border border-indigo-400/40 text-indigo-200 text-xs font-semibold shadow-[0_0_16px_rgba(99,102,241,0.25)] transition-all cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#596FC9]/15 hover:bg-[#596FC9]/25 border border-[#596FC9]/40 text-[#DCE3FC] text-xs font-semibold transition-all cursor-pointer disabled:opacity-60"
             title="Auto-trim silences, add smart zooms & apply studio styling (Ctrl+Z to undo)"
           >
             {isPolishing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <Wand2 className="w-3.5 h-3.5 text-indigo-300" />
+              <Wand2 className="w-3.5 h-3.5 text-[#8FA2F2]" />
             )}
-            <span>{isPolishing ? 'Polishing...' : '✨ Magic Polish'}</span>
+            <span>{isPolishing ? 'Polishing...' : 'Magic Polish'}</span>
           </button>
 
           <button
@@ -318,7 +316,7 @@ export function EditorWorkspace({
 
           <button
             onClick={() => setExportModalOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold shadow-lg shadow-indigo-500/25 transition-all cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             Export Video
@@ -339,9 +337,9 @@ export function EditorWorkspace({
           role="separator"
           aria-orientation="horizontal"
           title="Drag to resize timeline height"
-          className="h-1.5 bg-[#121215] hover:bg-indigo-500/50 border-t border-[#27272A] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
+          className="h-1.5 bg-[#121215] hover:bg-[#596FC9]/40 border-t border-[#242429] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
         >
-          <div className="w-10 h-0.5 rounded-full bg-zinc-700 group-hover:bg-indigo-300 transition-colors" />
+          <div className="w-10 h-0.5 rounded-full bg-zinc-700 group-hover:bg-[#8FA2F2] transition-colors" />
         </div>
       )}
 

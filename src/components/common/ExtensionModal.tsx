@@ -78,7 +78,7 @@ export function ExtensionModal() {
       >
         <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <Puzzle className="w-4 h-4 text-indigo-400" />
+            <Puzzle className="w-4 h-4 text-[#8FA2F2]" />
             <h2 id="extension-modal-title" className="text-sm font-semibold text-zinc-100">
               Cursor Companions
             </h2>
@@ -99,7 +99,7 @@ export function ExtensionModal() {
               onClick={() => setTab('extension')}
               className={`py-2 px-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                 tab === 'extension'
-                  ? 'bg-indigo-500 text-white'
+                  ? 'bg-[#596FC9] text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -110,7 +110,7 @@ export function ExtensionModal() {
               onClick={() => setTab('desktop')}
               className={`py-2 px-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                 tab === 'desktop'
-                  ? 'bg-indigo-500 text-white'
+                  ? 'bg-[#596FC9] text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
@@ -132,7 +132,7 @@ export function ExtensionModal() {
               <a
                 href="/downloads/cursor-companion-extension.zip"
                 download="cursor-companion-extension.zip"
-                className="w-full py-2.5 px-4 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-indigo-500/25 transition-colors"
+                className="w-full py-2.5 px-4 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#596FC9]/20 transition-colors"
               >
                 <Download className="w-4 h-4" />
                 Download Companion Extension (.zip)
@@ -140,14 +140,14 @@ export function ExtensionModal() {
 
               <div className="space-y-2.5">
                 <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 flex items-start gap-3">
-                  <ToggleRight className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+                  <ToggleRight className="w-4 h-4 text-[#8FA2F2] shrink-0 mt-0.5" />
                   <div>
                     <p className="font-semibold text-zinc-100">
                       1. Unzip &amp; Open Chrome Extensions
                     </p>
                     <p className="text-zinc-400">
                       Extract the ZIP, navigate to{' '}
-                      <code className="px-1.5 py-0.5 rounded bg-zinc-950 text-indigo-300">
+                      <code className="px-1.5 py-0.5 rounded bg-zinc-950 text-[#C5D0FA]">
                         chrome://extensions
                       </code>{' '}
                       and enable <strong>Developer mode</strong>.
@@ -156,12 +156,12 @@ export function ExtensionModal() {
                 </div>
 
                 <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 flex items-start gap-3">
-                  <FolderOpen className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+                  <FolderOpen className="w-4 h-4 text-[#8FA2F2] shrink-0 mt-0.5" />
                   <div>
                     <p className="font-semibold text-zinc-100">2. Load Unpacked Folder</p>
                     <p className="text-zinc-400">
                       Click <strong>Load unpacked</strong> and pick the extracted{' '}
-                      <code className="px-1.5 py-0.5 rounded bg-zinc-950 text-indigo-300">
+                      <code className="px-1.5 py-0.5 rounded bg-zinc-950 text-[#C5D0FA]">
                         /extension
                       </code>{' '}
                       directory.

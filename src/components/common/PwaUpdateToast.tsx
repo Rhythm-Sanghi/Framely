@@ -40,7 +40,7 @@ export function PwaUpdateToast() {
   return (
     <div
       data-testid="pwa-update-toast"
-      className="fixed bottom-4 right-4 z-50 max-w-xs rounded-xl bg-[#18181B] border border-indigo-500/45 shadow-2xl px-3.5 py-2.5 flex items-center gap-3 text-xs"
+      className="fixed bottom-4 right-4 z-50 max-w-xs rounded-xl bg-[#16161A] border border-[#596FC9]/45 shadow-2xl px-3.5 py-2.5 flex items-center gap-3 text-xs"
     >
       <div className="flex-1 min-w-0">
         <p className="font-medium text-zinc-100">New version of Framely is ready</p>
@@ -54,7 +54,7 @@ export function PwaUpdateToast() {
         type="button"
         disabled={isBusy}
         onClick={handleUpdateAndReload}
-        className="px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+        className="px-2.5 py-1.5 rounded-lg bg-[#596FC9] hover:bg-[#6B80D6] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:cursor-not-allowed"
       >
         <RefreshCw className="w-3 h-3" />
         Update &amp; Reload
