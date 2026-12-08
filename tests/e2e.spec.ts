@@ -1059,4 +1059,202 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     guards.assertClean();
   });
+
+  test('Test 22: Recording permission denial notice, fast-Back camera/mic release, and external Stop Sharing cleanup', async ({
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const browser = await chromium.launch({
+      headless: true,
+      args: [
+        '--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream',
+        '--enable-usermedia-screen-capturing',
+        '--allow-http-screen-capture',
+        '--auto-select-desktop-capture-source=Entire screen',
+        '--disable-features=MediaCaptureBlockInsecureOrigins',
+      ],
+    });
+
+    try {
+      // 1. Denied camera/mic permission shows explicit visible warning (not silent toggle-off)
+      const deniedCtx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+      await deniedCtx.addInitScript(() => {
+        const md = navigator.mediaDevices;
+        md.getUserMedia = async () => {
+          throw new DOMException('Permission denied by user', 'NotAllowedError');
+        };
+      });
+      const pDenied = await deniedCtx.newPage();
+      await pDenied.goto(baseURL!);
+      await pDenied.getByRole('button', { name: /Start Recording/i }).click();
+      await expect(pDenied.getByText(/Permission denied|camera.*denied|mic.*denied/i)).toBeVisible({
+        timeout: 10_000,
+      });
+      await deniedCtx.close();
+
+      // 2. Fast Back while getUserMedia is pending must still stop delayed tracks (no LED/stream leak)
+      const leakCtx = await browser.newContext({
+        permissions: ['camera', 'microphone'],
+        viewport: { width: 1366, height: 768 },
+      });
+      await leakCtx.addInitScript(() => {
+        const win = window as unknown as {
+          __trackedTracks?: MediaStreamTrack[];
+          __screenTrack?: MediaStreamTrack;
+        };
+        win.__trackedTracks = [];
+        const md = navigator.mediaDevices;
+        const origGUM = md.getUserMedia.bind(md);
+        const origGDM = md.getDisplayMedia.bind(md);
+
+        md.getUserMedia = async (constraints) => {
+          await new Promise((r) => setTimeout(r, 250));
+          const stream = await origGUM(constraints);
+          win.__trackedTracks!.push(...stream.getTracks());
+          return stream;
+        };
+        md.getDisplayMedia = async (constraints) => {
+          const stream = await origGDM(constraints);
+          const tracks = stream.getTracks();
+          win.__trackedTracks!.push(...tracks);
+          win.__screenTrack = stream.getVideoTracks()[0];
+          return stream;
+        };
+      });
+
+      const page = await leakCtx.newPage();
+      const guards = attachRuntimeGuards(page);
+      await page.goto(baseURL!);
+      await page.getByRole('button', { name: /Start Recording/i }).click();
+      // Click Back immediately before the 250ms delayed getUserMedia resolves
+      await page.waitForTimeout(50);
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await page.waitForTimeout(450);
+
+      const liveAfterFastBack = await page.evaluate(() => {
+        const tracks = (window as unknown as { __trackedTracks?: MediaStreamTrack[] }).__trackedTracks ?? [];
+        return tracks.filter((t) => t.readyState === 'live').length;
+      });
+      expect(liveAfterFastBack).toBe(0);
+
+      // 3. Real recording stopped externally via browser "Stop sharing" ended event must save & release ALL tracks
+      await page.getByRole('button', { name: /Start Recording/i }).click();
+      await page.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await page.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
+      await page.waitForTimeout(1600);
+
+      // Simulate user clicking browser's "Stop sharing" button
+      await page.evaluate(() => {
+        const track = (window as unknown as { __screenTrack?: MediaStreamTrack }).__screenTrack;
+        if (!track) throw new Error('No screen track captured');
+        track.stop();
+        track.dispatchEvent(new Event('ended'));
+      });
+
+      await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+      const liveAfterStop = await page.evaluate(() => {
+        const tracks = (window as unknown as { __trackedTracks?: MediaStreamTrack[] }).__trackedTracks ?? [];
+        return tracks.filter((t) => t.readyState === 'live').length;
+      });
+      expect(liveAfterStop).toBe(0);
+      guards.assertClean();
+      await leakCtx.close();
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test('Test 23: Pause/Resume timing, A/V audio retention, and mid-recording device loss warning', async ({
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const browser = await chromium.launch({
+      headless: true,
+      args: [
+        '--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream',
+        '--enable-usermedia-screen-capturing',
+        '--allow-http-screen-capture',
+        '--auto-select-desktop-capture-source=Entire screen',
+        '--disable-features=MediaCaptureBlockInsecureOrigins',
+      ],
+    });
+
+    try {
+      const ctx = await browser.newContext({
+        permissions: ['camera', 'microphone'],
+        viewport: { width: 1366, height: 768 },
+      });
+      await ctx.addInitScript(() => {
+        const win = window as unknown as { __camTrack?: MediaStreamTrack };
+        const md = navigator.mediaDevices;
+        const origGUM = md.getUserMedia.bind(md);
+        md.getUserMedia = async (constraints) => {
+          const stream = await origGUM(constraints);
+          if (constraints && typeof constraints === 'object' && 'video' in constraints && constraints.video) {
+            win.__camTrack = stream.getVideoTracks()[0];
+          }
+          return stream;
+        };
+      });
+
+      const page = await ctx.newPage();
+      const guards = attachRuntimeGuards(page);
+      await page.goto(baseURL!);
+
+      await page.getByRole('button', { name: /Start Recording/i }).click();
+      await page.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await page.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
+
+      // Record 1.2s, pause for 2.2s, simulate lost webcam, resume for 1.2s, then stop
+      await page.waitForTimeout(1200);
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      const pausedClockText = await page.locator('header, div').getByText(/^\d{2}:\d{2}$/).first().innerText();
+      await page.waitForTimeout(2200);
+      const clockAfterWait = await page.locator('header, div').getByText(/^\d{2}:\d{2}$/).first().innerText();
+      expect(clockAfterWait).toBe(pausedClockText);
+
+      // Simulate unplugged webcam mid-recording -> non-fatal warning toast
+      await page.evaluate(() => {
+        const track = (window as unknown as { __camTrack?: MediaStreamTrack }).__camTrack;
+        if (!track) throw new Error('No webcam track captured');
+        track.stop();
+        track.dispatchEvent(new Event('ended'));
+      });
+      await expect(page.getByText(/Webcam disconnected/i)).toBeVisible({ timeout: 8_000 });
+
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
+      await page.waitForTimeout(1200);
+      await page.getByRole('button', { name: /Stop & Edit/i }).click();
+      await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+
+      // Saved project duration must reflect active recording (~2.4s), NOT include the 2.2s pause, and must have audio
+      const savedStats = await page.evaluate(async () => {
+        return await new Promise<{ durationMs: number; hasAudio: boolean }>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction('projects', 'readonly');
+            const getAll = tx.objectStore('projects').getAll();
+            getAll.onsuccess = () => {
+              db.close();
+              const latest = getAll.result[getAll.result.length - 1];
+              resolve({ durationMs: latest.media.durationMs, hasAudio: latest.media.hasAudio });
+            };
+          };
+        });
+      });
+
+      expect(savedStats.hasAudio).toBe(true);
+      expect(savedStats.durationMs).toBeGreaterThan(1000);
+      expect(savedStats.durationMs).toBeLessThan(4000);
+
+      guards.assertClean();
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+  });
 });

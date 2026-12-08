@@ -79,11 +79,28 @@ export function RecordingStudio() {
   const [isPaused, setIsPaused] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [isFinalizing, setIsFinalizing] = useState(false);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
   const [showTeleprompter, setShowTeleprompter] = useState(false);
 
   const previewCamRef = useRef<HTMLVideoElement>(null);
   const previewScreenRef = useRef<HTMLVideoElement>(null);
   const sessionRef = useRef<StudioRecorderSession | null>(null);
+  const captureAbortRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      captureAbortRef.current = true;
+      const activeSession = sessionRef.current;
+      if (activeSession) {
+        sessionRef.current = null;
+        void activeSession.discardAndCleanup();
+      }
+    };
+  }, []);
 
   // Bridge with Companion Chrome Extension (Manifest V3)
   useEffect(() => {
@@ -142,30 +159,85 @@ export function RecordingStudio() {
     let rafId = 0;
     let cancelled = false;
 
+    const describeDeviceError = (kind: 'Camera' | 'Microphone', err: unknown): string => {
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        return `${kind} permission denied — grant permission in browser settings or record screen without ${kind.toLowerCase()}.`;
+      }
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        return `No ${kind.toLowerCase()} detected — connect a device or record without it.`;
+      }
+      if (name === 'NotReadableError' || name === 'TrackStartError') {
+        return `${kind} is busy in another app — close other apps or continue without it.`;
+      }
+      return err instanceof Error && err.message
+        ? `${kind} unavailable: ${err.message}`
+        : `${kind} unavailable.`;
+    };
+
+    const refreshDevices = async () => {
+      try {
+        const updatedDevices = await listInputDevices();
+        if (cancelled) return;
+        setCameras(updatedDevices.cameras);
+        setMicrophones(updatedDevices.microphones);
+        if (webcamDeviceId && !updatedDevices.cameras.some((c) => c.deviceId === webcamDeviceId)) {
+          setWebcamDeviceId('');
+          setDeviceWarning('Selected camera disconnected; switched to default device.');
+        }
+        if (micDeviceId && !updatedDevices.microphones.some((m) => m.deviceId === micDeviceId)) {
+          setMicDeviceId('');
+          setDeviceWarning('Selected microphone disconnected; switched to default device.');
+        }
+      } catch {
+        // Ignore device enumeration errors
+      }
+    };
+
+    const onDeviceChange = () => {
+      void refreshDevices();
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
+
     const setupPreview = async () => {
       try {
-        // Request permissions briefly if labels are empty
+        const warnings: string[] = [];
         const initialDevices = await listInputDevices();
+        if (cancelled) return;
         setCameras(initialDevices.cameras);
         setMicrophones(initialDevices.microphones);
 
         if (captureWebcam) {
           try {
-            previewCamStream = await navigator.mediaDevices.getUserMedia({
+            const camStream = await navigator.mediaDevices.getUserMedia({
               video: webcamDeviceId ? { deviceId: { exact: webcamDeviceId } } : true,
               audio: false,
             });
-            if (!cancelled && previewCamRef.current) {
-              previewCamRef.current.srcObject = previewCamStream;
+            if (cancelled) {
+              camStream.getTracks().forEach((t) => t.stop());
+              return;
             }
-          } catch {
-            if (!cancelled) setCaptureWebcam(false);
+            previewCamStream = camStream;
+            camStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+              if (!cancelled) {
+                setDeviceWarning('Camera disconnected.');
+                void refreshDevices();
+              }
+            });
+            if (previewCamRef.current) {
+              previewCamRef.current.srcObject = camStream;
+            }
+          } catch (err) {
+            if (!cancelled) {
+              warnings.push(describeDeviceError('Camera', err));
+              setCaptureWebcam(false);
+            }
           }
         }
 
         if (captureMic) {
           try {
-            previewMicStream = await navigator.mediaDevices.getUserMedia({
+            const micStream = await navigator.mediaDevices.getUserMedia({
               audio: {
                 deviceId: micDeviceId ? { exact: micDeviceId } : undefined,
                 echoCancellation,
@@ -173,8 +245,19 @@ export function RecordingStudio() {
               },
               video: false,
             });
+            if (cancelled) {
+              micStream.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            previewMicStream = micStream;
+            micStream.getAudioTracks()[0]?.addEventListener('ended', () => {
+              if (!cancelled) {
+                setDeviceWarning('Microphone disconnected.');
+                void refreshDevices();
+              }
+            });
             audioCtx = new AudioContext();
-            const source = audioCtx.createMediaStreamSource(previewMicStream);
+            const source = audioCtx.createMediaStreamSource(micStream);
             const analyser = audioCtx.createAnalyser();
             analyser.fftSize = 256;
             source.connect(analyser);
@@ -213,8 +296,11 @@ export function RecordingStudio() {
               rafId = requestAnimationFrame(tickMeter);
             };
             tickMeter();
-          } catch {
-            if (!cancelled) setCaptureMic(false);
+          } catch (err) {
+            if (!cancelled) {
+              warnings.push(describeDeviceError('Microphone', err));
+              setCaptureMic(false);
+            }
           }
         } else {
           setMicLevel(0);
@@ -222,14 +308,13 @@ export function RecordingStudio() {
           setMicClipping(false);
         }
 
-        // Refresh labels now that permissions were granted
-        const updatedDevices = await listInputDevices();
-        if (!cancelled) {
-          setCameras(updatedDevices.cameras);
-          setMicrophones(updatedDevices.microphones);
+        if (!cancelled && warnings.length > 0) {
+          setDeviceWarning(warnings.join(' '));
         }
+
+        await refreshDevices();
       } catch {
-        // Ignore device enumeration errors
+        // Ignore unexpected device enumeration errors
       }
     };
 
@@ -237,7 +322,9 @@ export function RecordingStudio() {
 
     return () => {
       cancelled = true;
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       cancelAnimationFrame(rafId);
+      if (previewCamRef.current) previewCamRef.current.srcObject = null;
       previewCamStream?.getTracks().forEach((t) => t.stop());
       previewMicStream?.getTracks().forEach((t) => t.stop());
       if (audioCtx) void audioCtx.close().catch(() => {});
@@ -266,12 +353,31 @@ export function RecordingStudio() {
     }
   }, [view]);
 
+  const handleCancelCountdown = async () => {
+    captureAbortRef.current = true;
+    setCountdown(null);
+    setIsPreparing(false);
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    if (session) {
+      await session.discardAndCleanup();
+    }
+    addToast('Recording cancelled before start.', 'info');
+  };
+
   const handleBeginCapture = async () => {
+    if (isPreparing || countdown !== null || isFinalizing) return;
+
+    captureAbortRef.current = false;
+    setIsPreparing(true);
+    setDeviceWarning(null);
+
     const session = new StudioRecorderSession();
     sessionRef.current = session;
+    let recordingStarted = false;
 
     try {
-      await session.prepareStreams(
+      const { webcamError, micError } = await session.prepareStreams(
         {
           captureWebcam,
           webcamDeviceId: webcamDeviceId || undefined,
@@ -281,27 +387,74 @@ export function RecordingStudio() {
           echoCancellation,
           noiseSuppression,
         },
-        () => {
-          // User clicked "Stop sharing" in browser bar
-          void handleStopRecording();
+        {
+          onExternalStop: () => {
+            if (!recordingStarted) {
+              void handleCancelCountdown();
+              addToast('Screen share ended before recording started.', 'info');
+              return;
+            }
+            // User clicked "Stop sharing" in browser bar
+            void handleStopRecording();
+          },
+          onTrackLost: (kind) => {
+            addToast(
+              kind === 'webcam'
+                ? 'Webcam disconnected — continuing screen capture.'
+                : 'Microphone disconnected — continuing recording.',
+              'error'
+            );
+          },
         }
       );
+
+      if (webcamError) {
+        addToast(`Camera unavailable (${webcamError}) — continuing screen capture.`, 'info');
+      }
+      if (micError) {
+        addToast(`Microphone unavailable (${micError}) — continuing without mic.`, 'info');
+      }
     } catch (err) {
+      await session.discardAndCleanup();
       sessionRef.current = null;
+      setIsPreparing(false);
+      const isCancel =
+        err instanceof DOMException &&
+        (err.name === 'NotAllowedError' || err.name === 'AbortError');
       addToast(
-        err instanceof Error ? err.message : 'Screen capture permission was cancelled.',
-        'info'
+        isCancel
+          ? 'Screen capture permission was denied or cancelled.'
+          : err instanceof Error
+          ? err.message
+          : 'Unable to start screen capture.',
+        isCancel ? 'info' : 'error'
       );
       return;
     }
 
+    setIsPreparing(false);
+
     // 3-2-1 Countdown
     for (let c = 3; c >= 1; c--) {
+      if (captureAbortRef.current || !isMountedRef.current || sessionRef.current !== session) {
+        await session.discardAndCleanup();
+        if (sessionRef.current === session) sessionRef.current = null;
+        setCountdown(null);
+        return;
+      }
       setCountdown(c);
       await new Promise((r) => setTimeout(r, 850));
     }
+
+    if (captureAbortRef.current || !isMountedRef.current || sessionRef.current !== session) {
+      await session.discardAndCleanup();
+      if (sessionRef.current === session) sessionRef.current = null;
+      setCountdown(null);
+      return;
+    }
     setCountdown(null);
 
+    recordingStarted = true;
     telemetryRef.current = { source: 'extension', cursorEvents: [], keyEvents: [] };
     window.postMessage({ source: 'ssw-studio', type: 'SSW_START_TELEMETRY' }, '*');
     desktopBridgeClient.startCapture();
@@ -374,6 +527,13 @@ export function RecordingStudio() {
           {countdown}
         </div>
         <p className="text-sm text-zinc-400">Get ready — recording starts momentarily...</p>
+        <button
+          type="button"
+          onClick={() => void handleCancelCountdown()}
+          className="px-4 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-300 cursor-pointer"
+        >
+          Cancel
+        </button>
       </div>
     );
   }
@@ -478,7 +638,10 @@ export function RecordingStudio() {
       <div className="w-full max-w-2xl rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b border-[#27272A] flex items-center justify-between">
           <button
-            onClick={() => setView('landing')}
+            onClick={() => {
+              captureAbortRef.current = true;
+              setView('landing');
+            }}
             className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -501,6 +664,21 @@ export function RecordingStudio() {
 
         <div className="p-6 space-y-6">
           <LowStorageBanner active={view === 'recording-setup'} />
+          {deviceWarning && (
+            <div
+              role="status"
+              className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200"
+            >
+              <span>{deviceWarning}</span>
+              <button
+                type="button"
+                onClick={() => setDeviceWarning(null)}
+                className="text-amber-300 hover:text-white underline text-[11px] shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {/* Live Camera Preview */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
             <div className="aspect-video rounded-xl bg-zinc-950 border border-[#27272A] overflow-hidden flex items-center justify-center relative">
@@ -684,10 +862,15 @@ export function RecordingStudio() {
             </div>
             <button
               onClick={() => void handleBeginCapture()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium shadow-lg shadow-indigo-500/25 transition-all cursor-pointer shrink-0"
+              disabled={isPreparing || countdown !== null}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-white text-sm font-medium shadow-lg shadow-indigo-500/25 transition-all cursor-pointer shrink-0"
             >
-              <Monitor className="w-4 h-4" />
-              Select Screen &amp; Record
+              {isPreparing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Monitor className="w-4 h-4" />
+              )}
+              {isPreparing ? 'Preparing...' : 'Select Screen & Record'}
             </button>
           </div>
         </div>
