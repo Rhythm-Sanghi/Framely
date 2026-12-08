@@ -42,7 +42,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Start Recording/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Try Interactive Demo/i })).toBeVisible();
-    await expect(page.getByText(/100% Local WebCodecs/i)).toBeVisible();
+    await expect(page.getByText(/100% Local WebCodecs/i).first()).toBeVisible();
+    await expect(page.getByTestId('bento-feature-grid')).toBeVisible();
+    await expect(page.getByTestId('comparison-table')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /How Framely Compares/i })).toBeVisible();
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -765,11 +768,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.goto('/');
 
     const mobileOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth
     );
     expect(mobileOverflow).toBe(false);
     await expect(page.getByTestId('before-after-slider')).toBeVisible();
     await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
+    await expect(page.getByTestId('bento-feature-grid')).toBeVisible();
+    await expect(page.getByTestId('comparison-table')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /How Framely Compares/i })).toBeVisible();
     await page.getByTestId('mobile-copy-link-btn').click();
 
     // 2. Social OG image (1200x630), PWA PNG icons, companion ZIPs, and Cloudflare _headers

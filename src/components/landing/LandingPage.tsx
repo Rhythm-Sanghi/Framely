@@ -23,7 +23,9 @@ import {
   Check,
 } from 'lucide-react';
 import type { Project } from '../../types/project';
-import { buildGitHubIssueUrl } from '../../config/support';
+import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
+import { BentoFeatureGrid } from './BentoFeatureGrid';
+import { ComparisonTable } from './ComparisonTable';
 import {
   cleanupOrphanedStorage,
   clearSessionChunks,
@@ -613,15 +615,133 @@ export function LandingPage() {
           )}
         </section>
 
+        {/* Feature Bento Grid */}
+        <BentoFeatureGrid />
+
+        {/* 3-Step Workflow */}
+        <section
+          aria-labelledby="workflow-heading"
+          className="rounded-2xl border border-white/10 bg-[#111114] p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-400">
+                3-Step Workflow
+              </p>
+              <h2 id="workflow-heading" className="text-lg sm:text-xl font-bold text-zinc-100">
+                From raw screen capture to polished trailer in under a minute
+              </h2>
+            </div>
+            <span className="text-[11px] font-mono text-zinc-500">
+              No install · Works offline
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-1.5">
+              <div className="text-xs font-mono text-indigo-400">01 · Capture</div>
+              <h3 className="text-sm font-semibold text-zinc-100">Record or Import</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Capture screen, webcam &amp; mic locally or drop any existing MP4/WebM/MKV clip straight onto the canvas.
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-1.5">
+              <div className="text-xs font-mono text-violet-400">02 · Refine</div>
+              <h3 className="text-sm font-semibold text-zinc-100">Polish in One Click</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Apply Magic Polish, Studio Look Recipes, spring auto-zooms, AI captions, and silence cuts effortlessly.
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#09090B] border border-white/10 p-4 space-y-1.5">
+              <div className="text-xs font-mono text-emerald-400">03 · Ship</div>
+              <h3 className="text-sm font-semibold text-zinc-100">Export Locally</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Stream 4K60 MP4, fast GIFs, or 4K stills directly to disk with zero watermarks or upload queues.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Honest Comparison Table */}
+        <ComparisonTable />
+
+        {/* Tight Final CTA Band */}
+        <section className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-indigo-500/10 via-[#111114] to-violet-500/10 p-6 sm:p-8 text-center space-y-4">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+            Ready in 10 seconds. Zero sign-up.
+          </h2>
+          <p className="text-xs sm:text-sm text-zinc-300 max-w-xl mx-auto">
+            Open Framely on desktop Chrome, Edge, or Brave—or try the interactive sandbox right now with zero permissions needed.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {supportsDisplayCapture && (
+              <button
+                type="button"
+                aria-label="Open Studio Recorder"
+                onClick={() => setView('recording-setup')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-lg shadow-indigo-500/25 transition-colors cursor-pointer motion-reduce:transition-none"
+              >
+                <Video className="w-4 h-4" />
+                <span>Start Recording</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Launch Demo Studio"
+              onClick={() => void handleLaunchDemo()}
+              disabled={isGeneratingDemo}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-100 text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 motion-reduce:transition-none"
+            >
+              {isGeneratingDemo ? (
+                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
+              ) : (
+                <PlayCircle className="w-4 h-4 text-emerald-400" />
+              )}
+              <span>{isGeneratingDemo ? 'Building Demo...' : 'Try Interactive Demo'}</span>
+            </button>
+          </div>
+        </section>
+
         {/* Footer & Local Engine Diagnostics Trigger */}
-        <footer className="pt-4 border-t border-zinc-900 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
-          <span>Framely V4.0 · Open-Source Browser Studio · Zero Cloud Uploads</span>
+        <footer className="pt-5 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-500">
+          <div className="space-y-0.5">
+            <div className="text-zinc-300 font-medium">
+              framely.works · Built in public · 100% open-source &amp; client-side
+            </div>
+            <div>Zero cloud uploads · Zero watermarks · WebCodecs + IndexedDB</div>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={SUPPORT_CONFIG.githubRepoUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 hover:text-white text-[11px] transition-colors motion-reduce:transition-none"
+            >
+              GitHub
+            </a>
+            <a
+              href={SUPPORT_CONFIG.buyMeACoffeeUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-[11px] transition-colors motion-reduce:transition-none"
+            >
+              Buy Me a Coffee
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(SUPPORT_CONFIG.upiId).catch(() => {});
+                addToast(`UPI ID copied: ${SUPPORT_CONFIG.upiId}`, 'success');
+              }}
+              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 hover:text-white text-[11px] transition-colors cursor-pointer motion-reduce:transition-none"
+              title={`Copy UPI ID (${SUPPORT_CONFIG.upiId})`}
+            >
+              UPI
+            </button>
             <a
               href={buildGitHubIssueUrl('bug')}
               target="_blank"
               rel="noreferrer"
-              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors"
+              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors motion-reduce:transition-none"
             >
               Report Bug
             </a>
@@ -629,13 +749,13 @@ export function LandingPage() {
               href={buildGitHubIssueUrl('feature')}
               target="_blank"
               rel="noreferrer"
-              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors"
+              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors motion-reduce:transition-none"
             >
               Request Feature
             </a>
             <button
               onClick={() => setDiagnosticsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 text-[11px] font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 text-[11px] font-medium transition-colors cursor-pointer motion-reduce:transition-none"
             >
               <Activity className="w-3.5 h-3.5 text-emerald-400" />
               <span>Engine Status</span>

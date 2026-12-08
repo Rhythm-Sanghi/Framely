@@ -275,7 +275,7 @@ function generateOgImage() {
     const t = Math.max(0, Math.min(1, (x - (fx + 46)) / 340));
     return [Math.round(79 + 68 * t), Math.round(70 - 19 * t), Math.round(229 + 5 * t), 1];
   });
-  drawBitmapText(buf, W, H, 'OPEN STUDIO', fx + 108, fy + 370, 3, 255, 255, 255, 1);
+  drawBitmapText(buf, W, H, 'FRAMELY.WORKS', fx + 99, fy + 370, 3, 255, 255, 255, 1);
 
   // Decorative timeline tracks preview strip on right inside card
   fillRoundedRect(buf, W, H, fx + 428, fy + 344, 520, 74, 14, () => [14, 14, 19, 1]);

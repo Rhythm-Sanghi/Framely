@@ -7,6 +7,8 @@
   "host_permissions": ["<all_urls>"],
   "externally_connectable": {
     "matches": [
+      "https://framely.works/*",
+      "https://www.framely.works/*",
       "http://localhost/*",
       "http://127.0.0.1/*",
       "https://*.pages.dev/*",
