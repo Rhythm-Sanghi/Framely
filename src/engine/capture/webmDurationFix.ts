@@ -6,17 +6,24 @@ export async function fixWebmDuration(blob: Blob, fallbackDurationMs: number): P
   blob: Blob;
   durationMs: number;
 }> {
-  if (!blob.type.includes('webm')) {
+  if (!blob.type.includes('webm') || blob.size === 0) {
     return { blob, durationMs: fallbackDurationMs };
   }
 
   try {
-    const buffer = await blob.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    const patched = patchEbmlDuration(bytes, fallbackDurationMs);
-    if (patched) {
+    // Only inspect and patch the first 16 KB EBML Segment Info header so multi-GB
+    // (30+ minute) recordings never allocate a full duplicate ArrayBuffer in RAM.
+    const headerLen = Math.min(blob.size, 16384);
+    const buffer = await blob.slice(0, headerLen).arrayBuffer();
+    const headerBytes = new Uint8Array(buffer);
+    const patchedHeader = patchEbmlDuration(headerBytes, fallbackDurationMs);
+    if (patchedHeader) {
+      const parts: BlobPart[] = [patchedHeader.buffer as ArrayBuffer];
+      if (blob.size > headerLen) {
+        parts.push(blob.slice(headerLen));
+      }
       return {
-        blob: new Blob([patched.buffer as ArrayBuffer], { type: blob.type }),
+        blob: new Blob(parts, { type: blob.type }),
         durationMs: fallbackDurationMs,
       };
     }

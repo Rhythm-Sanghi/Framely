@@ -92,13 +92,16 @@ export class StudioRecorderSession {
   private webcamMime = 'video/webm';
   private screenChunkIdx = 0;
   private webcamChunkIdx = 0;
-  private pendingChunkWrites: Promise<void>[] = [];
+  private pendingChunkWrites = new Set<Promise<void>>();
+  private chunkWriteError: Error | null = null;
   private sessionLock: RecordingSessionLock | null = null;
 
   private startTimestamp = 0;
   private accumulatedMs = 0;
   private isPaused = false;
+  private isStopping = false;
   private onEndedExternally?: () => void;
+  private onTrackLost?: (kind: 'webcam' | 'mic') => void;
 
   getScreenStream(): MediaStream | null {
     return this.screenStream;
@@ -114,107 +117,157 @@ export class StudioRecorderSession {
     return this.accumulatedMs + (performance.now() - this.startTimestamp);
   }
 
-  async prepareStreams(config: CaptureConfig, onExternalStop?: () => void): Promise<void> {
-    this.onEndedExternally = onExternalStop;
+  async prepareStreams(
+    config: CaptureConfig,
+    callbacks?: {
+      onExternalStop?: () => void;
+      onTrackLost?: (kind: 'webcam' | 'mic') => void;
+    }
+  ): Promise<{ webcamError?: string; micError?: string }> {
+    this.onEndedExternally = callbacks?.onExternalStop;
+    this.onTrackLost = callbacks?.onTrackLost;
+    this.isStopping = false;
 
-    this.screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        frameRate: { ideal: 60, max: 60 },
-        width: { ideal: 2560 },
-        height: { ideal: 1440 },
-      },
-      audio: config.captureSystemAudio
-        ? {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          }
-        : false,
-    });
+    let webcamError: string | undefined;
+    let micError: string | undefined;
 
-    const screenVideoTrack = this.screenStream.getVideoTracks()[0];
-    if (screenVideoTrack) {
-      screenVideoTrack.addEventListener('ended', () => {
-        this.onEndedExternally?.();
+    try {
+      this.screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: 60, max: 60 },
+          width: { ideal: 2560 },
+          height: { ideal: 1440 },
+        },
+        audio: config.captureSystemAudio
+          ? {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            }
+          : false,
       });
-    }
 
-    if (config.captureWebcam) {
-      try {
-        this.webcamStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            deviceId: config.webcamDeviceId ? { exact: config.webcamDeviceId } : undefined,
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30 },
-          },
-          audio: false,
+      const screenVideoTrack = this.screenStream.getVideoTracks()[0];
+      if (screenVideoTrack) {
+        screenVideoTrack.addEventListener('ended', () => {
+          if (!this.isStopping) {
+            this.onEndedExternally?.();
+          }
         });
-      } catch {
-        this.webcamStream = null;
       }
-    }
 
-    if (config.captureMic) {
-      try {
-        this.micStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            deviceId: config.micDeviceId ? { exact: config.micDeviceId } : undefined,
-            echoCancellation: config.echoCancellation,
-            noiseSuppression: config.noiseSuppression,
-            autoGainControl: true,
-          },
-          video: false,
-        });
-      } catch {
-        this.micStream = null;
-      }
-    }
-
-    // Build mixed audio track safely across all 4 combinations:
-    // 1) mic + system, 2) mic-only, 3) system-only, 4) silent screen-only
-    const sysAudioTracks = this.screenStream
-      .getAudioTracks()
-      .filter((t) => t.readyState === 'live');
-    const micAudioTracks = (this.micStream?.getAudioTracks() ?? []).filter(
-      (t) => t.readyState === 'live'
-    );
-    const tracksToRecord: MediaStreamTrack[] = [...this.screenStream.getVideoTracks()];
-
-    if (sysAudioTracks.length > 0 || micAudioTracks.length > 0) {
-      this.audioCtx = new AudioContext();
-      if (this.audioCtx.state === 'suspended') {
-        await this.audioCtx.resume().catch(() => {});
-      }
-      const dest = this.audioCtx.createMediaStreamDestination();
-
-      if (sysAudioTracks.length > 0) {
-        const sysAudioStream = new MediaStream(sysAudioTracks);
-        if (sysAudioStream.getAudioTracks().length > 0) {
-          const sysSource = this.audioCtx.createMediaStreamSource(sysAudioStream);
-          const sysGain = this.audioCtx.createGain();
-          sysGain.gain.value = 0.85;
-          sysSource.connect(sysGain).connect(dest);
+      if (config.captureWebcam) {
+        try {
+          this.webcamStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              deviceId: config.webcamDeviceId ? { exact: config.webcamDeviceId } : undefined,
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 30 },
+            },
+            audio: false,
+          });
+          const camTrack = this.webcamStream.getVideoTracks()[0];
+          camTrack?.addEventListener('ended', () => {
+            if (!this.isStopping) {
+              this.onTrackLost?.('webcam');
+            }
+          });
+        } catch (err) {
+          this.webcamStream = null;
+          webcamError =
+            err instanceof Error ? err.message : 'Camera access was denied or unavailable.';
         }
       }
 
-      if (micAudioTracks.length > 0) {
-        const micAudioStream = new MediaStream(micAudioTracks);
-        if (micAudioStream.getAudioTracks().length > 0) {
-          const micSource = this.audioCtx.createMediaStreamSource(micAudioStream);
-          const micGain = this.audioCtx.createGain();
-          micGain.gain.value = 1.0;
-          micSource.connect(micGain).connect(dest);
+      if (config.captureMic) {
+        try {
+          this.micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: config.micDeviceId ? { exact: config.micDeviceId } : undefined,
+              echoCancellation: config.echoCancellation,
+              noiseSuppression: config.noiseSuppression,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+          const micTrack = this.micStream.getAudioTracks()[0];
+          micTrack?.addEventListener('ended', () => {
+            if (!this.isStopping) {
+              this.onTrackLost?.('mic');
+            }
+          });
+        } catch (err) {
+          this.micStream = null;
+          micError =
+            err instanceof Error ? err.message : 'Microphone access was denied or unavailable.';
         }
       }
 
-      const mixedAudioTracks = dest.stream.getAudioTracks();
-      if (mixedAudioTracks.length > 0) {
-        tracksToRecord.push(...mixedAudioTracks);
-      }
-    }
+      // Build mixed audio track safely across all 4 combinations:
+      // 1) mic + system, 2) mic-only, 3) system-only, 4) silent screen-only
+      const sysAudioTracks = this.screenStream
+        .getAudioTracks()
+        .filter((t) => t.readyState === 'live');
+      const micAudioTracks = (this.micStream?.getAudioTracks() ?? []).filter(
+        (t) => t.readyState === 'live'
+      );
+      const tracksToRecord: MediaStreamTrack[] = [...this.screenStream.getVideoTracks()];
 
-    this.mixedStream = new MediaStream(tracksToRecord);
+      if (sysAudioTracks.length > 0 || micAudioTracks.length > 0) {
+        this.audioCtx = new AudioContext();
+        if (this.audioCtx.state === 'suspended') {
+          await this.audioCtx.resume().catch(() => {});
+        }
+        const dest = this.audioCtx.createMediaStreamDestination();
+
+        if (sysAudioTracks.length > 0) {
+          const sysAudioStream = new MediaStream(sysAudioTracks);
+          if (sysAudioStream.getAudioTracks().length > 0) {
+            const sysSource = this.audioCtx.createMediaStreamSource(sysAudioStream);
+            const sysGain = this.audioCtx.createGain();
+            sysGain.gain.value = 0.85;
+            sysSource.connect(sysGain).connect(dest);
+          }
+        }
+
+        if (micAudioTracks.length > 0) {
+          const micAudioStream = new MediaStream(micAudioTracks);
+          if (micAudioStream.getAudioTracks().length > 0) {
+            const micSource = this.audioCtx.createMediaStreamSource(micAudioStream);
+            const micGain = this.audioCtx.createGain();
+            micGain.gain.value = 1.0;
+            micSource.connect(micGain).connect(dest);
+          }
+        }
+
+        const mixedAudioTracks = dest.stream.getAudioTracks();
+        if (mixedAudioTracks.length > 0) {
+          tracksToRecord.push(...mixedAudioTracks);
+        }
+      }
+
+      this.mixedStream = new MediaStream(tracksToRecord);
+      return { webcamError, micError };
+    } catch (err) {
+      this.isStopping = true;
+      this.releaseStreams();
+      throw err;
+    }
+  }
+
+  private trackChunkWrite(track: 'screen' | 'webcam', index: number, blob: Blob): void {
+    const write = appendRecordingChunk(this.sessionId, track, index, blob)
+      .catch((err) => {
+        if (!this.chunkWriteError) {
+          this.chunkWriteError =
+            err instanceof Error ? err : new Error('Failed to write recording chunk to IndexedDB');
+        }
+      })
+      .finally(() => {
+        this.pendingChunkWrites.delete(write);
+      });
+    this.pendingChunkWrites.add(write);
   }
 
   startRecording(): void {
@@ -228,6 +281,7 @@ export class StudioRecorderSession {
     this.screenMime = pickSupportedMimeType(hasAudio);
     this.screenChunkIdx = 0;
     this.webcamChunkIdx = 0;
+    this.chunkWriteError = null;
 
     this.screenRecorder = new MediaRecorder(this.mixedStream, {
       mimeType: this.screenMime,
@@ -237,9 +291,7 @@ export class StudioRecorderSession {
 
     this.screenRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) {
-        const idx = this.screenChunkIdx++;
-        const write = appendRecordingChunk(this.sessionId, 'screen', idx, e.data);
-        this.pendingChunkWrites.push(write);
+        this.trackChunkWrite('screen', this.screenChunkIdx++, e.data);
       }
     };
 
@@ -253,9 +305,7 @@ export class StudioRecorderSession {
       });
       this.webcamRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) {
-          const idx = this.webcamChunkIdx++;
-          const write = appendRecordingChunk(this.sessionId, 'webcam', idx, e.data);
-          this.pendingChunkWrites.push(write);
+          this.trackChunkWrite('webcam', this.webcamChunkIdx++, e.data);
         }
       };
       this.webcamRecorder.start(1000);
@@ -267,25 +317,26 @@ export class StudioRecorderSession {
   }
 
   pause(): void {
-    if (this.isPaused) return;
+    if (this.isPaused || !this.screenRecorder) return;
     this.accumulatedMs += performance.now() - this.startTimestamp;
     this.isPaused = true;
-    if (this.screenRecorder?.state === 'recording') this.screenRecorder.pause();
+    if (this.screenRecorder.state === 'recording') this.screenRecorder.pause();
     if (this.webcamRecorder?.state === 'recording') this.webcamRecorder.pause();
   }
 
   resume(): void {
-    if (!this.isPaused) return;
+    if (!this.isPaused || !this.screenRecorder) return;
     this.startTimestamp = performance.now();
     this.isPaused = false;
-    if (this.screenRecorder?.state === 'paused') this.screenRecorder.resume();
+    if (this.screenRecorder.state === 'paused') this.screenRecorder.resume();
     if (this.webcamRecorder?.state === 'paused') this.webcamRecorder.resume();
   }
 
   async discardAndCleanup(): Promise<void> {
+    this.isStopping = true;
     this.stopMediaRecordersQuietly();
-    await Promise.allSettled(this.pendingChunkWrites);
-    this.pendingChunkWrites = [];
+    await Promise.allSettled(Array.from(this.pendingChunkWrites));
+    this.pendingChunkWrites.clear();
     this.releaseStreams();
     try {
       await clearSessionChunks(this.sessionId, { force: true });
@@ -299,24 +350,35 @@ export class StudioRecorderSession {
     customTitle?: string,
     telemetry?: TelemetryTrack
   ): Promise<Project> {
+    this.isStopping = true;
     const finalElapsedMs = Math.max(500, Math.round(this.getElapsedMs()));
+
+    const stopRecorderSafely = (rec: MediaRecorder): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (rec.state === 'inactive') {
+          resolve();
+          return;
+        }
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 4000);
+        rec.addEventListener('stop', done, { once: true });
+        rec.addEventListener('error', done, { once: true });
+        try {
+          rec.stop();
+        } catch {
+          done();
+        }
+      });
 
     const stopPromises: Promise<void>[] = [];
     if (this.screenRecorder && this.screenRecorder.state !== 'inactive') {
-      stopPromises.push(
-        new Promise<void>((resolve) => {
-          this.screenRecorder!.onstop = () => resolve();
-          this.screenRecorder!.stop();
-        })
-      );
+      stopPromises.push(stopRecorderSafely(this.screenRecorder));
     }
     if (this.webcamRecorder && this.webcamRecorder.state !== 'inactive') {
-      stopPromises.push(
-        new Promise<void>((resolve) => {
-          this.webcamRecorder!.onstop = () => resolve();
-          this.webcamRecorder!.stop();
-        })
-      );
+      stopPromises.push(stopRecorderSafely(this.webcamRecorder));
     }
 
     const hadMixedAudio = (this.mixedStream?.getAudioTracks().length ?? 0) > 0;
@@ -325,25 +387,34 @@ export class StudioRecorderSession {
 
     try {
       await Promise.all(stopPromises);
-      await Promise.all(this.pendingChunkWrites);
-      this.pendingChunkWrites = [];
+      await Promise.allSettled(Array.from(this.pendingChunkWrites));
+      this.pendingChunkWrites.clear();
       this.releaseStreams();
+
+      if (this.chunkWriteError) {
+        throw this.chunkWriteError;
+      }
 
       const assembledScreen = await assembleSessionChunks(this.sessionId, 'screen', this.screenMime);
       if (!assembledScreen) {
         throw new Error('No screen recording data was captured.');
       }
 
-      const { blob: fixedScreenBlob } = await fixWebmDuration(assembledScreen.blob, finalElapsedMs);
-      const meta = await probeVideoMetadata(fixedScreenBlob);
-      const durationMs = meta.durationMs > 200 ? meta.durationMs : finalElapsedMs;
+      // Probe true decoded WebM duration first before patching EBML Segment Info once
+      const rawMeta = await probeVideoMetadata(assembledScreen.blob);
+      const durationMs = rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
+      const { blob: fixedScreenBlob } = await fixWebmDuration(assembledScreen.blob, durationMs);
 
       screenBlobId = `media_screen_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await saveMediaBlob(screenBlobId, fixedScreenBlob, assembledScreen.mimeType);
 
       const assembledWebcam = await assembleSessionChunks(this.sessionId, 'webcam', this.webcamMime);
       if (assembledWebcam) {
-        const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, finalElapsedMs);
+        const camMeta = await probeVideoMetadata(assembledWebcam.blob).catch(() => ({
+          durationMs: 0,
+        }));
+        const camDurationMs = camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
+        const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, camDurationMs);
         webcamBlobId = `media_cam_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         await saveMediaBlob(webcamBlobId, fixedCamBlob, assembledWebcam.mimeType);
       }
@@ -351,16 +422,18 @@ export class StudioRecorderSession {
       const now = Date.now();
       const rawProject: Project = {
         id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
-        title: customTitle || `Demo Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        title:
+          customTitle ||
+          `Demo Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
         createdAt: now,
         updatedAt: now,
         media: {
           screenBlobId,
           webcamBlobId,
-          width: meta.width,
-          height: meta.height,
+          width: rawMeta.width,
+          height: rawMeta.height,
           durationMs,
-          hasAudio: meta.hasAudio || hadMixedAudio,
+          hasAudio: rawMeta.hasAudio || hadMixedAudio,
           mimeType: assembledScreen.mimeType,
         },
         clips: [
@@ -389,8 +462,6 @@ export class StudioRecorderSession {
       await clearSessionChunks(this.sessionId, { force: true });
       return project;
     } catch (err) {
-      // Preserve recordingChunks so crash recovery can still rescue the capture,
-      // while rolling back any uncommitted media blobs created during failed finalization.
       if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
       if (webcamBlobId) await deleteMediaBlob(webcamBlobId).catch(() => {});
       throw err;
