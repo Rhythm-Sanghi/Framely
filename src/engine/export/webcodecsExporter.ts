@@ -125,7 +125,7 @@ async function seekVideoTo(
   video: HTMLVideoElement,
   targetSec: number,
   skipThresholdSec = 0.002
-): Promise<void> {
+): Promise<number> {
   const maxSec =
     Number.isFinite(video.duration) && video.duration > 0.05
       ? Math.max(0, video.duration - 0.03)
@@ -133,7 +133,7 @@ async function seekVideoTo(
   const clamped = Math.max(0, Math.min(targetSec, maxSec));
 
   if (Math.abs(video.currentTime - clamped) < skipThresholdSec) {
-    if (video.readyState >= 2) return;
+    if (video.readyState >= 2) return clamped;
     await new Promise<void>((resolve) => {
       let done = false;
       const timer = setTimeout(() => {
@@ -152,7 +152,7 @@ async function seekVideoTo(
       };
       video.addEventListener('canplay', onReady);
     });
-    return;
+    return clamped;
   }
 
   await new Promise<void>((resolve) => {
@@ -174,6 +174,7 @@ async function seekVideoTo(
     video.addEventListener('seeked', finish);
     video.currentTime = clamped;
   });
+  return clamped;
 }
 
 async function loadVideoElementFromBlobId(
@@ -251,10 +252,12 @@ export async function exportWithWebCodecs(
   let directCompleted = false;
 
   try {
+    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
     const primary = await loadVideoElementFromBlobId(project.media.screenBlobId);
     if (!primary) throw new Error('Source screen recording not found in IndexedDB.');
     videoMap.set(project.media.screenBlobId, primary.video);
     urlsToRevoke.push(primary.url);
+    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
     // Load any additional stitched clip source videos
     for (const clip of project.clips) {
@@ -264,6 +267,7 @@ export async function exportWithWebCodecs(
           videoMap.set(clip.sourceBlobId, extra.video);
           urlsToRevoke.push(extra.url);
         }
+        if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       }
     }
 
@@ -273,6 +277,7 @@ export async function exportWithWebCodecs(
         webcamVideo = cam.video;
         urlsToRevoke.push(cam.url);
       }
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
     }
 
     if (project.canvasStyle.backgroundType === 'image' && project.canvasStyle.customImageId) {
@@ -318,9 +323,11 @@ export async function exportWithWebCodecs(
         });
         if (aCheck.supported) {
           mixedAudio = await renderDeterministicExportAudio(project);
+          if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
           encodeAudio = mixedAudio !== null;
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') throw err;
         encodeAudio = false;
       }
     }
@@ -459,17 +466,23 @@ export async function exportWithWebCodecs(
 
           if (mapping && !opaqueTitleCoversFrame) {
             const targetSec = mapping.sourceTimeMs / 1000;
-            const prevSec = lastSeekSecMap.get(activeScreenVideo);
-            if (prevSec === undefined || Math.abs(prevSec - targetSec) >= minSeekDeltaSec) {
-              await seekVideoTo(activeScreenVideo, targetSec, minSeekDeltaSec);
-              lastSeekSecMap.set(activeScreenVideo, targetSec);
-            }
-            if (webcamVideo) {
-              const prevCamSec = lastSeekSecMap.get(webcamVideo);
-              if (prevCamSec === undefined || Math.abs(prevCamSec - targetSec) >= minSeekDeltaSec) {
-                await seekVideoTo(webcamVideo, targetSec, minSeekDeltaSec);
-                lastSeekSecMap.set(webcamVideo, targetSec);
+            const seekOne = async (vid: HTMLVideoElement) => {
+              const maxSec =
+                Number.isFinite(vid.duration) && vid.duration > 0.05
+                  ? Math.max(0, vid.duration - 0.03)
+                  : Math.max(0, targetSec);
+              const clamped = Math.max(0, Math.min(targetSec, maxSec));
+              const prevSec = lastSeekSecMap.get(vid);
+              if (prevSec === undefined || Math.abs(prevSec - clamped) >= minSeekDeltaSec) {
+                const actualClamped = await seekVideoTo(vid, clamped, minSeekDeltaSec);
+                lastSeekSecMap.set(vid, actualClamped);
               }
+            };
+            const seeks: Promise<void>[] = [seekOne(activeScreenVideo)];
+            if (webcamVideo) seeks.push(seekOne(webcamVideo));
+            await Promise.all(seeks);
+            if (signal.aborted) {
+              throw new DOMException('Export cancelled', 'AbortError');
             }
           }
 

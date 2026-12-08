@@ -65,11 +65,28 @@ export async function exportAnimatedGif(
   const clock = createBackgroundClock();
   const wakeLock = await acquireScreenWakeLock();
 
+  let resolveReady: (() => void) | null = null;
+  let resolveDone: ((buf: ArrayBuffer) => void) | null = null;
+  let rejectWorker: ((err: Error) => void) | null = null;
+  const frameDoneWaiters: (() => void)[] = [];
+  let inFlightWorkerFrames = 0;
+
+  const onAbort = () => {
+    const abortErr = new DOMException('Export cancelled', 'AbortError');
+    rejectWorker?.(abortErr as unknown as Error);
+    frameDoneWaiters.splice(0).forEach((w) => w());
+    worker.terminate();
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+
   try {
+    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
+
     const primary = await loadVideoElement(project.media.screenBlobId);
     if (!primary) throw new Error('Source screen recording not found.');
     videoMap.set(project.media.screenBlobId, primary.video);
     urls.push(primary.url);
+    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
     // Load any additional stitched clip source videos
     for (const clip of project.clips) {
@@ -79,6 +96,7 @@ export async function exportAnimatedGif(
           videoMap.set(clip.sourceBlobId, extra.video);
           urls.push(extra.url);
         }
+        if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       }
     }
 
@@ -88,6 +106,7 @@ export async function exportAnimatedGif(
         webcamVideo = cam.video;
         urls.push(cam.url);
       }
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
     }
 
     if (project.canvasStyle.backgroundType === 'image' && project.canvasStyle.customImageId) {
@@ -128,12 +147,6 @@ export async function exportAnimatedGif(
       | null;
     if (!ctx) throw new Error('Unable to create GIF canvas context.');
 
-    let resolveReady: (() => void) | null = null;
-    let resolveDone: ((buf: ArrayBuffer) => void) | null = null;
-    let rejectWorker: ((err: Error) => void) | null = null;
-    const frameDoneWaiters: (() => void)[] = [];
-    let inFlightWorkerFrames = 0;
-
     worker.onerror = (err) => {
       rejectWorker?.(new Error(err.message || 'GIF encoding worker failed'));
       frameDoneWaiters.splice(0).forEach((w) => w());
@@ -153,6 +166,10 @@ export async function exportAnimatedGif(
     };
 
     await new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException('Export cancelled', 'AbortError'));
+        return;
+      }
       resolveReady = resolve;
       rejectWorker = reject;
       worker.postMessage({
@@ -167,6 +184,32 @@ export async function exportAnimatedGif(
     const lastSeekSecMap = new WeakMap<HTMLVideoElement, number>();
     const minSeekDeltaSec = Math.min(0.012, 0.45 / settings.fps);
 
+    const seekElementIfNeeded = async (video: HTMLVideoElement, rawSec: number) => {
+      const maxSec =
+        Number.isFinite(video.duration) && video.duration > 0.05
+          ? Math.max(0, video.duration - 0.03)
+          : rawSec;
+      const clamped = Math.max(0, Math.min(rawSec, maxSec));
+      const prevSec = lastSeekSecMap.get(video);
+      if (prevSec !== undefined && Math.abs(prevSec - clamped) < minSeekDeltaSec) return;
+      if (Math.abs(video.currentTime - clamped) >= minSeekDeltaSec) {
+        video.currentTime = clamped;
+        await new Promise<void>((r) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            video.removeEventListener('seeked', finish);
+            r();
+          };
+          const timer = setTimeout(finish, 200);
+          video.addEventListener('seeked', finish);
+        });
+      }
+      lastSeekSecMap.set(video, clamped);
+    };
+
     for (let i = 0; i < totalFrames; i++) {
       if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       const timelineMs = (i / settings.fps) * 1000;
@@ -177,57 +220,14 @@ export async function exportAnimatedGif(
 
       if (mapping) {
         const rawSec = mapping.sourceTimeMs / 1000;
-        const screenMaxSec =
-          Number.isFinite(activeScreenVideo.duration) && activeScreenVideo.duration > 0.05
-            ? Math.max(0, activeScreenVideo.duration - 0.03)
-            : rawSec;
-        const sec = Math.max(0, Math.min(rawSec, screenMaxSec));
-        const prevSec = lastSeekSecMap.get(activeScreenVideo);
-        if (prevSec === undefined || Math.abs(prevSec - sec) >= minSeekDeltaSec) {
-          if (Math.abs(activeScreenVideo.currentTime - sec) >= minSeekDeltaSec) {
-            activeScreenVideo.currentTime = sec;
-            await new Promise<void>((r) => {
-              let done = false;
-              const finish = () => {
-                if (done) return;
-                done = true;
-                clearTimeout(timer);
-                activeScreenVideo.removeEventListener('seeked', finish);
-                r();
-              };
-              const timer = setTimeout(finish, 200);
-              activeScreenVideo.addEventListener('seeked', finish);
-            });
-          }
-          lastSeekSecMap.set(activeScreenVideo, sec);
-        }
+        const seekTasks: Promise<void>[] = [seekElementIfNeeded(activeScreenVideo, rawSec)];
         if (webcamVideo) {
-          const camMaxSec =
-            Number.isFinite(webcamVideo.duration) && webcamVideo.duration > 0.05
-              ? Math.max(0, webcamVideo.duration - 0.03)
-              : rawSec;
-          const camSec = Math.max(0, Math.min(rawSec, camMaxSec));
-          const prevCamSec = lastSeekSecMap.get(webcamVideo);
-          if (prevCamSec === undefined || Math.abs(prevCamSec - camSec) >= minSeekDeltaSec) {
-            if (Math.abs(webcamVideo.currentTime - camSec) >= minSeekDeltaSec) {
-              webcamVideo.currentTime = camSec;
-              await new Promise<void>((r) => {
-                let done = false;
-                const finish = () => {
-                  if (done) return;
-                  done = true;
-                  clearTimeout(timer);
-                  webcamVideo!.removeEventListener('seeked', finish);
-                  r();
-                };
-                const timer = setTimeout(finish, 200);
-                webcamVideo!.addEventListener('seeked', finish);
-              });
-            }
-            lastSeekSecMap.set(webcamVideo, camSec);
-          }
+          seekTasks.push(seekElementIfNeeded(webcamVideo, rawSec));
         }
+        await Promise.all(seekTasks);
       }
+
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
       let segmentedWebcam: CanvasImageSource | null = null;
       if (webcamVideo && project.webcamConfig.enabled && project.webcamConfig.bgMode !== 'original') {
@@ -252,8 +252,10 @@ export async function exportAnimatedGif(
 
       // Pipeline up to 2 worker frames concurrently so decoding overlaps with LZW quantization
       while (inFlightWorkerFrames >= 2) {
+        if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
         await new Promise<void>((resolve) => frameDoneWaiters.push(resolve));
       }
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
       const imgData = ctx.getImageData(0, 0, width, height);
       inFlightWorkerFrames++;
@@ -279,11 +281,17 @@ export async function exportAnimatedGif(
     }
 
     while (inFlightWorkerFrames > 0) {
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       await new Promise<void>((resolve) => frameDoneWaiters.push(resolve));
     }
 
-    const buffer = await new Promise<ArrayBuffer>((resolve) => {
+    const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException('Export cancelled', 'AbortError'));
+        return;
+      }
       resolveDone = resolve;
+      rejectWorker = reject;
       worker.postMessage({ type: 'FINISH' });
     });
 
@@ -295,6 +303,7 @@ export async function exportAnimatedGif(
       elapsedMs: performance.now() - startWallMs,
     };
   } finally {
+    signal.removeEventListener('abort', onAbort);
     if (usedSegmentation) disposeCameraSegmenter();
     worker.terminate();
     clock.dispose();

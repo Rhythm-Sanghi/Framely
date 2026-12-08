@@ -40,12 +40,15 @@ export async function exportWithWebmFallback(
 
   let webcamUrl: string | null = null;
   let webcamVideo: HTMLVideoElement | null = null;
+  let captureStream: MediaStream | null = null;
 
   try {
+    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
     await new Promise<void>((resolve, reject) => {
       screenVideo.onloadeddata = () => resolve();
       screenVideo.onerror = () => reject(new Error('Failed to load source video.'));
     });
+    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
     if (project.media.webcamBlobId && project.webcamConfig.enabled) {
       const camRec = await loadMediaBlob(project.media.webcamBlobId);
@@ -69,6 +72,7 @@ export async function exportWithWebmFallback(
     if (!ctx) throw new Error('Unable to create canvas context.');
 
     const stream = canvas.captureStream(fps);
+    captureStream = stream;
     const mimeType = pickSupportedMimeType(false);
     const chunks: Blob[] = [];
     const recorder = new MediaRecorder(stream, {
@@ -161,6 +165,15 @@ export async function exportWithWebmFallback(
       elapsedMs: performance.now() - startWallMs,
     };
   } finally {
+    captureStream?.getTracks().forEach((t) => t.stop());
+    screenVideo.pause();
+    screenVideo.removeAttribute('src');
+    screenVideo.load();
+    if (webcamVideo) {
+      webcamVideo.pause();
+      webcamVideo.removeAttribute('src');
+      webcamVideo.load();
+    }
     URL.revokeObjectURL(screenUrl);
     if (webcamUrl) URL.revokeObjectURL(webcamUrl);
   }

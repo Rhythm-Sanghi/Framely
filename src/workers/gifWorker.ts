@@ -22,7 +22,7 @@ interface GifFinishMsg {
 type GifMsg = GifInitMsg | GifFrameMsg | GifFinishMsg;
 
 let encoder: ReturnType<typeof GIFEncoder> | null = null;
-let frameDelayMs = 66;
+let targetFps = 15;
 let frameWidth = 480;
 let frameHeight = 270;
 let repeatCount = 0;
@@ -39,7 +39,7 @@ self.onmessage = (event: MessageEvent<GifMsg>) => {
     encoder = GIFEncoder();
     frameWidth = msg.width;
     frameHeight = msg.height;
-    frameDelayMs = Math.max(20, Math.round(1000 / msg.fps));
+    targetFps = Math.max(1, msg.fps);
     repeatCount = msg.loop ? 0 : -1;
     frameIndex = 0;
     lastPalette = null;
@@ -101,10 +101,19 @@ self.onmessage = (event: MessageEvent<GifMsg>) => {
       prevSampleBuf!.set(sampleBuf);
     }
 
+    // Distribute centisecond rounding remainder evenly across frames so 15fps/24fps
+    // GIFs match exact wall-clock video duration instead of drifting ~5% slow/fast.
+    const csPerFrame = 100 / targetFps;
+    const delayCs = Math.max(
+      2,
+      Math.round((frameIndex + 1) * csPerFrame) - Math.round(frameIndex * csPerFrame)
+    );
+    const delayMs = delayCs * 10;
+
     const index = applyPalette(rgba, lastPalette!);
     encoder.writeFrame(index, frameWidth, frameHeight, {
       palette: lastPalette!,
-      delay: frameDelayMs,
+      delay: delayMs,
       repeat: repeatCount,
     });
     frameIndex++;
