@@ -1257,4 +1257,211 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await browser.close();
     }
   });
+
+  test('Test 24: Exported GIF exact timing/FPS, MP4 container streams (video+audio), and PNG dimensions', async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: /Export Video/i }).click();
+
+    // 1. PNG Frame (1920x1080 IHDR check)
+    const pngDlP = page.waitForEvent('download', { timeout: 30_000 });
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    const pngDl = await pngDlP;
+    const pngFile = path.join(testInfo.outputDir, pngDl.suggestedFilename());
+    await pngDl.saveAs(pngFile);
+    const pngBuf = await fs.readFile(pngFile);
+    expect(pngBuf.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    expect(pngBuf.readUInt32BE(16)).toBe(1920);
+    expect(pngBuf.readUInt32BE(20)).toBe(1080);
+
+    // 2. GIF Export (480px 15fps over 8s Demo -> exact ~8.00s & ~15.00 fps, not 8.40s / 14.29 fps)
+    await page.getByRole('button', { name: 'GIF', exact: true }).click();
+    await page.getByRole('button', { name: '480px', exact: true }).click();
+    await page.getByRole('button', { name: '15 fps', exact: true }).click();
+    const gifDlP = page.waitForEvent('download', { timeout: 90_000 });
+    await page.getByRole('button', { name: /Export Animated GIF/i }).click();
+    const gifDl = await gifDlP;
+    const gifFile = path.join(testInfo.outputDir, gifDl.suggestedFilename());
+    await gifDl.saveAs(gifFile);
+    const gifBuf = await fs.readFile(gifFile);
+    expect(gifBuf.toString('ascii', 0, 6)).toBe('GIF89a');
+    expect(gifBuf.readUInt16LE(6)).toBe(480);
+    expect(gifBuf.readUInt16LE(8)).toBe(270);
+
+    let gPos = 13;
+    const gPacked = gifBuf[10];
+    if (gPacked & 0x80) gPos += 3 * (1 << ((gPacked & 0x07) + 1));
+    let gifFrames = 0;
+    let totalCs = 0;
+    let lastCs = 0;
+    while (gPos < gifBuf.length) {
+      const b = gifBuf[gPos++];
+      if (b === 0x3b) break;
+      if (b === 0x21) {
+        const label = gifBuf[gPos++];
+        if (label === 0xf9 && gPos + 5 <= gifBuf.length) lastCs = gifBuf.readUInt16LE(gPos + 2);
+        while (gPos < gifBuf.length) {
+          const len = gifBuf[gPos++];
+          if (len === 0) break;
+          gPos += len;
+        }
+      } else if (b === 0x2c && gPos + 9 <= gifBuf.length) {
+        const lp = gifBuf[gPos + 8];
+        gPos += 9;
+        if (lp & 0x80) gPos += 3 * (1 << ((lp & 0x07) + 1));
+        gPos++;
+        while (gPos < gifBuf.length) {
+          const len = gifBuf[gPos++];
+          if (len === 0) break;
+          gPos += len;
+        }
+        gifFrames++;
+        totalCs += lastCs || 10;
+        lastCs = 0;
+      } else break;
+    }
+    const gifDurSec = totalCs / 100;
+    expect(gifFrames).toBe(120);
+    expect(gifDurSec).toBeGreaterThanOrEqual(7.95);
+    expect(gifDurSec).toBeLessThanOrEqual(8.05);
+
+    // 3. MP4 Export (720p 30fps -> ISO BMFF moov/trak inspection for avc1 1280x720@30fps + mp4a 48kHz audio)
+    await page.getByRole('button', { name: 'New Export' }).click();
+    await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+    const mp4DlP = page.waitForEvent('download', { timeout: 120_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const mp4Dl = await mp4DlP;
+    const mp4File = path.join(testInfo.outputDir, mp4Dl.suggestedFilename());
+    await mp4Dl.saveAs(mp4File);
+    const mp4Buf = await fs.readFile(mp4File);
+
+    const parseBoxes = (b: Buffer, s: number, e: number) => {
+      const list: { type: string; dataStart: number; end: number }[] = [];
+      let p = s;
+      while (p + 8 <= e) {
+        let sz = b.readUInt32BE(p);
+        const type = b.toString('ascii', p + 4, p + 8);
+        let h = 8;
+        if (sz === 1) {
+          sz = Number(b.readBigUInt64BE(p + 8));
+          h = 16;
+        } else if (sz === 0) {
+          sz = e - p;
+        }
+        if (sz < h || p + sz > e) break;
+        list.push({ type, dataStart: p + h, end: p + sz });
+        p += sz;
+      }
+      return list;
+    };
+    const moov = parseBoxes(mp4Buf, 0, mp4Buf.length).find((x) => x.type === 'moov');
+    expect(moov).toBeDefined();
+    const moovKids = parseBoxes(mp4Buf, moov!.dataStart, moov!.end);
+    const traks = moovKids.filter((x) => x.type === 'trak');
+    expect(traks.length).toBe(2);
+
+    const parsedTracks = traks.map((tk) => {
+      const tkKids = parseBoxes(mp4Buf, tk.dataStart, tk.end);
+      const tkhd = tkKids.find((x) => x.type === 'tkhd')!;
+      const mdia = tkKids.find((x) => x.type === 'mdia')!;
+      const tkV = mp4Buf[tkhd.dataStart];
+      const off = tkV === 1 ? tkhd.dataStart + 88 : tkhd.dataStart + 76;
+      const w = mp4Buf.readUInt32BE(off) >>> 16;
+      const h = mp4Buf.readUInt32BE(off + 4) >>> 16;
+      const mdKids = parseBoxes(mp4Buf, mdia.dataStart, mdia.end);
+      const mdhd = mdKids.find((x) => x.type === 'mdhd')!;
+      const hdlr = mdKids.find((x) => x.type === 'hdlr')!;
+      const minf = mdKids.find((x) => x.type === 'minf')!;
+      const mV = mp4Buf[mdhd.dataStart];
+      const ts = mV === 1 ? mp4Buf.readUInt32BE(mdhd.dataStart + 20) : mp4Buf.readUInt32BE(mdhd.dataStart + 12);
+      const du = mV === 1 ? Number(mp4Buf.readBigUInt64BE(mdhd.dataStart + 24)) : mp4Buf.readUInt32BE(mdhd.dataStart + 16);
+      const handler = mp4Buf.toString('ascii', hdlr.dataStart + 8, hdlr.dataStart + 12);
+      const stbl = parseBoxes(mp4Buf, minf.dataStart, minf.end).find((x) => x.type === 'stbl')!;
+      const stKids = parseBoxes(mp4Buf, stbl.dataStart, stbl.end);
+      const stsd = stKids.find((x) => x.type === 'stsd')!;
+      const stts = stKids.find((x) => x.type === 'stts')!;
+      const codec = mp4Buf.toString('ascii', stsd.dataStart + 12, stsd.dataStart + 16);
+      let samples = 0;
+      const sttsCount = mp4Buf.readUInt32BE(stts.dataStart + 4);
+      for (let i = 0; i < sttsCount; i++) samples += mp4Buf.readUInt32BE(stts.dataStart + 8 + i * 8);
+      return { handler, codec, w, h, ts, durSec: du / ts, samples };
+    });
+
+    const vide = parsedTracks.find((t) => t.handler === 'vide')!;
+    const soun = parsedTracks.find((t) => t.handler === 'soun')!;
+    expect(vide.codec).toBe('avc1');
+    expect(vide.w).toBe(1280);
+    expect(vide.h).toBe(720);
+    expect(vide.durSec).toBeCloseTo(8.0, 1);
+    expect(vide.samples / vide.durSec).toBeCloseTo(30, 0);
+    expect(soun.codec).toBe('mp4a');
+    expect(soun.ts).toBe(48000);
+    expect(soun.durSec).toBeCloseTo(8.0, 1);
+
+    guards.assertClean();
+  });
+
+  test('Test 25: Export cancel aborts cleanly (MP4 & GIF), and failure shows Retry Export recovery', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: /Export Video/i }).click();
+
+    // 1. Cancel MP4 export mid-flight & retry
+    await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
+    await page.getByRole('button', { name: '1080p', exact: true }).click();
+    await page.getByRole('button', { name: '60 fps', exact: true }).click();
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    await page.getByRole('button', { name: 'Cancel Export' }).waitFor({ state: 'visible', timeout: 15_000 });
+    await page.getByRole('button', { name: 'Cancel Export' }).click();
+    await expect(page.getByText('Export cancelled')).toBeVisible({ timeout: 8_000 });
+
+    // Cancel GIF export mid-flight & retry successfully
+    await page.getByRole('button', { name: 'GIF', exact: true }).click();
+    await page.getByRole('button', { name: '480px', exact: true }).click();
+    await page.getByRole('button', { name: /Export Animated GIF/i }).click();
+    await page.getByRole('button', { name: 'Cancel Export' }).waitFor({ state: 'visible', timeout: 15_000 });
+    await page.getByRole('button', { name: 'Cancel Export' }).click();
+    await expect(page.getByText('Export cancelled')).toBeVisible({ timeout: 5_000 });
+
+    const gifRetryDlP = page.waitForEvent('download', { timeout: 90_000 });
+    await page.getByRole('button', { name: /Export Animated GIF/i }).click();
+    const gifRetryDl = await gifRetryDlP;
+    expect(gifRetryDl.suggestedFilename()).toMatch(/\.gif$/i);
+
+    // 2. Failure state shows inline error + Retry Export button (e.g. missing media blob)
+    await page.getByRole('button', { name: 'New Export' }).click();
+    await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+
+    // Delete mediaBlobs to trigger genuine missing-media export failure
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('mediaBlobs', 'readwrite');
+          tx.objectStore('mediaBlobs').clear();
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      });
+    });
+
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    await expect(page.getByRole('button', { name: /Retry Export/i })).toBeVisible({ timeout: 10_000 });
+
+    guards.assertClean();
+  });
 });

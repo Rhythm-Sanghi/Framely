@@ -91,6 +91,7 @@ export function ExportModal() {
   const [isExporting, setIsExporting] = useState(false);
   const [isCapturingPng, setIsCapturingPng] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [results, setResults] = useState<CompletedDownload[]>([]);
   const [supportDismissed, setSupportDismissed] = useState(false);
 
@@ -107,6 +108,7 @@ export function ExportModal() {
         return [];
       });
       setProgress(null);
+      setExportError(null);
       setBatchStatus('');
     }
   }, [isOpen, resolution, fps, setIsPlaying]);
@@ -141,6 +143,8 @@ export function ExportModal() {
   const renderThumbnailPngBlob = async (targetProject: Project): Promise<CompletedDownload> => {
     const startWall = performance.now();
     const urls: string[] = [];
+    let sv: HTMLVideoElement | null = null;
+    let wv: HTMLVideoElement | null = null;
     try {
       const dims = getCanvasDimensions(
         targetProject.canvasStyle.aspectRatio,
@@ -153,25 +157,31 @@ export function ExportModal() {
       const screenUrl = URL.createObjectURL(screenRec.blob);
       urls.push(screenUrl);
 
-      const sv = document.createElement('video');
+      sv = document.createElement('video');
       sv.muted = true;
       sv.playsInline = true;
       sv.src = screenUrl;
-      await new Promise<void>((r) => {
-        sv.onloadeddata = () => r();
-        sv.onerror = () => r();
+      await new Promise<void>((resolve, reject) => {
+        sv!.onloadeddata = () => resolve();
+        sv!.onerror = () => reject(new Error('Unable to decode video frame for PNG capture.'));
       });
 
       const mapping = mapTimelineToSource(targetProject.clips, currentTimeMs);
       if (mapping) {
-        sv.currentTime = mapping.sourceTimeMs / 1000;
-        await new Promise<void>((r) => {
-          sv.onseeked = () => r();
-          setTimeout(r, 350);
-        });
+        const maxSec =
+          Number.isFinite(sv.duration) && sv.duration > 0.05
+            ? Math.max(0, sv.duration - 0.03)
+            : mapping.sourceTimeMs / 1000;
+        const targetSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, maxSec));
+        if (Math.abs(sv.currentTime - targetSec) > 0.01) {
+          sv.currentTime = targetSec;
+          await new Promise<void>((r) => {
+            sv!.onseeked = () => r();
+            setTimeout(r, 350);
+          });
+        }
       }
 
-      let wv: HTMLVideoElement | null = null;
       if (targetProject.media.webcamBlobId && targetProject.webcamConfig.enabled) {
         const camRec = await loadMediaBlob(targetProject.media.webcamBlobId);
         if (camRec) {
@@ -186,11 +196,18 @@ export function ExportModal() {
             wv!.onerror = () => r();
           });
           if (mapping) {
-            wv.currentTime = mapping.sourceTimeMs / 1000;
-            await new Promise<void>((r) => {
-              wv!.onseeked = () => r();
-              setTimeout(r, 350);
-            });
+            const camMaxSec =
+              Number.isFinite(wv.duration) && wv.duration > 0.05
+                ? Math.max(0, wv.duration - 0.03)
+                : mapping.sourceTimeMs / 1000;
+            const camTargetSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, camMaxSec));
+            if (Math.abs(wv.currentTime - camTargetSec) > 0.01) {
+              wv.currentTime = camTargetSec;
+              await new Promise<void>((r) => {
+                wv!.onseeked = () => r();
+                setTimeout(r, 350);
+              });
+            }
           }
         }
       }
@@ -246,6 +263,16 @@ export function ExportModal() {
         elapsedMs: performance.now() - startWall,
       };
     } finally {
+      if (sv) {
+        sv.pause();
+        sv.removeAttribute('src');
+        sv.load();
+      }
+      if (wv) {
+        wv.pause();
+        wv.removeAttribute('src');
+        wv.load();
+      }
       urls.forEach((u) => URL.revokeObjectURL(u));
     }
   };
@@ -278,6 +305,13 @@ export function ExportModal() {
         res = await exportWithWebCodecs(targetProject, settings, setProgress, signal);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        // Surface real source/storage errors instead of masking them with real-time WebM fallback
+        if (
+          err instanceof Error &&
+          /not found|storage|quota|disk|unable to create/i.test(err.message)
+        ) {
+          throw err;
+        }
         res = await exportWithWebmFallback(targetProject, settings, setProgress, signal);
       }
     } else {
@@ -299,6 +333,8 @@ export function ExportModal() {
 
     results.forEach((r) => r.url && URL.revokeObjectURL(r.url));
     setResults([]);
+    setExportError(null);
+    setProgress(null);
     setBatchStatus('');
     setIsExporting(true);
 
@@ -437,10 +473,13 @@ export function ExportModal() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         addToast('Export cancelled', 'info');
       } else {
-        addToast(err instanceof Error ? err.message : 'Export failed', 'error');
+        const msg = err instanceof Error ? err.message : 'Export failed';
+        setExportError(msg);
+        addToast(msg, 'error');
       }
     } finally {
       setIsExporting(false);
+      setProgress(null);
       setBatchStatus('');
       abortRef.current = null;
     }
@@ -481,6 +520,24 @@ export function ExportModal() {
           {!isExporting && results.length === 0 && (
             <>
               <LowStorageBanner active={isOpen} />
+              {exportError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3 flex items-center justify-between gap-3 text-xs text-rose-200"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span className="break-words">{exportError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleStartExport()}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+                  >
+                    Retry Export
+                  </button>
+                </div>
+              )}
               {/* Format Switcher */}
               <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-900 border border-[#27272A] text-xs">
                 <button
