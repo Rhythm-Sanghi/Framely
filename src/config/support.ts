@@ -1,3 +1,5 @@
+import { APP_LABEL } from './appVersion';
+
 /**
  * Centralized support & donation links shown on the Export Complete card.
  * Update these values in one place before deploying to Cloudflare Pages.
@@ -28,7 +30,7 @@ export function buildGitHubIssueUrl(
           '',
           '### Framely Engine Diagnostics',
           '```json',
-          diagnosticsSummary || '{"app":"Framely V4.0"}',
+          diagnosticsSummary || JSON.stringify({ app: APP_LABEL }),
           '```',
         ]
       : ['### Feature description', '', '### Use case / workflow', ''];

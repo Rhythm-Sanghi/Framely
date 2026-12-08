@@ -8,5 +8,6 @@ test-results/
 desktop-bridge/.venv/
 .venv/
 __pycache__/
+*.tsbuildinfo
 *.local
 .DS_Store

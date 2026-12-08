@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Archive, Copy, Check, ExternalLink, RotateCcw } from 'lucide-react';
+import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
 import { exportFramelyArchive } from '../../engine/storage/projectArchive';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -77,7 +78,7 @@ export class StudioErrorBoundary extends Component<
   private handleCopyDetails = () => {
     const payload = JSON.stringify(
       {
-        app: 'Framely V5.0',
+        app: APP_LABEL,
         error: this.state.errorMessage,
         stack: this.state.errorStack.slice(0, 1200),
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
@@ -102,7 +103,7 @@ export class StudioErrorBoundary extends Component<
 
     const issueSummary = JSON.stringify(
       {
-        app: 'Framely V5.0',
+        app: APP_LABEL,
         error: this.state.errorMessage,
         stack: this.state.errorStack.slice(0, 800),
       },

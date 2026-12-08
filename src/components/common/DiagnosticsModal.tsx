@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Activity, Bug, CheckCircle2, Copy, Lightbulb, X, XCircle } from 'lucide-react';
+import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
 import { getStorageEstimate } from '../../db/database';
 import { formatAuditBytes, getNetworkAuditSnapshot } from '../../engine/storage/networkAudit';
@@ -124,7 +125,7 @@ export function DiagnosticsModal({
   const buildPayloadJson = () =>
     JSON.stringify(
       {
-        app: 'Framely V4.0',
+        app: APP_LABEL,
         timestamp: new Date().toISOString(),
         userAgent: navigator.userAgent,
         crossOriginIsolated: Boolean(self.crossOriginIsolated),

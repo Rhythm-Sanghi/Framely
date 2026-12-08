@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
@@ -296,6 +296,10 @@ const outputs = [
 for (const [name, bytes] of outputs) {
   const dest = join(PUBLIC_DIR, name);
   mkdirSync(dirname(dest), { recursive: true });
+  if (existsSync(dest) && readFileSync(dest).equals(Buffer.from(bytes))) {
+    console.log(`Unchanged ${name} (${bytes.length} bytes)`);
+    continue;
+  }
   writeFileSync(dest, bytes);
   console.log(`Generated ${name} (${bytes.length} bytes)`);
 }

@@ -1,6 +1,9 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, relative, resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
+
+const TEXT_EXTENSIONS = new Set(['.js', '.json', '.html', '.css', '.py', '.md', '.txt', '.sh', '.bat']);
+const IGNORED_NAMES = new Set(['__pycache__', '.venv', '.DS_Store', 'node_modules']);
 
 const ROOT = resolve(import.meta.dirname, '..');
 const OUT_DIR = join(ROOT, 'public', 'downloads');
@@ -25,7 +28,8 @@ function crc32(buf) {
 
 function collectFiles(dir) {
   const entries = [];
-  for (const name of readdirSync(dir)) {
+  for (const name of readdirSync(dir).sort()) {
+    if (IGNORED_NAMES.has(name) || name.endsWith('.pyc')) continue;
     const full = join(dir, name);
     const st = statSync(full);
     if (st.isDirectory()) {
@@ -45,7 +49,10 @@ function buildZip(baseDir, files) {
   for (const fullPath of files) {
     const relName = relative(baseDir, fullPath).replace(/\\/g, '/');
     const nameBuf = Buffer.from(relName, 'utf8');
-    const rawData = readFileSync(fullPath);
+    let rawData = readFileSync(fullPath);
+    if (TEXT_EXTENSIONS.has(extname(fullPath).toLowerCase())) {
+      rawData = Buffer.from(rawData.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+    }
     const compressed = deflateRawSync(rawData, { level: 9 });
     const crc = crc32(rawData);
 
@@ -110,6 +117,10 @@ function packDirectory(sourceDirName, outZipName) {
   const outZip = join(OUT_DIR, outZipName);
   const files = collectFiles(srcDir);
   const zipBuffer = buildZip(srcDir, files);
+  if (existsSync(outZip) && readFileSync(outZip).equals(zipBuffer)) {
+    console.log(`Unchanged ${relative(ROOT, outZip)} (${zipBuffer.length} bytes)`);
+    return;
+  }
   writeFileSync(outZip, zipBuffer);
   console.log(`Packed ${files.length} ${sourceDirName} files into ${relative(ROOT, outZip)} (${zipBuffer.length} bytes)`);
 }
