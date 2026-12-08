@@ -1,4 +1,4 @@
-import type { AnnotationSegment } from '../../types/project';
+import type { AnnotationSegment, SourceCropRect } from '../../types/project';
 import { projectSourcePointToCanvas } from './cursorRenderer';
 import type { FrameRect } from './renderFrame';
 import { solveSpringScalar, type CameraTransform } from './springMath';
@@ -25,19 +25,44 @@ export function drawAnnotations(
   camera: CameraTransform,
   timelineMs: number,
   annotations: AnnotationSegment[] | undefined,
-  canvasHeight: number
+  canvasHeight: number,
+  sourceCrop?: SourceCropRect
 ): void {
   if (!annotations || annotations.length === 0) return;
   const s = canvasHeight / 720;
 
+  const vidW =
+    screenVideo instanceof HTMLVideoElement
+      ? screenVideo.videoWidth || 1280
+      : 'width' in screenVideo
+      ? Number(screenVideo.width) || 1280
+      : 1280;
+  const vidH =
+    screenVideo instanceof HTMLVideoElement
+      ? screenVideo.videoHeight || 720
+      : 'height' in screenVideo
+      ? Number(screenVideo.height) || 720
+      : 720;
+  const cLeft = Math.max(0, Math.min(0.45, sourceCrop?.left ?? 0));
+  const cRight = Math.max(0, Math.min(0.45, sourceCrop?.right ?? 0));
+  const cTop = Math.max(0, Math.min(0.45, sourceCrop?.top ?? 0));
+  const cBottom = Math.max(0, Math.min(0.45, sourceCrop?.bottom ?? 0));
+  const sx = cLeft * vidW;
+  const sy = cTop * vidH;
+  const sw = Math.max(2, Math.max(0.1, 1 - cLeft - cRight) * vidW);
+  const sh = Math.max(2, Math.max(0.1, 1 - cTop - cBottom) * vidH);
+
   for (const ann of annotations) {
     if (timelineMs < ann.startTimeMs || timelineMs > ann.endTimeMs) continue;
 
-    const anim = solveSpringScalar(
-      (t) => (t >= ann.startTimeMs && t <= ann.endTimeMs ? 1 : 0),
-      timelineMs,
-      'snappy'
-    );
+    const isPrivacyRedaction = ann.type === 'privacy-blur' || ann.type === 'privacy-mosaic';
+    const anim = isPrivacyRedaction
+      ? 1
+      : solveSpringScalar(
+          (t) => (t >= ann.startTimeMs && t <= ann.endTimeMs ? 1 : 0),
+          timelineMs,
+          'snappy'
+        );
     if (anim <= 0.03) continue;
 
     const topLeft = projectSourcePointToCanvas(ann.x, ann.y, frameRect, camera);
@@ -56,11 +81,13 @@ export function drawAnnotations(
 
     if (ann.type === 'privacy-blur') {
       ctx.save();
-      ctx.globalAlpha = Math.min(1, anim);
+      ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 8 * s);
       ctx.clip();
-      ctx.filter = `blur(${Math.round((ann.blurStrength ?? 14) * s)}px)`;
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.filter = `blur(${Math.round(Math.max(10, ann.blurStrength ?? 14) * s)}px)`;
       const zoomS = Math.max(1, camera.scale);
       const halfView = 0.5 / zoomS;
       const clampedX = Math.max(halfView, Math.min(1 - halfView, camera.targetX));
@@ -69,13 +96,13 @@ export function drawAnnotations(
       const drawH = frameRect.videoHeight * zoomS;
       const drawX = frameRect.x + frameRect.width / 2 - clampedX * drawW;
       const drawY = frameRect.videoY + frameRect.videoHeight / 2 - clampedY * drawH;
-      ctx.drawImage(screenVideo, drawX, drawY, drawW, drawH);
+      ctx.drawImage(screenVideo, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
       ctx.filter = 'none';
-      ctx.fillStyle = 'rgba(9,9,11,0.18)';
+      ctx.fillStyle = 'rgba(9,9,11,0.22)';
       ctx.fillRect(bx, by, bw, bh);
       ctx.restore();
     } else if (ann.type === 'privacy-mosaic') {
-      const pixelSize = Math.max(4, Math.round(ann.blurStrength ?? 12));
+      const pixelSize = Math.max(8, Math.round(ann.blurStrength ?? 12));
       const mw = Math.max(2, Math.round(bw / pixelSize));
       const mh = Math.max(2, Math.round(bh / pixelSize));
       const scratch = getMosaicCanvas(mw, mh);
@@ -94,11 +121,11 @@ export function drawAnnotations(
         sCtx.save();
         sCtx.scale(mw / bw, mh / bh);
         sCtx.translate(-bx, -by);
-        sCtx.drawImage(screenVideo, drawX, drawY, drawW, drawH);
+        sCtx.drawImage(screenVideo, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
         sCtx.restore();
 
         ctx.save();
-        ctx.globalAlpha = Math.min(1, anim);
+        ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, 8 * s);
         ctx.clip();

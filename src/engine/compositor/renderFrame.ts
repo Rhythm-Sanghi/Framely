@@ -603,7 +603,8 @@ export function renderFrame(
         camera,
         timelineMs,
         project.annotations,
-        canvasHeight
+        canvasHeight,
+        canvasStyle.sourceCrop
       );
       drawSyntheticCursor(
         targetCtx,
