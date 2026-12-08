@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Video,
   Upload,
@@ -42,6 +42,11 @@ import { importVideoFile } from '../../engine/capture/mediaImport';
 import { createInteractiveDemoProject } from '../../engine/demo/demoProjectGenerator';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
 import { importFramelyArchive } from '../../engine/storage/projectArchive';
+import {
+  formatAuditBytes,
+  getNetworkAuditSnapshot,
+  subscribeNetworkAudit,
+} from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { usePresetsStore } from '../../store/usePresetsStore';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
@@ -98,6 +103,7 @@ export function LandingPage() {
   const stagedSharedPreset = usePresetsStore((s) => s.stagedSharedPreset);
   const setStagedSharedPreset = usePresetsStore((s) => s.setStagedSharedPreset);
   const { canInstall, isOnline, promptInstall } = usePwaInstall();
+  const networkAudit = useSyncExternalStore(subscribeNetworkAudit, getNetworkAuditSnapshot);
 
   const supportsDisplayCapture =
     typeof navigator !== 'undefined' &&
@@ -301,15 +307,19 @@ export function LandingPage() {
             <span>Cursor Extension</span>
           </button>
           <span
+            data-testid="upload-audit-badge"
             className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900/70 border border-zinc-800 text-zinc-300"
-            title="All media stays in your browser IndexedDB with zero cloud uploads"
+            title="Live runtime counter verifying outgoing request payload bytes. Optional AI weights download from CDN only when invoked."
           >
             {isOnline ? (
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
             ) : (
               <WifiOff className="w-3.5 h-3.5 text-amber-400" />
             )}
-            <span>{isOnline ? 'Offline Ready · 0 Bytes Uploaded' : 'Offline Mode · 0 Bytes Uploaded'}</span>
+            <span>
+              {isOnline ? 'Offline Ready' : 'Offline Mode'} ·{' '}
+              {formatAuditBytes(networkAudit.uploadedBytes)} Uploaded
+            </span>
           </span>
         </div>
       </header>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity, Bug, CheckCircle2, Copy, Lightbulb, X, XCircle } from 'lucide-react';
 import { buildGitHubIssueUrl } from '../../config/support';
 import { getStorageEstimate } from '../../db/database';
+import { formatAuditBytes, getNetworkAuditSnapshot } from '../../engine/storage/networkAudit';
 import { useProjectStore } from '../../store/useProjectStore';
 
 interface DiagCheck {
@@ -65,7 +66,13 @@ export function DiagnosticsModal({
 
       if (cancelled) return;
       setStorageText(`${usedMb} MB used / ${quotaGb} GB quota`);
+      const audit = getNetworkAuditSnapshot();
       setChecks([
+        {
+          label: 'Zero-Upload Network Audit',
+          ok: audit.active && audit.uploadedBytes === 0,
+          detail: `${formatAuditBytes(audit.uploadedBytes)} uploaded (${audit.externalFetchHosts.length} external AI/CDN hosts contacted)`,
+        },
         {
           label: 'WebCodecs H.264 (1080p60 MP4)',
           ok: hasWebCodecs,

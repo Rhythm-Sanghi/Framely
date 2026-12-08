@@ -159,12 +159,32 @@ export async function importFramelyArchive(file: File): Promise<Project> {
   const view = new DataView(buf);
   const decoder = new TextDecoder();
 
+  const SAFE_JSON_REVIVER = (key: string, val: unknown) =>
+    key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : val;
+
+  const isSafeMediaMime = (mime: string): boolean => {
+    const clean = mime.split(';')[0].trim().toLowerCase();
+    return (
+      clean === 'application/octet-stream' ||
+      clean.startsWith('video/') ||
+      clean.startsWith('audio/') ||
+      clean === 'image/png' ||
+      clean === 'image/jpeg' ||
+      clean === 'image/webp' ||
+      clean === 'image/gif'
+    );
+  };
+
   const files = new Map<string, Uint8Array>();
   let pos = 0;
+  let entryCount = 0;
 
   while (pos + 30 <= bytes.length) {
     const sig = view.getUint32(pos, true);
     if (sig !== 0x04034b50) break;
+    if (++entryCount > 256) {
+      throw new Error('Invalid .framely archive: too many archive entries.');
+    }
 
     const compMethod = view.getUint16(pos + 8, true);
     if (compMethod !== 0) {
@@ -183,6 +203,9 @@ export async function importFramelyArchive(file: File): Promise<Project> {
     }
 
     const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
+    if (name.includes('..') || name.includes('\\') || name.startsWith('/')) {
+      throw new Error(`Unsafe file path in .framely archive: ${name}`);
+    }
     const entryBytes = bytes.subarray(dataStart, dataEnd);
     if ((expectedCrc >>> 0) !== crc32Bytes(entryBytes)) {
       throw new Error(`Corrupted .framely archive: CRC mismatch for ${name}.`);
@@ -195,40 +218,78 @@ export async function importFramelyArchive(file: File): Promise<Project> {
   if (!projectRaw) {
     throw new Error('Missing project.json inside .framely archive.');
   }
+  if (projectRaw.byteLength > 10 * 1024 * 1024) {
+    throw new Error('Invalid .framely archive: project.json exceeds 10 MB limit.');
+  }
 
-  let parsed: { project?: Project };
+  let parsed: { format?: string; project?: Project };
   try {
-    parsed = JSON.parse(decoder.decode(projectRaw)) as { project?: Project };
+    parsed = JSON.parse(decoder.decode(projectRaw), SAFE_JSON_REVIVER) as {
+      format?: string;
+      project?: Project;
+    };
   } catch {
     throw new Error('Corrupted .framely archive: invalid project JSON.');
   }
+  const srcProj = parsed?.project;
   if (
-    !parsed?.project ||
-    typeof parsed.project !== 'object' ||
-    typeof parsed.project.title !== 'string' ||
-    !parsed.project.media ||
-    typeof parsed.project.media.width !== 'number' ||
-    typeof parsed.project.media.height !== 'number' ||
-    !Array.isArray(parsed.project.clips) ||
-    parsed.project.clips.length === 0
+    !srcProj ||
+    typeof srcProj !== 'object' ||
+    typeof srcProj.title !== 'string' ||
+    !srcProj.media ||
+    !Number.isFinite(srcProj.media.width) ||
+    !Number.isFinite(srcProj.media.height) ||
+    srcProj.media.width < 16 ||
+    srcProj.media.width > 8192 ||
+    srcProj.media.height < 16 ||
+    srcProj.media.height > 8192 ||
+    !Number.isFinite(srcProj.media.durationMs) ||
+    srcProj.media.durationMs < 0 ||
+    !Array.isArray(srcProj.clips) ||
+    srcProj.clips.length === 0
   ) {
     throw new Error('Invalid project metadata inside .framely archive.');
   }
 
+  for (const clip of srcProj.clips) {
+    if (
+      !clip ||
+      typeof clip !== 'object' ||
+      !Number.isFinite(clip.sourceStartMs) ||
+      !Number.isFinite(clip.sourceEndMs) ||
+      clip.sourceStartMs < 0 ||
+      clip.sourceEndMs < clip.sourceStartMs ||
+      !Number.isFinite(clip.speed) ||
+      clip.speed <= 0 ||
+      clip.speed > 4
+    ) {
+      throw new Error('Invalid clip timing metadata inside .framely archive.');
+    }
+  }
+
   if (
-    parsed.project.media.screenBlobId &&
-    !files.has(`media/${parsed.project.media.screenBlobId}`)
+    srcProj.media.screenBlobId &&
+    !files.has(`media/${srcProj.media.screenBlobId}`)
   ) {
     throw new Error('Corrupted .framely archive: missing primary media track.');
   }
 
   let mimeMap: Record<string, string> = {};
   const indexRaw = files.get('media-index.json');
-  if (indexRaw) {
+  if (indexRaw && indexRaw.byteLength <= 1024 * 1024) {
     try {
-      mimeMap = JSON.parse(decoder.decode(indexRaw)) as Record<string, string>;
+      mimeMap = JSON.parse(decoder.decode(indexRaw), SAFE_JSON_REVIVER) as Record<string, string>;
     } catch {
       mimeMap = {};
+    }
+  }
+
+  for (const [name] of files.entries()) {
+    if (!name.startsWith('media/')) continue;
+    const oldId = name.slice('media/'.length);
+    const candidateMime = mimeMap[oldId] || 'application/octet-stream';
+    if (!isSafeMediaMime(candidateMime)) {
+      throw new Error(`Unsupported media MIME type in .framely archive: ${candidateMime}`);
     }
   }
 
@@ -254,35 +315,35 @@ export async function importFramelyArchive(file: File): Promise<Project> {
     const remap = (oldId?: string): string | undefined =>
       oldId ? blobIdMap.get(oldId) ?? oldId : undefined;
 
-    const src = parsed.project;
     const remapped: Project = {
-      ...src,
+      ...srcProj,
+      title: srcProj.title.trim().slice(0, 160) || 'Restored Project',
       id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
       updatedAt: now,
       media: {
-        ...src.media,
-        screenBlobId: remap(src.media.screenBlobId) ?? src.media.screenBlobId,
-        webcamBlobId: remap(src.media.webcamBlobId),
+        ...srcProj.media,
+        screenBlobId: remap(srcProj.media.screenBlobId) ?? srcProj.media.screenBlobId,
+        webcamBlobId: remap(srcProj.media.webcamBlobId),
       },
       canvasStyle: {
-        ...src.canvasStyle,
-        customImageId: remap(src.canvasStyle?.customImageId),
+        ...srcProj.canvasStyle,
+        customImageId: remap(srcProj.canvasStyle?.customImageId),
       },
-      musicTrack: src.musicTrack
-        ? { ...src.musicTrack, blobId: remap(src.musicTrack.blobId) ?? src.musicTrack.blobId }
-        : src.musicTrack,
-      brandWatermark: src.brandWatermark
-        ? { ...src.brandWatermark, logoBlobId: remap(src.brandWatermark.logoBlobId) }
-        : src.brandWatermark,
-      clips: src.clips.map((c) => ({
+      musicTrack: srcProj.musicTrack
+        ? { ...srcProj.musicTrack, blobId: remap(srcProj.musicTrack.blobId) ?? srcProj.musicTrack.blobId }
+        : srcProj.musicTrack,
+      brandWatermark: srcProj.brandWatermark
+        ? { ...srcProj.brandWatermark, logoBlobId: remap(srcProj.brandWatermark.logoBlobId) }
+        : srcProj.brandWatermark,
+      clips: srcProj.clips.map((c) => ({
         ...c,
         sourceBlobId: remap(c.sourceBlobId),
       })),
-      voiceoverClips: src.voiceoverClips?.map((v) => ({
+      voiceoverClips: srcProj.voiceoverClips?.map((v) => ({
         ...v,
         blobId: remap(v.blobId) ?? v.blobId,
       })),
-      titleCards: src.titleCards?.map((t) => ({
+      titleCards: srcProj.titleCards?.map((t) => ({
         ...t,
         logoBlobId: remap(t.logoBlobId),
       })),

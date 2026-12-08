@@ -85,7 +85,9 @@ export function decodePresetFromHash(hash: string): SharedPresetPayload | null {
     if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
 
     const bytes = fromBase64Url(token);
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<SharedPresetPayload>;
+    const parsed = JSON.parse(new TextDecoder().decode(bytes), (key, val) =>
+      key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : val
+    ) as Partial<SharedPresetPayload>;
     if (
       !parsed ||
       parsed.v !== 1 ||
@@ -96,10 +98,27 @@ export function decodePresetFromHash(hash: string): SharedPresetPayload | null {
       return null;
     }
 
+    const cs = parsed.canvasStyle;
+    const sanitizedCanvas: Partial<CanvasStyle> = {
+      ...cs,
+      paddingPercent:
+        typeof cs.paddingPercent === 'number' && Number.isFinite(cs.paddingPercent)
+          ? Math.max(0, Math.min(30, cs.paddingPercent))
+          : undefined,
+      borderRadius:
+        typeof cs.borderRadius === 'number' && Number.isFinite(cs.borderRadius)
+          ? Math.max(0, Math.min(48, cs.borderRadius))
+          : undefined,
+      shadowIntensity:
+        typeof cs.shadowIntensity === 'number' && Number.isFinite(cs.shadowIntensity)
+          ? Math.max(0, Math.min(1, cs.shadowIntensity))
+          : undefined,
+    };
+
     return {
       v: 1,
       name: parsed.name.slice(0, 64) || 'Shared Framely Look',
-      canvasStyle: parsed.canvasStyle,
+      canvasStyle: sanitizedCanvas,
       webcamConfig: parsed.webcamConfig ?? {},
       captionConfig: parsed.captionConfig ?? {},
       cursorConfig: parsed.cursorConfig ?? {},

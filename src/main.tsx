@@ -4,6 +4,9 @@ import './index.css';
 import { App } from './App';
 import { SW_UPDATE_EVENT } from './components/common/PwaUpdateToast';
 import { StudioErrorBoundary } from './components/common/StudioErrorBoundary';
+import { installNetworkAudit } from './engine/storage/networkAudit';
+
+installNetworkAudit();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
