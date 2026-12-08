@@ -10,6 +10,22 @@
   let pendingKeys = [];
   let flushTimer = null;
 
+  function isAllowedStudioOrigin() {
+    const { protocol, hostname } = window.location;
+    if (
+      (protocol === 'https:' &&
+        (hostname === 'framely.works' ||
+          hostname === 'www.framely.works' ||
+          hostname.endsWith('.pages.dev') ||
+          hostname.endsWith('.workers.dev'))) ||
+      ((protocol === 'http:' || protocol === 'https:') &&
+        (hostname === 'localhost' || hostname === '127.0.0.1'))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   function detectCursorStyle(target) {
     if (!target || !(target instanceof Element)) return 'default';
     try {
@@ -290,30 +306,39 @@
     }
   });
 
-  // Bridge: Extension -> Framely web page
+  // Bridge: Extension -> Framely web page (strictly scoped to verified Studio origin)
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'SSW_CAPTURE_STATE') {
       setCaptureActive(Boolean(msg.active), msg.recordingStartEpoch);
-      window.postMessage(
-        { source: 'ssw-extension', type: 'SSW_CAPTURE_STATE', active: Boolean(msg.active) },
-        '*'
-      );
-    } else if (msg.type === 'SSW_TELEMETRY_LIVE_BATCH') {
-      window.postMessage({ source: 'ssw-extension', ...msg }, '*');
-    } else if (msg.type === 'SSW_TELEMETRY_FINAL') {
-      window.postMessage({ source: 'ssw-extension', ...msg }, '*');
+      if (isAllowedStudioOrigin()) {
+        window.postMessage(
+          { source: 'ssw-extension', type: 'SSW_CAPTURE_STATE', active: Boolean(msg.active) },
+          window.location.origin
+        );
+      }
+    } else if (msg.type === 'SSW_TELEMETRY_LIVE_BATCH' && isAllowedStudioOrigin()) {
+      window.postMessage({ source: 'ssw-extension', ...msg }, window.location.origin);
+    } else if (msg.type === 'SSW_TELEMETRY_FINAL' && isAllowedStudioOrigin()) {
+      window.postMessage({ source: 'ssw-extension', ...msg }, window.location.origin);
     }
   });
 
-  // Bridge: Framely web page -> Extension
+  // Bridge: Framely web page -> Extension (only accept control messages from allowed Studio origins)
   window.addEventListener('message', (event) => {
-    if (event.source !== window || !event.data || event.data.source !== 'ssw-studio') return;
+    if (
+      event.source !== window ||
+      !isAllowedStudioOrigin() ||
+      !event.data ||
+      event.data.source !== 'ssw-studio'
+    ) {
+      return;
+    }
     if (event.data.type === 'SSW_PING_EXTENSION') {
       chrome.runtime.sendMessage({ type: 'SSW_REGISTER_STUDIO' }).catch(() => {});
       window.postMessage(
         { source: 'ssw-extension', type: 'SSW_PONG_EXTENSION', version: '2.0.1' },
-        '*'
+        window.location.origin
       );
     } else if (event.data.type === 'SSW_START_TELEMETRY') {
       chrome.runtime.sendMessage({ type: 'SSW_START_TELEMETRY' }).catch(() => {});

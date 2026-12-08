@@ -15,7 +15,9 @@ import signal
 import sys
 import threading
 import time
+from http import HTTPStatus
 from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
 
 from pynput import keyboard, mouse
 import websockets
@@ -23,6 +25,42 @@ import websockets
 HOST = "127.0.0.1"
 PORT = 48123
 VERSION = "1.0.0"
+
+
+def is_allowed_origin(origin: Optional[str]) -> bool:
+    """Restrict WebSocket connections to trusted Framely Studio and loopback origins."""
+    if not origin:
+        return True  # Non-browser loopback CLI clients do not send Origin
+    try:
+        parsed = urlparse(origin.strip())
+    except Exception:
+        return False
+    host = (parsed.hostname or "").lower()
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "https" and (
+        host == "framely.works"
+        or host == "www.framely.works"
+        or host.endswith(".pages.dev")
+        or host.endswith(".workers.dev")
+    ):
+        return True
+    if scheme in ("http", "https") and host in ("localhost", "127.0.0.1"):
+        return True
+    return False
+
+
+def _validate_ws_origin(connection: Any, request: Any) -> Any:
+    """Reject cross-origin WebSocket upgrades from untrusted web pages (HTTP 403)."""
+    headers = getattr(request, "headers", None)
+    if headers is None and hasattr(connection, "get"):
+        headers = connection
+    origin = headers.get("Origin") if headers is not None else None
+    if not is_allowed_origin(origin):
+        respond = getattr(connection, "respond", None)
+        if callable(respond):
+            return respond(HTTPStatus.FORBIDDEN, "Forbidden origin\n")
+        return (HTTPStatus.FORBIDDEN, [("Content-Type", "text/plain")], b"Forbidden origin\n")
+    return None
 
 MODIFIER_MAP = {
     keyboard.Key.ctrl: "Ctrl",
@@ -313,7 +351,7 @@ async def main() -> None:
     print(f"Framely Desktop Cursor Bridge v{VERSION} listening strictly on ws://{HOST}:{PORT}")
     print(f"Detected virtual/primary display: {state.screen_w}x{state.screen_h} origin=({state.origin_x},{state.origin_y}) ({platform.system()})")
     try:
-        async with websockets.serve(handle_client, HOST, PORT):
+        async with websockets.serve(handle_client, HOST, PORT, process_request=_validate_ws_origin):
             await stop_event.wait()
     except OSError as exc:
         if exc.errno in (errno.EADDRINUSE, 10048, 98):

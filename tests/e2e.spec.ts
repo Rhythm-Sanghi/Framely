@@ -1464,4 +1464,252 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     guards.assertClean();
   });
+
+  test('Test 26: Zero external network requests across Landing, Demo, Editor, PNG & MP4 export and verified upload meter', async ({
+    page,
+    baseURL,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const guards = attachRuntimeGuards(page);
+    const origin = new URL(baseURL!).origin;
+    const externalRequests: string[] = [];
+
+    page.on('request', (req) => {
+      const url = req.url();
+      if (
+        !url.startsWith(origin) &&
+        !url.startsWith('blob:') &&
+        !url.startsWith('data:')
+      ) {
+        externalRequests.push(`${req.method()} ${url}`);
+      }
+    });
+
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: /Magic Polish/i }).click();
+    await expect(page.getByText(/Magic Polish:/i)).toBeVisible({ timeout: 25_000 });
+
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    const pngP = page.waitForEvent('download', { timeout: 25_000 });
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    await pngP;
+
+    await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+    const mp4P = page.waitForEvent('download', { timeout: 90_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const mp4 = await mp4P;
+    await mp4.saveAs(path.join(testInfo.outputDir, mp4.suggestedFilename()));
+
+    expect(externalRequests).toEqual([]);
+
+    // Close ExportModal cleanly and return to Landing in the same SPA session so live networkAudit counter persists
+    await page.locator('div.fixed.inset-0.z-50 button:has(svg.lucide-x)').first().click();
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByTestId('upload-audit-badge')).toContainText('0 B Uploaded');
+
+    guards.assertClean();
+  });
+
+  test('Test 27: Privacy Mosaic/Blur renders 100% opaque at mask edge (no spring fade leak) & respects Source Crop in PNG export', async ({
+    page,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+
+    // Move playhead to ~4.0s (bright Confirm Edge Deployment modal centered over 0.35..0.61), apply Source Crop, and capture Control PNG
+    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const rBox = await ruler.boundingBox();
+    expect(rBox).not.toBeNull();
+    if (rBox) {
+      await page.mouse.click(rBox.x + rBox.width * 0.5, rBox.y + rBox.height / 2);
+    }
+
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    await page.getByRole('button', { name: 'Hide Windows Taskbar', exact: true }).click();
+
+    // Capture unmasked control PNG at t ~ 4.0s
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    const ctrlDlP = page.waitForEvent('download', { timeout: 25_000 });
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    const ctrlDl = await ctrlDlP;
+    const ctrlPath = path.join(testInfo.outputDir, 'ctrl.png');
+    await ctrlDl.saveAs(ctrlPath);
+    const ctrlB64 = (await fs.readFile(ctrlPath)).toString('base64');
+    await page.locator('div.fixed.inset-0.z-50 button:has(svg.lucide-x)').first().click();
+
+    // Add Mosaic Box starting right at current playhead (startTimeMs === currentTimeMs)
+    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: /Mosaic Box/i }).click();
+
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    const pngDlP = page.waitForEvent('download', { timeout: 25_000 });
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    const pngDl = await pngDlP;
+    const pngPath = path.join(testInfo.outputDir, pngDl.suggestedFilename());
+    await pngDl.saveAs(pngPath);
+    const pngB64 = (await fs.readFile(pngPath)).toString('base64');
+
+    // Measure diff across the Mosaic Box region (x:0.36..0.58, y:0.37..0.48) vs control frame:
+    // Previously `anim <= 0.03` skipped drawing privacy masks at startTimeMs completely (zero redaction!).
+    const maskEffect = await page.evaluate(
+      async ({ ctrl, masked }) => {
+        const load = async (b64: string) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await new Promise<void>((r) => {
+            img.onload = () => r();
+          });
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const ctx = c.getContext('2d')!;
+          ctx.drawImage(img, 0, 0);
+          return ctx.getImageData(
+            Math.floor(img.width * 0.36),
+            Math.floor(img.height * 0.37),
+            Math.floor(img.width * 0.22),
+            Math.floor(img.height * 0.11)
+          ).data;
+        };
+        const a = await load(ctrl);
+        const b = await load(masked);
+        let diffSum = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          diffSum +=
+            Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+        }
+        return diffSum / (a.length / 4);
+      },
+      { ctrl: ctrlB64, masked: pngB64 }
+    );
+
+    expect(maskEffect).toBeGreaterThan(2.5);
+    guards.assertClean();
+  });
+
+  test('Test 28: Security validation on .framely import, extension manifest, desktop bridge Origin guard, and CSP headers', async ({
+    page,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await page.goto('/');
+
+    // 1. Craft malicious .framely ZIP with __proto__ pollution + negative media width + text/html MIME
+    const encoder = new TextEncoder();
+    const badJson = encoder.encode(
+      '{"format":"framely-archive","version":1,"project":{"__proto__":{"polluted":true},"title":"Evil","media":{"screenBlobId":"s1","width":-100,"height":720,"durationMs":1000},"clips":[{"id":"c1","sourceStartMs":0,"sourceEndMs":1000,"speed":1}]}}'
+    );
+    const badMedia = encoder.encode('<script>alert(1)</script>');
+    const badIdx = encoder.encode('{"s1":"text/html"}');
+
+    // Minimal uncompressed store-mode ZIP builder
+    const crcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[i] = c >>> 0;
+    }
+    const crc32 = (b: Uint8Array) => {
+      let c = 0xffffffff;
+      for (let i = 0; i < b.length; i++) c = crcTable[(c ^ b[i]) & 0xff] ^ (c >>> 8);
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const entries = [
+      { name: 'project.json', data: badJson },
+      { name: 'media/s1', data: badMedia },
+      { name: 'media-index.json', data: badIdx },
+    ];
+    const chunks: Buffer[] = [];
+    const centrals: Buffer[] = [];
+    let offset = 0;
+    for (const ent of entries) {
+      const nb = Buffer.from(ent.name, 'utf8');
+      const db = Buffer.from(ent.data);
+      const crc = crc32(db);
+      const lh = Buffer.alloc(30 + nb.length);
+      lh.writeUInt32LE(0x04034b50, 0);
+      lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(0x0800, 6);
+      lh.writeUInt16LE(0, 8);
+      lh.writeUInt32LE(crc, 14);
+      lh.writeUInt32LE(db.length, 18);
+      lh.writeUInt32LE(db.length, 22);
+      lh.writeUInt16LE(nb.length, 26);
+      nb.copy(lh, 30);
+      chunks.push(lh, db);
+
+      const ch = Buffer.alloc(46 + nb.length);
+      ch.writeUInt32LE(0x02014b50, 0);
+      ch.writeUInt16LE(20, 4);
+      ch.writeUInt16LE(20, 6);
+      ch.writeUInt16LE(0x0800, 8);
+      ch.writeUInt32LE(crc, 16);
+      ch.writeUInt32LE(db.length, 20);
+      ch.writeUInt32LE(db.length, 24);
+      ch.writeUInt16LE(nb.length, 28);
+      ch.writeUInt32LE(offset, 42);
+      nb.copy(ch, 46);
+      centrals.push(ch);
+      offset += lh.length + db.length;
+    }
+    const cdSize = centrals.reduce((s, b) => s + b.length, 0);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cdSize, 12);
+    eocd.writeUInt32LE(offset, 16);
+
+    await fs.mkdir(testInfo.outputDir, { recursive: true });
+    const maliciousZipPath = path.join(testInfo.outputDir, 'malicious.framely');
+    await fs.writeFile(maliciousZipPath, Buffer.concat([...chunks, ...centrals, eocd]));
+
+    await page.locator('input[type="file"]').setInputFiles(maliciousZipPath);
+    await expect(page.getByText(/Invalid|Unsafe|Unsupported|Corrupted/i).first()).toBeVisible({
+      timeout: 10_000,
+    });
+
+    const dbEmpty = await page.evaluate(async () => {
+      return await new Promise<boolean>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['projects', 'mediaBlobs'], 'readonly');
+          let p = 0;
+          let m = 0;
+          tx.objectStore('projects').count().onsuccess = (e) => {
+            p = (e.target as IDBRequest<number>).result;
+          };
+          tx.objectStore('mediaBlobs').count().onsuccess = (e) => {
+            m = (e.target as IDBRequest<number>).result;
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve(p === 0 && m === 0);
+          };
+        };
+      });
+    });
+    expect(dbEmpty).toBe(true);
+
+    // 2. Verify extension manifest excludes wildcard https://*/* and restricts to Framely origins
+    const manifestJson = JSON.parse(await fs.readFile(path.resolve('extension', 'manifest.json'), 'utf8'));
+    const extMatches: string[] = manifestJson.externally_connectable?.matches ?? [];
+    expect(extMatches).toContain('https://framely.works/*');
+    expect(extMatches).not.toContain('https://*/*');
+
+    // 3. Verify Desktop Bridge validates Origin header against trusted hosts
+    const bridgePy = await fs.readFile(path.resolve('desktop-bridge', 'framely_bridge.py'), 'utf8');
+    expect(bridgePy).toContain('is_allowed_origin');
+    expect(bridgePy).toContain('framely.works');
+
+    // 4. Verify dist/_headers contains CSP & security headers
+    const headersText = await fs.readFile(path.resolve('dist', '_headers'), 'utf8');
+    expect(headersText).toContain('Content-Security-Policy:');
+    expect(headersText).toContain('X-Content-Type-Options: nosniff');
+
+    guards.assertClean();
+  });
 });

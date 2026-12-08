@@ -36,11 +36,7 @@ function relayToTabs(payload, excludeTabId) {
 
 function relayToStudio(payload) {
   if (state.studioTabId) {
-    chrome.tabs.sendMessage(state.studioTabId, payload).catch(() => {
-      relayToTabs(payload);
-    });
-  } else {
-    relayToTabs(payload);
+    chrome.tabs.sendMessage(state.studioTabId, payload).catch(() => {});
   }
 }
 
