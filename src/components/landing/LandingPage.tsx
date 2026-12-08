@@ -598,11 +598,11 @@ export function LandingPage() {
               {projects.map((proj) => {
                 const editedMs = getEditedDurationMs(proj.clips);
                 return (
-                  <div
+                  <article
                     key={proj.id}
                     data-testid={`project-card-${proj.id}`}
-                    role="button"
                     tabIndex={0}
+                    aria-label={`Open project ${proj.title}`}
                     onClick={() => handleOpenProject(proj)}
                     onKeyDown={(e) => {
                       if (e.target !== e.currentTarget) return;
@@ -624,6 +624,7 @@ export function LandingPage() {
                         </p>
                       </div>
                       <button
+                        type="button"
                         onClick={(e) => void handleDelete(e, proj)}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 transition-colors shrink-0 cursor-pointer"
                         title="Delete Project & Media"
@@ -640,7 +641,7 @@ export function LandingPage() {
                       </span>
                       <span>{new Date(proj.updatedAt).toLocaleDateString()}</span>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
