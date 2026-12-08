@@ -107,6 +107,18 @@ export function DiagnosticsModal({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const buildPayloadJson = () =>
@@ -135,12 +147,23 @@ export function DiagnosticsModal({
   const featureRequestHref = buildGitHubIssueUrl('feature');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="diagnostics-modal-title"
+        className="w-full max-w-md max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Local Engine Diagnostics</h2>
+            <h2 id="diagnostics-modal-title" className="text-sm font-semibold text-zinc-100">
+              Local Engine Diagnostics
+            </h2>
           </div>
           <button
             onClick={onClose}
@@ -151,7 +174,7 @@ export function DiagnosticsModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-3 text-xs">
+        <div className="p-5 space-y-3 text-xs overflow-y-auto">
           {checks.map((item) => (
             <div
               key={item.label}

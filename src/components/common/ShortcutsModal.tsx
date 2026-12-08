@@ -1,13 +1,17 @@
+import { useEffect } from 'react';
 import { X, Keyboard } from 'lucide-react';
 import { useProjectStore } from '../../store/useProjectStore';
 
 const SHORTCUTS = [
   { keys: ['Space'], desc: 'Play / Pause preview' },
   { keys: ['←', '→'], desc: 'Step backward / forward 1 frame' },
+  { keys: ['Ctrl/Cmd', 'S'], desc: 'Save project locally' },
+  { keys: ['Ctrl/Cmd', 'K'], desc: 'Open Command Palette' },
   { keys: ['S'], desc: 'Split clip at playhead' },
   { keys: ['Z'], desc: 'Add zoom keyframe at playhead' },
+  { keys: ['F'], desc: 'Insert 2s Freeze Frame at playhead' },
   { keys: ['M'], desc: 'Mark chapter at playhead' },
-  { keys: ['Backspace', 'Del'], desc: 'Delete selected zoom or clip' },
+  { keys: ['Backspace', 'Del'], desc: 'Delete selected item or clip' },
   { keys: ['Ctrl/Cmd', 'Z'], desc: 'Undo last timeline edit' },
   { keys: ['Ctrl/Cmd', 'Shift', 'Z'], desc: 'Redo timeline edit' },
   { keys: ['?'], desc: 'Toggle keyboard shortcuts' },
@@ -17,6 +21,18 @@ export function ShortcutsModal() {
   const open = useProjectStore((s) => s.isShortcutsModalOpen);
   const setOpen = useProjectStore((s) => s.setShortcutsModalOpen);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, setOpen]);
+
   if (!open) return null;
 
   return (
@@ -25,22 +41,29 @@ export function ShortcutsModal() {
       onClick={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-md rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcuts-modal-title"
+        className="w-full max-w-md max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A] shrink-0">
           <div className="flex items-center gap-2">
             <Keyboard className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Keyboard Shortcuts</h2>
+            <h2 id="shortcuts-modal-title" className="text-sm font-semibold text-zinc-100">
+              Keyboard Shortcuts
+            </h2>
           </div>
           <button
+            type="button"
             onClick={() => setOpen(false)}
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors"
+            aria-label="Close keyboard shortcuts"
+            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 space-y-2.5">
+        <div className="p-5 space-y-2.5 overflow-y-auto">
           {SHORTCUTS.map((item) => (
             <div key={item.desc} className="flex items-center justify-between text-sm">
               <span className="text-zinc-300">{item.desc}</span>

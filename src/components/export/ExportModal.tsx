@@ -120,6 +120,21 @@ export function ExportModal() {
   }, [results]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (isExporting) {
+          abortRef.current?.abort();
+        }
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isExporting, setOpen]);
+
+  useEffect(() => {
     if (!isExporting) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -494,12 +509,17 @@ export function ExportModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-modal-title"
+        className="w-full max-w-lg max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
+      >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <Download className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 id="export-modal-title" className="text-sm font-semibold text-zinc-100">
               {results.length > 0
                 ? 'Export Complete'
                 : isExporting
@@ -508,7 +528,9 @@ export function ExportModal() {
             </h2>
           </div>
           <button
+            type="button"
             onClick={handleClose}
+            aria-label="Close export modal"
             className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -516,7 +538,7 @@ export function ExportModal() {
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-5">
+        <div className="p-5 space-y-5 overflow-y-auto">
           {!isExporting && results.length === 0 && (
             <>
               <LowStorageBanner active={isOpen} />

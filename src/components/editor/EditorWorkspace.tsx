@@ -65,8 +65,12 @@ export function EditorWorkspace({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [timelineHeightPx, setTimelineHeightPx] = useState(300);
+  const [inspectorOpen, setInspectorOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : true
+  );
+  const [timelineHeightPx, setTimelineHeightPx] = useState(() =>
+    typeof window !== 'undefined' && window.innerHeight < 760 ? 250 : 300
+  );
 
   const startResizeTimeline = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -150,8 +154,8 @@ export function EditorWorkspace({
   return (
     <div className="h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-hidden">
       {/* Top Header */}
-      <header className="h-13 border-b border-[#27272A] bg-[#18181B]/80 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-20">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-13 border-b border-[#27272A] bg-[#18181B]/80 backdrop-blur-md px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <button
             onClick={() => {
               void flushPendingSave().finally(() => setView('landing'));
@@ -162,8 +166,8 @@ export function EditorWorkspace({
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 rounded-md bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shrink-0">
               <Sparkles className="w-3.5 h-3.5 text-white" />
             </div>
             {isEditingTitle ? (
@@ -175,12 +179,12 @@ export function EditorWorkspace({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === 'Escape') setIsEditingTitle(false);
                 }}
-                className="px-2 py-0.5 rounded bg-zinc-900 border border-indigo-500 text-sm font-medium text-zinc-100 focus:outline-none"
+                className="px-2 py-0.5 rounded bg-zinc-900 border border-indigo-500 text-sm font-medium text-zinc-100 focus:outline-none max-w-[140px] sm:max-w-[200px]"
               />
             ) : (
               <button
                 onClick={() => setIsEditingTitle(true)}
-                className="text-sm font-medium text-zinc-100 hover:text-indigo-300 truncate max-w-[220px] cursor-text"
+                className="text-sm font-medium text-zinc-100 hover:text-indigo-300 truncate max-w-[110px] sm:max-w-[160px] lg:max-w-[220px] cursor-text"
                 title="Click to rename project"
               >
                 {project.title}
@@ -237,7 +241,7 @@ export function EditorWorkspace({
         </div>
 
         {/* Aspect Ratio Switcher */}
-        <div className="hidden md:flex items-center gap-1 p-1 rounded-xl bg-zinc-900 border border-[#27272A]">
+        <div className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-zinc-900 border border-[#27272A]">
           {ASPECT_RATIOS.map((ar) => (
             <button
               key={ar.value}
@@ -254,7 +258,7 @@ export function EditorWorkspace({
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             data-testid="command-palette-trigger"
             onClick={() => setCommandPaletteOpen(true)}

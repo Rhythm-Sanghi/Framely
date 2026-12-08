@@ -231,8 +231,12 @@ export function LandingPage() {
     }
   };
 
-  const isMobileShowcase = isMobileViewport || !supportsDisplayCapture;
-  const showCompatBanner = !isMobileViewport && !compatDismissed && (!supportsDisplayCapture || !supportsWebCodecs);
+  const supportsMediaRecorder = typeof MediaRecorder !== 'undefined';
+  const isMobileShowcase = isMobileViewport;
+  const showCompatBanner =
+    !isMobileViewport &&
+    !compatDismissed &&
+    (!supportsDisplayCapture || !supportsWebCodecs || !supportsMediaRecorder);
 
   const handleCopyDesktopLink = () => {
     const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://framely.app';
@@ -596,8 +600,18 @@ export function LandingPage() {
                 return (
                   <div
                     key={proj.id}
+                    data-testid={`project-card-${proj.id}`}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => handleOpenProject(proj)}
-                    className="group rounded-xl bg-[#18181B] border border-[#27272A] hover:border-indigo-500/60 p-4 transition-all cursor-pointer flex flex-col justify-between gap-3"
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleOpenProject(proj);
+                      }
+                    }}
+                    className="group rounded-xl bg-[#18181B] border border-[#27272A] hover:border-indigo-500/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 p-4 transition-all cursor-pointer flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1 min-w-0">
@@ -651,7 +665,7 @@ export function LandingPage() {
               </h2>
             </div>
             <span className="text-[11px] font-mono text-zinc-500">
-              No install · Works offline
+              No install · Core studio works offline
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

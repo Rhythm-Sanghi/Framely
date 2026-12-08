@@ -33,6 +33,18 @@ export function ExtensionModal() {
     return desktopBridgeClient.subscribe(setBridgeSnap);
   }, []);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, setOpen]);
+
   if (!open) return null;
 
   const handleTestBridge = async () => {
@@ -58,13 +70,18 @@ export function ExtensionModal() {
       onClick={() => setOpen(false)}
     >
       <div
-        className="w-full max-w-lg rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="extension-modal-title"
+        className="w-full max-w-lg max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <Puzzle className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Cursor Companions</h2>
+            <h2 id="extension-modal-title" className="text-sm font-semibold text-zinc-100">
+              Cursor Companions
+            </h2>
           </div>
           <button
             onClick={() => setOpen(false)}
@@ -103,7 +120,7 @@ export function ExtensionModal() {
           </div>
         </div>
 
-        <div className="p-5 space-y-4 text-xs text-zinc-300 leading-relaxed">
+        <div className="p-5 space-y-4 text-xs text-zinc-300 leading-relaxed overflow-y-auto">
           {tab === 'extension' ? (
             <>
               <p className="text-zinc-400">
