@@ -55,7 +55,7 @@ npm run build
 ```
 
 - `npm run build` automatically runs `prebuild` (`npm run pack:extension`) to bundle `public/downloads/cursor-companion-extension.zip` and outputs the static SPA into `dist/`.
-- Deploy `dist/` directly to Cloudflare Pages (SPA fallback routing is configured in `public/_redirects`).
+- Deploy `dist/` directly to Cloudflare Workers Static Assets (`npx wrangler deploy` using root `wrangler.jsonc` with `single-page-application` routing) or Cloudflare Pages (caching/security headers are in `public/_headers`).
 
 ---
 

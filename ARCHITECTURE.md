@@ -28,7 +28,7 @@ extension/                      # Manifest V3 Companion Chrome Extension
 
 public/
 ├── manifest.webmanifest        # Offline Desktop PWA Web App Manifest
-├── _redirects                  # Cloudflare Pages SPA routing
+├── _headers                    # Cloudflare caching & security headers
 └── downloads/
     ├── cursor-companion-extension.zip
     └── framely-desktop-bridge.zip

@@ -1,6 +1,6 @@
 // Framely — Content Script
 // 1) Captures 60Hz cursor coordinates, clicks, cursor styles & shortcuts using synced epoch timestamps
-// 2) Relays telemetry seamlessly across localhost, *.pages.dev, custom domains & recorded tabs
+// 2) Relays telemetry seamlessly across localhost, *.pages.dev, *.workers.dev, custom domains & recorded tabs
 
 (() => {
   let capturing = false;
