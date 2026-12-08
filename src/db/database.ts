@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { BrandPreset, Project } from '../types/project';
+import { isRecordingSessionActive, notifyDataSync } from './recordingSessionLocks';
 
 export interface MediaBlobRecord {
   id: string;
@@ -58,6 +59,7 @@ export async function saveProject(project: Project): Promise<void> {
     ...project,
     updatedAt: Date.now(),
   });
+  notifyDataSync('projects-changed');
 }
 
 export async function loadProject(id: string): Promise<Project | undefined> {
@@ -69,7 +71,7 @@ export async function listProjects(): Promise<Project[]> {
 }
 
 export async function deleteProjectAndMedia(project: Project): Promise<void> {
-  await db.transaction('rw', db.projects, db.mediaBlobs, db.recordingChunks, async () => {
+  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
     await db.projects.delete(project.id);
     const remaining = await db.projects.toArray();
     const stillReferenced = new Set<string>();
@@ -84,32 +86,20 @@ export async function deleteProjectAndMedia(project: Project): Promise<void> {
       p.titleCards?.forEach((t) => t.logoBlobId && stillReferenced.add(t.logoBlobId));
     }
 
-    const candidates = [
-      project.media.screenBlobId,
-      project.media.webcamBlobId,
-      project.canvasStyle.customImageId,
-    ].filter((id): id is string => Boolean(id));
-
-    for (const blobId of candidates) {
-      if (!stillReferenced.has(blobId)) {
-        await db.mediaBlobs.delete(blobId);
-      }
-    }
-
-    // Remove any orphaned blobs/chunks left behind by crashed sessions
+    // Only delete unreferenced media blobs; never wipe active or recoverable recording chunks.
     const allBlobIds = await db.mediaBlobs.toCollection().primaryKeys();
     for (const id of allBlobIds) {
       if (!stillReferenced.has(id)) {
         await db.mediaBlobs.delete(id);
       }
     }
-    await db.recordingChunks.clear();
   });
+  notifyDataSync('projects-changed');
 }
 
 export async function cleanupOrphanedStorage(): Promise<number> {
   let removed = 0;
-  await db.transaction('rw', db.projects, db.mediaBlobs, db.recordingChunks, async () => {
+  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
     const projects = await db.projects.toArray();
     const referenced = new Set<string>();
     for (const p of projects) {
@@ -129,12 +119,6 @@ export async function cleanupOrphanedStorage(): Promise<number> {
         await db.mediaBlobs.delete(id);
         removed++;
       }
-    }
-
-    const chunkCount = await db.recordingChunks.count();
-    if (chunkCount > 0) {
-      await db.recordingChunks.clear();
-      removed += chunkCount;
     }
   });
   return removed;
@@ -199,6 +183,10 @@ export async function loadMediaBlob(id: string): Promise<MediaBlobRecord | undef
   return db.mediaBlobs.get(id);
 }
 
+export async function deleteMediaBlob(id: string): Promise<void> {
+  await db.mediaBlobs.delete(id);
+}
+
 export async function appendRecordingChunk(
   sessionId: string,
   track: 'screen' | 'webcam',
@@ -214,27 +202,40 @@ export async function appendRecordingChunk(
   });
 }
 
-export async function assembleAndClearChunks(
+/**
+ * Reads and concatenates persisted chunks for a session track without deleting them.
+ * Callers must call `clearSessionChunks(sessionId)` only after the resulting media and project are safely persisted.
+ */
+export async function assembleSessionChunks(
   sessionId: string,
   track: 'screen' | 'webcam',
-  mimeType: string
-): Promise<Blob | null> {
+  fallbackMimeType: string
+): Promise<{ blob: Blob; mimeType: string } | null> {
   const chunks = await db.recordingChunks
     .where('[sessionId+track]')
     .equals([sessionId, track])
     .sortBy('index');
 
   if (chunks.length === 0) return null;
+  const detectedMime =
+    chunks.find((c) => typeof c.blob?.type === 'string' && c.blob.type.length > 0)?.blob.type ||
+    fallbackMimeType;
   const blob = new Blob(
     chunks.map((c) => c.blob),
-    { type: mimeType }
+    { type: detectedMime }
   );
-  await db.recordingChunks.where('[sessionId+track]').equals([sessionId, track]).delete();
-  return blob;
+  return { blob, mimeType: detectedMime };
 }
 
-export async function clearSessionChunks(sessionId: string): Promise<void> {
+export async function clearSessionChunks(
+  sessionId: string,
+  options?: { force?: boolean }
+): Promise<void> {
+  if (!options?.force && (await isRecordingSessionActive(sessionId))) {
+    throw new Error('Cannot discard a recording session that is currently active in another tab.');
+  }
   await db.recordingChunks.where('sessionId').equals(sessionId).delete();
+  notifyDataSync('session-changed');
 }
 
 export interface OrphanedRecordingSession {
@@ -268,5 +269,13 @@ export async function listOrphanedRecordingSessions(): Promise<OrphanedRecording
     }
   }
 
-  return Array.from(grouped.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const orphaned: OrphanedRecordingSession[] = [];
+  for (const session of grouped.values()) {
+    if (await isRecordingSessionActive(session.sessionId)) {
+      continue;
+    }
+    orphaned.push(session);
+  }
+
+  return orphaned.sort((a, b) => b.timestamp - a.timestamp);
 }

@@ -36,6 +36,7 @@ import {
   saveProject,
   type OrphanedRecordingSession,
 } from '../../db/database';
+import { subscribeDataSync } from '../../db/recordingSessionLocks';
 import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
 import { importVideoFile } from '../../engine/capture/mediaImport';
 import { createInteractiveDemoProject } from '../../engine/demo/demoProjectGenerator';
@@ -139,13 +140,20 @@ export function LandingPage() {
   };
 
   const handleDiscardSession = async (sessionId: string) => {
-    await clearSessionChunks(sessionId);
-    await refreshProjectsAndStorage();
-    addToast('Discarded orphaned recording chunks', 'info');
+    try {
+      await clearSessionChunks(sessionId);
+      await refreshProjectsAndStorage();
+      addToast('Discarded orphaned recording chunks', 'info');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Cannot discard active session', 'error');
+    }
   };
 
   useEffect(() => {
     void refreshProjectsAndStorage();
+    return subscribeDataSync(() => {
+      void refreshProjectsAndStorage();
+    });
   }, []);
 
   const handleImportFile = async (file: File) => {
