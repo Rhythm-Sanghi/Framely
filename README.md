@@ -68,6 +68,7 @@ npm run test:e2e
 
 ---
 
-## License
+## License & Brand Attribution
 
-Released under the [MIT License](./LICENSE).
+- Application source code and custom Framely B03-R3.1 SVG brand geometry are released under the [MIT License](./LICENSE).
+- Outlined lowercase `framely` wordmark paths are derived from [Inter Medium](https://rsms.me/inter/) (SIL Open Font License 1.1).

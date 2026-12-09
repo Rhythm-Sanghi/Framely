@@ -566,7 +566,7 @@ export function ExportModal() {
                   onClick={() => setFormat('mp4')}
                   className={`py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
                     format === 'mp4'
-                      ? 'bg-indigo-500 text-white'
+                      ? 'bg-[#596FC9] text-white'
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -577,7 +577,7 @@ export function ExportModal() {
                   onClick={() => setFormat('gif')}
                   className={`py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
                     format === 'gif'
-                      ? 'bg-indigo-500 text-white'
+                      ? 'bg-[#596FC9] text-white'
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -588,7 +588,7 @@ export function ExportModal() {
                   onClick={() => setFormat('batch')}
                   className={`py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
                     format === 'batch'
-                      ? 'bg-indigo-500 text-white'
+                      ? 'bg-[#596FC9] text-white'
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -827,7 +827,7 @@ export function ExportModal() {
               <div className="flex gap-2">
                 <button
                   onClick={() => void handleStartExport()}
-                  className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-semibold shadow-lg shadow-indigo-500/25 transition-all cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer"
                 >
                   {format === 'batch'
                     ? 'Run Batch Export Pack'
@@ -961,7 +961,7 @@ export function ExportModal() {
                     onClick={() =>
                       results.forEach((r) => r.url && triggerDownload(r.url, r.filename))
                     }
-                    className="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     {results.length > 1 ? 'Download All Again' : 'Download Again'}

@@ -65,6 +65,7 @@ export function EditorWorkspace({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
+  const [isReturning, setIsReturning] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
@@ -157,10 +158,16 @@ export function EditorWorkspace({
       <header className="h-13 border-b border-[#242429] bg-[#141418]/90 backdrop-blur-md px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
         <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <button
+            disabled={isReturning}
             onClick={() => {
-              void flushPendingSave().finally(() => setView('landing'));
+              if (isReturning) return;
+              setIsReturning(true);
+              void flushPendingSave().finally(() => {
+                setIsReturning(false);
+                setView('landing');
+              });
             }}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
             title="Back to Projects"
           >
             <ArrowLeft className="w-4 h-4" />

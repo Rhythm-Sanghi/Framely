@@ -961,9 +961,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await page.mouse.click(box.x + Math.min(180, box.width * 0.3), box.y + box.height / 2);
     }
     await page.keyboard.press('Control+s');
+    await expect(page.getByText('Saved project locally')).toBeVisible();
     await expect(page.getByText('Clip 2', { exact: true })).toHaveCount(0);
 
-    // Add a chapter ('m'), verify it is present, then Undo (Ctrl+Z) and immediately reload
+    // Add a chapter ('m'), verify it is present, then Undo (Ctrl+Z) and confirm Back flushes IDB before reload
     await page.keyboard.press('m');
     await page.getByRole('button', { name: 'Mask' }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
@@ -972,14 +973,38 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.keyboard.press('Control+z');
     await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
 
-    // Immediate Back + reload (testing unload/back flush of undone state!)
+    // Click Back to Projects (waits for IDB flush -> Landing transition), reload repeatedly & verify undone state
     await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
     await page.reload();
     await page.getByText('Interactive SaaS Demo').first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Mask' }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
+
+    // Multi-project & explicit Ctrl+S + repeated reload persistence check
+    await page.keyboard.press('m');
+    await expect(page.locator('input[value="Section 1"]')).toBeVisible();
+    await page.keyboard.press('Control+s');
+    await expect(page.getByText('Saved locally')).toBeVisible();
+
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await page.getByRole('button', { name: /Try Interactive Demo/i }).click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await expect(page.getByText('Interactive SaaS Demo')).toHaveCount(2);
+
+    await page.reload();
+    await page.reload();
+    await expect(page.getByText('Interactive SaaS Demo')).toHaveCount(2);
+    await page.getByText('Interactive SaaS Demo').nth(1).click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Retention & Chapters' }).click();
+    await expect(page.locator('input[value="Section 1"]')).toBeVisible();
 
     guards.assertClean();
   });
