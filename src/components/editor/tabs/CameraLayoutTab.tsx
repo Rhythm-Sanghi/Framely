@@ -59,8 +59,8 @@ export function CameraLayoutTab() {
   return (
     <div className="space-y-4">
       {!project.media.webcamBlobId ? (
-        <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 text-zinc-400 text-center">
-          No separate webcam track in this project. Record with Webcam enabled to style PiP &amp; AI cutout here.
+        <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-center">
+          No separate webcam track in this project. Record with Webcam enabled to style PiP and AI cutout here.
         </div>
       ) : (
         <>
@@ -71,24 +71,25 @@ export function CameraLayoutTab() {
           />
 
           {/* AI Background Cutout / Blur */}
-          <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
+          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                 AI Camera Background
               </span>
-              {isLoadingModel && <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" />}
+              {isLoadingModel && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-accent)]" />}
             </div>
 
             <div className="grid grid-cols-2 gap-1.5">
               {BG_MODES.map((m) => (
                 <button
                   key={m.id}
+                  type="button"
                   onClick={() => void handleSelectBgMode(m.id)}
-                  className={`py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                  className={`py-1.5 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
                     webcamConfig.bgMode === m.id
-                      ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {m.label}
@@ -109,7 +110,7 @@ export function CameraLayoutTab() {
 
             {webcamConfig.bgMode === 'backdrop' && (
               <label className="flex items-center justify-between pt-1">
-                <span className="text-zinc-400">Backdrop Color</span>
+                <span className="text-[var(--text-secondary)]">Backdrop Color</span>
                 <input
                   type="color"
                   value={webcamConfig.bgBackdropColor}
@@ -121,7 +122,7 @@ export function CameraLayoutTab() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-zinc-400 block">PiP Position</label>
+            <label className="text-[var(--text-secondary)] block">PiP Position</label>
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
@@ -133,11 +134,12 @@ export function CameraLayoutTab() {
               ).map(([corner, label]) => (
                 <button
                   key={corner}
+                  type="button"
                   onClick={() => updateWebcamConfig({ corner })}
-                  className={`py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                  className={`py-1.5 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
                     webcamConfig.corner === corner
-                      ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {label}
@@ -145,11 +147,12 @@ export function CameraLayoutTab() {
               ))}
             </div>
             <button
+              type="button"
               onClick={() => updateWebcamConfig({ corner: 'custom' })}
-              className={`w-full py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+              className={`w-full py-1.5 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
                 webcamConfig.corner === 'custom'
-                  ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               Custom Coordinates
@@ -178,16 +181,17 @@ export function CameraLayoutTab() {
           )}
 
           <div className="space-y-1.5">
-            <label className="text-zinc-400 block">Shape</label>
+            <label className="text-[var(--text-secondary)] block">Shape</label>
             <div className="grid grid-cols-3 gap-1.5">
               {(['circle', 'rounded', 'vertical'] as WebcamShape[]).map((shape) => (
                 <button
                   key={shape}
+                  type="button"
                   onClick={() => updateWebcamConfig({ shape })}
-                  className={`py-1.5 rounded-lg border capitalize cursor-pointer ${
+                  className={`py-1.5 rounded-[var(--radius-sm)] border capitalize cursor-pointer transition-colors ${
                     webcamConfig.shape === shape
-                      ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {shape}
@@ -230,11 +234,11 @@ export function CameraLayoutTab() {
         </>
       )}
 
-      {/* Scene Layout Track (Tella-style dynamic layouts) */}
-      <div className="pt-3 border-t border-zinc-800 space-y-3">
+      {/* Scene Layout Track */}
+      <div className="pt-3 border-t border-[var(--divider-subtle)] space-y-3">
         <div className="flex items-center justify-between">
-          <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-            <LayoutTemplate className="w-3.5 h-3.5 text-indigo-400" />
+          <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+            <LayoutTemplate className="w-3.5 h-3.5 text-[var(--text-accent)]" />
             Scene Layouts
           </span>
         </div>
@@ -243,6 +247,7 @@ export function CameraLayoutTab() {
           {LAYOUT_MODES.map((m) => (
             <button
               key={m.id}
+              type="button"
               onClick={() =>
                 addLayoutSegment({
                   startTimeMs: currentTimeMs,
@@ -250,23 +255,25 @@ export function CameraLayoutTab() {
                   layout: m.id,
                 })
               }
-              className="py-1.5 px-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
+              className="py-1.5 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
             >
-              <Plus className="w-3 h-3 text-indigo-400" />
+              <Plus className="w-3 h-3 text-[var(--text-accent)]" />
               {m.label}
             </button>
           ))}
         </div>
 
         {selectedLayout && (
-          <div className="p-2.5 rounded-xl bg-zinc-900 border border-indigo-500/40 space-y-2">
+          <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--action-primary)]/40 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-indigo-300 font-medium capitalize">
+              <span className="text-[var(--text-accent)] font-medium capitalize">
                 Selected: {selectedLayout.layout}
               </span>
               <button
+                type="button"
+                aria-label="Delete scene layout"
                 onClick={() => deleteLayoutSegment(selectedLayout.id)}
-                className="p-1 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -275,11 +282,12 @@ export function CameraLayoutTab() {
               {LAYOUT_MODES.map((m) => (
                 <button
                   key={m.id}
+                  type="button"
                   onClick={() => updateLayoutSegment(selectedLayout.id, { layout: m.id })}
-                  className={`py-1 rounded border text-[11px] cursor-pointer ${
+                  className={`py-1 rounded-[var(--radius-xs)] border text-[11px] cursor-pointer transition-colors ${
                     selectedLayout.layout === m.id
-                      ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                   }`}
                 >
                   {m.label}
@@ -294,15 +302,16 @@ export function CameraLayoutTab() {
             {layoutSegments.map((seg) => (
               <button
                 key={seg.id}
+                type="button"
                 onClick={() => setSelectedLayoutId(seg.id)}
-                className={`w-full px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between cursor-pointer ${
+                className={`w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-left flex items-center justify-between cursor-pointer transition-colors ${
                   seg.id === selectedLayoutId
-                    ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
-                    : 'bg-zinc-900 border-zinc-800 text-zinc-300'
+                    ? 'bg-[var(--action-primary)]/15 border-[var(--action-primary)]/50 text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <span className="capitalize">{seg.layout}</span>
-                <span className="font-mono text-[11px] text-zinc-400">
+                <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
                   {(seg.startTimeMs / 1000).toFixed(1)}s–{(seg.endTimeMs / 1000).toFixed(1)}s
                 </span>
               </button>

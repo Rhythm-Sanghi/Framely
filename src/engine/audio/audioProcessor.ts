@@ -345,6 +345,24 @@ function stretchStereoClipWSOLA(
 }
 
 /**
+ * Returns true if the project includes any non-muted source audio, voiceover,
+ * music bed, or click SFX that expects an audio track on export.
+ */
+export function projectExpectsAudio(project: Project): boolean {
+  const hasPrimaryAudio = Boolean(project.media.hasAudio) && !project.audioConfig.muted;
+  const hasVoiceover = (project.voiceoverClips?.length ?? 0) > 0;
+  const hasMusic =
+    Boolean(project.musicTrack?.enabled) &&
+    (project.musicTrack?.sourceType === 'upload' ||
+      (project.musicTrack?.synthPreset ?? 'none') !== 'none');
+  const hasClickSfx =
+    Boolean(project.cursorConfig?.clickSoundEnabled) &&
+    (project.telemetry?.cursorEvents?.some((ev) => ev.type === 'click' || ev.type === 'mousedown') ??
+      false);
+  return hasPrimaryAudio || hasVoiceover || hasMusic || hasClickSfx;
+}
+
+/**
  * Produces the final deterministic 48kHz Stereo mix for MP4 export:
  * - Main edited video clips (with 8ms zero-click fades & WSOLA pitch-safe speed ramps)
  * - Voiceover clips inserted at timeline timestamps (with 8ms micro-fades)

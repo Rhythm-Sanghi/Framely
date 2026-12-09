@@ -591,7 +591,7 @@ export function TimelineDock() {
               type="button"
               onClick={() => {
                 removeSilenceRegions(detectedSilences);
-                addToast('Silent segments removed cleanly!', 'success');
+                addToast('Silent segments removed.', 'success');
               }}
               className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--status-error)]/18 hover:bg-[var(--status-error)]/28 border border-[var(--status-error)]/45 text-xs text-[var(--status-error-text)] font-medium transition-colors cursor-pointer"
             >

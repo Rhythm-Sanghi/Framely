@@ -4,14 +4,19 @@
   "description": "Framely — Open-source 100% client-side screen recorder and polished demo video studio",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "scripts": {
     "dev": "vite",
     "pack:extension": "node scripts/zip-extension.mjs",
     "prebuild": "node scripts/zip-extension.mjs && node scripts/generate-brand-assets.mjs",
     "build": "tsc -b && vite build",
+    "lint": "node scripts/lint-check.mjs",
+    "test:unit": "node --import ./scripts/ts-loader.mjs --test tests/unit/pureLogic.test.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test --project=chromium"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

@@ -1433,7 +1433,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(vide.h).toBe(720);
     expect(vide.durSec).toBeCloseTo(8.0, 1);
     expect(vide.samples / vide.durSec).toBeCloseTo(30, 0);
-    expect(soun.codec).toBe('mp4a');
+    expect(['mp4a', 'Opus']).toContain(soun.codec);
     expect(soun.ts).toBe(48000);
     expect(soun.durSec).toBeCloseTo(8.0, 1);
 
@@ -1541,7 +1541,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     // Close ExportModal cleanly and return to Landing in the same SPA session so live networkAudit counter persists
     await page.locator('div.fixed.inset-0.z-50 button:has(svg.lucide-x)').first().click();
     await page.getByTitle('Back to Projects').click();
-    await expect(page.getByTestId('upload-audit-badge')).toContainText(/0 B uploaded/i);
+    await expect(page.getByTestId('upload-audit-badge')).toContainText(/No video uploads/i);
+    await page.getByTestId('upload-audit-badge').click();
+    await expect(page.getByText(/0 B uploaded via fetch\/XHR/i)).toBeVisible();
+    await page.keyboard.press('Escape');
 
     guards.assertClean();
   });
@@ -2409,6 +2412,253 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(inspectRes.bStart).toBeGreaterThan(500);
     expect(inspectRes.bMid).toBeGreaterThan(500);
     expect(inspectRes.bEnd).toBeGreaterThan(500);
+
+    guards.assertClean();
+  });
+
+  test('Test 39: Audio encoding fallback exports 2-track Opus MP4 when AAC is unsupported and warns cleanly when no audio encoder exists', async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Force AudioEncoder.isConfigSupported to reject proprietary AAC while allowing Opus
+    await page.addInitScript(() => {
+      const AE = window.AudioEncoder;
+      if (!AE || typeof AE.isConfigSupported !== 'function') return;
+      const orig = AE.isConfigSupported.bind(AE);
+      AE.isConfigSupported = async (cfg: AudioEncoderConfig) => {
+        if (cfg.codec.startsWith('mp4a')) {
+          return { supported: false, config: cfg };
+        }
+        return orig(cfg);
+      };
+    });
+
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+
+    const opusDlP = page.waitForEvent('download', { timeout: 90_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const opusDl = await opusDlP;
+    const opusPath = path.join(testInfo.outputDir, `opus-fallback-${opusDl.suggestedFilename()}`);
+    await opusDl.saveAs(opusPath);
+
+    // Verify result card explicitly reports Opus audio track & MP4 container holds both vide + soun (Opus)
+    await expect(page.getByText(/Video \+ OPUS/i)).toBeVisible({ timeout: 10_000 });
+
+    const mp4Buf = await fs.readFile(opusPath);
+    const parseBoxes = (buf: Buffer, start: number, end: number) => {
+      const list: { type: string; dataStart: number; end: number }[] = [];
+      let p = start;
+      while (p + 8 <= end) {
+        let sz = buf.readUInt32BE(p);
+        const type = buf.toString('ascii', p + 4, p + 8);
+        let h = 8;
+        if (sz === 1 && p + 16 <= end) {
+          sz = Number(buf.readBigUInt64BE(p + 8));
+          h = 16;
+        } else if (sz === 0) {
+          sz = end - p;
+        }
+        if (sz < h || p + sz > end) break;
+        list.push({ type, dataStart: p + h, end: p + sz });
+        p += sz;
+      }
+      return list;
+    };
+    const moov = parseBoxes(mp4Buf, 0, mp4Buf.length).find((x) => x.type === 'moov');
+    expect(moov).toBeDefined();
+    const traks = parseBoxes(mp4Buf, moov!.dataStart, moov!.end).filter((x) => x.type === 'trak');
+    expect(traks.length).toBe(2);
+    const codecs = traks.map((tk) => {
+      const tkKids = parseBoxes(mp4Buf, tk.dataStart, tk.end);
+      const mdia = tkKids.find((x) => x.type === 'mdia')!;
+      const mdKids = parseBoxes(mp4Buf, mdia.dataStart, mdia.end);
+      const hdlr = mdKids.find((x) => x.type === 'hdlr')!;
+      const minf = mdKids.find((x) => x.type === 'minf')!;
+      const handler = mp4Buf.toString('ascii', hdlr.dataStart + 8, hdlr.dataStart + 12);
+      const stbl = parseBoxes(mp4Buf, minf.dataStart, minf.end).find((x) => x.type === 'stbl')!;
+      const stsd = parseBoxes(mp4Buf, stbl.dataStart, stbl.end).find((x) => x.type === 'stsd')!;
+      const codec = mp4Buf.toString('ascii', stsd.dataStart + 12, stsd.dataStart + 16);
+      return { handler, codec };
+    });
+    expect(codecs.find((c) => c.handler === 'vide')?.codec).toBe('avc1');
+    expect(codecs.find((c) => c.handler === 'soun')?.codec).toBe('Opus');
+
+    // 2. Now verify when ALL AudioEncoder configs are unsupported, opening a project that has audio
+    // warns loudly inside ExportModal and blocks silent export until the user opts in
+    const silentPage = await page.context().newPage();
+    await silentPage.addInitScript(() => {
+      const AE = window.AudioEncoder;
+      if (!AE || typeof AE.isConfigSupported !== 'function') return;
+      AE.isConfigSupported = async (cfg: AudioEncoderConfig) => ({
+        supported: false,
+        config: cfg,
+      });
+    });
+    await silentPage.goto('/');
+    await silentPage
+      .locator('[data-testid^="project-card-"]')
+      .filter({ hasText: 'Interactive SaaS Demo' })
+      .first()
+      .click();
+    await silentPage.waitForSelector('button:has-text("Export Video")', { timeout: 20_000 });
+    await silentPage.getByRole('button', { name: /Export Video/i }).click();
+    await expect(silentPage.getByTestId('export-audio-warning')).toBeVisible({ timeout: 10_000 });
+    await silentPage.getByRole('button', { name: '720p', exact: true }).click();
+    await silentPage.getByRole('button', { name: '30 fps', exact: true }).click();
+    await silentPage.getByRole('button', { name: /Export MP4 Video/i }).click();
+    await expect(
+      silentPage.getByRole('alert').filter({ hasText: /cannot encode MP4 audio/i })
+    ).toBeVisible({ timeout: 10_000 });
+    // Opting in allows explicit silent MP4 export without sneaking audio loss
+    await silentPage.getByTestId('allow-silent-mp4-checkbox').check();
+    const silentDlP = silentPage.waitForEvent('download', { timeout: 90_000 });
+    await silentPage.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const silentDl = await silentDlP;
+    expect(silentDl.suggestedFilename()).toMatch(/\.mp4$/i);
+    await expect(silentPage.getByText(/Video only/i)).toBeVisible({ timeout: 10_000 });
+    await silentPage.close();
+
+    guards.assertClean();
+  });
+
+  test('Test 40: Overlay primitives (DropdownMenu Arrow/Home/End/Escape, Dialog focus & ThumbnailStudio Escape) and 8-viewport responsive acceptance', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Reduced motion emulation
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    // 2. Responsive layout zero horizontal overflow across all 8 Stage 10 viewports
+    const viewports = [
+      { width: 1920, height: 1080 },
+      { width: 1440, height: 900 },
+      { width: 1366, height: 768 },
+      { width: 1280, height: 720 },
+      { width: 1024, height: 768 },
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+      { width: 360, height: 800 },
+    ];
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+    for (const vp of viewports) {
+      await page.setViewportSize(vp);
+      const metrics = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+        h1Visible: Boolean(document.querySelector('h1')?.getBoundingClientRect().height),
+      }));
+      expect(metrics.scrollW, `Viewport ${vp.width}x${vp.height}`).toBeLessThanOrEqual(
+        metrics.clientW + 1
+      );
+      expect(metrics.h1Visible).toBe(true);
+    }
+
+    // 3. Keyboard DropdownMenu navigation (ArrowDown, End, Home, Escape + focus restoration)
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const toolsBtn = page.getByRole('button', { name: 'Studio tools and companion options' });
+    await toolsBtn.focus();
+    await toolsBtn.click();
+
+    const menuItems = page.locator('[role="menu"] [role="menuitem"]:not([disabled])');
+    const itemCount = await menuItems.count();
+    expect(itemCount).toBeGreaterThanOrEqual(2);
+    await expect(menuItems.first()).toBeFocused();
+
+    await page.keyboard.press('ArrowDown');
+    await expect(menuItems.nth(1)).toBeFocused();
+
+    await page.keyboard.press('End');
+    await expect(menuItems.nth(itemCount - 1)).toBeFocused();
+
+    await page.keyboard.press('Home');
+    await expect(menuItems.first()).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[role="menu"]')).toHaveCount(0);
+    await expect(toolsBtn).toBeFocused();
+
+    // 4. Dialog focus placement, body scroll lock, aria-labelledby, and Escape focus restoration
+    const badgeBtn = page.getByTestId('upload-audit-badge');
+    await badgeBtn.click();
+    const diagDialog = page.getByRole('dialog');
+    await expect(diagDialog).toBeVisible();
+    await expect(diagDialog).toHaveAttribute('aria-modal', 'true');
+    const labelledBy = await diagDialog.getAttribute('aria-labelledby');
+    expect(labelledBy).toBeTruthy();
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
+    // Verify long Diagnostics row label is not clipped (full text rendered visibly)
+    await expect(diagDialog.getByText('Zero-Upload Network Audit (HTTP)')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(diagDialog).toHaveCount(0);
+    expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
+
+    // 5. ThumbnailStudioModal t=0 non-blank preview & Escape close
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByTestId('open-thumbnail-studio-btn').click();
+    const thumbModal = page.getByTestId('thumbnail-studio-modal');
+    await expect(thumbModal).toBeVisible();
+    await page.waitForFunction(() => {
+      const c = document.querySelector('[data-testid="thumbnail-studio-canvas"]') as HTMLCanvasElement | null;
+      if (!c || c.width === 0 || c.height === 0) return false;
+      const ctx = c.getContext('2d');
+      if (!ctx) return false;
+      const data = ctx.getImageData(0, 0, Math.min(c.width, 320), Math.min(c.height, 180)).data;
+      let nonBlack = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        if (data[i] + data[i + 1] + data[i + 2] > 60) nonBlack++;
+      }
+      return nonBlack > 100;
+    });
+    await page.keyboard.press('Escape');
+    await expect(thumbModal).toHaveCount(0);
+
+    guards.assertClean();
+  });
+
+  test('Test 41: Cross-browser capability matrix and honest unsupported-encoder disclosure', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const guards = attachRuntimeGuards(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+    const caps = await page.evaluate(() => ({
+      hasVideoEncoder: typeof VideoEncoder !== 'undefined',
+      hasMediaRecorder: typeof MediaRecorder !== 'undefined',
+      hasDisplayMedia: Boolean(navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices),
+      hasIndexedDb: typeof indexedDB !== 'undefined',
+    }));
+
+    // Verify Diagnostics modal opens across all engines and reflects actual WebCodecs support accurately
+    await page.getByTestId('upload-audit-badge').click();
+    const dlg = page.getByRole('dialog');
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByText('WebCodecs H.264 (1080p60 MP4)')).toBeVisible();
+    if (!caps.hasVideoEncoder) {
+      await expect(dlg.getByText(/Using WebM Fallback/i)).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+
+    // On browsers lacking both VideoEncoder and MediaRecorder (e.g., Windows Playwright WebKit),
+    // launching demo must surface an honest capability alert rather than crashing or hanging
+    if (!caps.hasVideoEncoder && !caps.hasMediaRecorder) {
+      await page.getByRole('button', { name: /Explore the demo/i }).first().click();
+      await expect(
+        page.getByText(/Media encoding \(WebCodecs and MediaRecorder\) is unavailable/i)
+      ).toBeVisible({ timeout: 10_000 });
+    }
 
     guards.assertClean();
   });

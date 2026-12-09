@@ -38,14 +38,9 @@ import {
 import { subscribeDataSync } from '../../db/recordingSessionLocks';
 import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
 import { importVideoFile } from '../../engine/capture/mediaImport';
-import { createInteractiveDemoProject } from '../../engine/demo/demoProjectGenerator';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
 import { importFramelyArchive } from '../../engine/storage/projectArchive';
-import {
-  formatAuditBytes,
-  getNetworkAuditSnapshot,
-  subscribeNetworkAudit,
-} from '../../engine/storage/networkAudit';
+import { getNetworkAuditSnapshot, subscribeNetworkAudit } from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { usePresetsStore } from '../../store/usePresetsStore';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
@@ -194,7 +189,7 @@ export function LandingPage() {
       if (recovered) {
         setProject(recovered);
         setView('editor');
-        addToast('Recovered unsaved recording session!', 'success');
+        addToast('Recovered unsaved recording session.', 'success');
       } else {
         await refreshProjectsAndStorage();
         addToast('No playable chunks found in session.', 'info');
@@ -266,9 +261,16 @@ export function LandingPage() {
     setView('editor');
   };
 
+  const launchingDemoRef = useRef(false);
+
   const handleLaunchDemo = async () => {
+    if (launchingDemoRef.current || isGeneratingDemo) return;
+    launchingDemoRef.current = true;
     setIsGeneratingDemo(true);
     try {
+      const { createInteractiveDemoProject } = await import(
+        '../../engine/demo/demoProjectGenerator'
+      );
       let demo = await createInteractiveDemoProject();
       if (stagedSharedPreset) {
         demo = applySharedPresetToProject(demo, stagedSharedPreset);
@@ -277,10 +279,11 @@ export function LandingPage() {
       }
       setProject(demo);
       setView('editor');
-      addToast('Interactive demo ready — scrub, tweak zooms, or export MP4!', 'success');
+      addToast('Interactive demo ready — scrub, adjust zooms, or export MP4.', 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to create demo.', 'error');
     } finally {
+      launchingDemoRef.current = false;
       setIsGeneratingDemo(false);
     }
   };
@@ -292,7 +295,7 @@ export function LandingPage() {
       ?.writeText(shareUrl)
       .then(() => {
         setCopiedDesktopLink(true);
-        addToast('Copied desktop studio link to clipboard!', 'success');
+        addToast('Copied desktop studio link to clipboard.', 'success');
         setTimeout(() => setCopiedDesktopLink(false), 2200);
       })
       .catch(() => {
@@ -346,7 +349,10 @@ export function LandingPage() {
       : []),
     {
       id: 'engine-diagnostics',
-      label: `Engine diagnostics · ${formatAuditBytes(networkAudit.uploadedBytes)} uploaded`,
+      label:
+        networkAudit.uploadedBytes > 0
+          ? `Engine diagnostics · ${networkAudit.uploadedBytes} B request payload`
+          : 'Engine diagnostics · Local processing',
       onSelect: () => setDiagnosticsOpen(true),
     },
     {
@@ -1291,7 +1297,9 @@ export function LandingPage() {
                 className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
               >
                 Local processing ({isOnline ? 'online' : 'offline'}) ·{' '}
-                {formatAuditBytes(networkAudit.uploadedBytes)} uploaded
+                {networkAudit.uploadedBytes > 0
+                  ? `${networkAudit.uploadedBytes} B request payload logged`
+                  : 'No video uploads'}
               </button>
             </div>
 

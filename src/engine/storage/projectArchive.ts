@@ -1,24 +1,12 @@
 import { deleteMediaBlob, loadMediaBlob, saveMediaBlob, saveProject } from '../../db/database';
 import { sanitizeExportFilename } from '../export/filenameUtils';
 import { ensureProjectDefaults, type Project } from '../../types/project';
-
-// Standard IEEE 802.3 CRC-32 table for store-mode ZIP archive
-const CRC_TABLE = new Uint32Array(256);
-for (let i = 0; i < 256; i++) {
-  let c = i;
-  for (let k = 0; k < 8; k++) {
-    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  }
-  CRC_TABLE[i] = c >>> 0;
-}
-
-function crc32Bytes(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) {
-    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
+import {
+  crc32Bytes,
+  isSafeMediaMime,
+  MAX_ARCHIVE_BYTES,
+  parseStoreZipEntries,
+} from './archiveValidation';
 
 function collectProjectBlobIds(project: Project): string[] {
   const ids = new Set<string>();
@@ -154,8 +142,6 @@ export async function exportFramelyArchive(
  * Imports a `.framely` store-mode ZIP archive back into IndexedDB and returns the hydrated Project.
  */
 export async function importFramelyArchive(file: File): Promise<Project> {
-  const MAX_ARCHIVE_BYTES = 1536 * 1024 * 1024; // 1.5 GB memory-safe store archive ceiling
-  const MAX_ENTRY_BYTES = 768 * 1024 * 1024;
   if (file.size < 22) {
     throw new Error('Corrupted .framely archive: file is empty or truncated.');
   }
@@ -164,70 +150,12 @@ export async function importFramelyArchive(file: File): Promise<Project> {
   }
 
   const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  const view = new DataView(buf);
   const decoder = new TextDecoder();
 
   const SAFE_JSON_REVIVER = (key: string, val: unknown) =>
     key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : val;
 
-  const isSafeMediaMime = (mime: string): boolean => {
-    const clean = mime.split(';')[0].trim().toLowerCase();
-    return (
-      clean === 'application/octet-stream' ||
-      clean.startsWith('video/') ||
-      clean.startsWith('audio/') ||
-      clean === 'image/png' ||
-      clean === 'image/jpeg' ||
-      clean === 'image/webp' ||
-      clean === 'image/gif'
-    );
-  };
-
-  const files = new Map<string, Uint8Array>();
-  let pos = 0;
-  let entryCount = 0;
-
-  while (pos + 30 <= bytes.length) {
-    const sig = view.getUint32(pos, true);
-    if (sig !== 0x04034b50) break;
-    if (++entryCount > 256) {
-      throw new Error('Invalid .framely archive: too many archive entries.');
-    }
-
-    const compMethod = view.getUint16(pos + 8, true);
-    if (compMethod !== 0) {
-      throw new Error('Unsupported compressed .framely archive.');
-    }
-    const compSize = view.getUint32(pos + 18, true);
-    const uncompSize = view.getUint32(pos + 22, true);
-    const expectedCrc = view.getUint32(pos + 14, true);
-    const nameLen = view.getUint16(pos + 26, true);
-    const extraLen = view.getUint16(pos + 28, true);
-    const nameStart = pos + 30;
-    const dataStart = nameStart + nameLen + extraLen;
-    if (
-      compSize > MAX_ENTRY_BYTES ||
-      uncompSize > MAX_ENTRY_BYTES ||
-      compSize !== uncompSize ||
-      dataStart > bytes.length ||
-      compSize > bytes.length - dataStart
-    ) {
-      throw new Error('Corrupted .framely archive.');
-    }
-    const dataEnd = dataStart + compSize;
-
-    const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
-    if (name.includes('..') || name.includes('\\') || name.startsWith('/')) {
-      throw new Error(`Unsafe file path in .framely archive: ${name}`);
-    }
-    const entryBytes = bytes.subarray(dataStart, dataEnd);
-    if ((expectedCrc >>> 0) !== crc32Bytes(entryBytes)) {
-      throw new Error(`Corrupted .framely archive: CRC mismatch for ${name}.`);
-    }
-    files.set(name, entryBytes);
-    pos = dataEnd;
-  }
+  const files = parseStoreZipEntries(buf);
 
   const projectRaw = files.get('project.json');
   if (!projectRaw) {

@@ -503,7 +503,7 @@ export function RecordingStudio() {
       sessionRef.current = null;
       setProject(project);
       setView('editor');
-      addToast('Recording saved locally to your studio!', 'success');
+      addToast('Recording saved locally to your studio.', 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to finalize recording.', 'error');
       setView('landing');

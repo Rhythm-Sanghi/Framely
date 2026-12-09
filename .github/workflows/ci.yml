@@ -23,6 +23,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run lint checks
+        run: npm run lint
+
+      - name: Run pure-logic unit tests
+        run: npm run test:unit
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -35,8 +41,8 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run full Playwright E2E suite
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npm run test:e2e
+      - name: Run full Playwright E2E suite (Chromium)
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npm run test:e2e -- --project=chromium
 
       - name: Upload Playwright trace artifacts on failure
         if: failure()
@@ -45,3 +51,30 @@ jobs:
           name: playwright-test-results
           path: test-results/
           retention-days: 7
+
+  cross-browser-capabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Production build
+        run: npm run build
+
+      - name: Install Playwright Firefox & WebKit
+        run: npx playwright install --with-deps firefox webkit
+
+      - name: Run Firefox & WebKit capability verification
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npx playwright test -g "Test 1:|Test 41:" --project=firefox --project=webkit
+          xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npx playwright test -g "Test 21:" --project=firefox

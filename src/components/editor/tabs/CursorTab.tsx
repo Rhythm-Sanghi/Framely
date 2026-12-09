@@ -61,7 +61,7 @@ export function CursorTab() {
       return;
     }
     setZoomSegments([...project.zoomSegments, ...generated]);
-    addToast(`Created ${generated.length} zoom segment${generated.length === 1 ? '' : 's'} from clicks!`, 'success');
+    addToast(`Created ${generated.length} zoom segment${generated.length === 1 ? '' : 's'} from clicks.`, 'success');
   };
 
   const handleImportJson = async (file: File) => {

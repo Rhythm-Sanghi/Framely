@@ -26,6 +26,11 @@ import {
   isWebCodecsSupported,
   type ExportProgress,
 } from '../../engine/export/webcodecsExporter';
+import {
+  findSupportedMp4AudioCodec,
+  type Mp4AudioCodecSupport,
+} from '../../engine/export/audioCodecSupport';
+import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
 import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
@@ -40,7 +45,7 @@ import type {
   Project,
 } from '../../types/project';
 
-type ExportFormat = 'mp4' | 'gif' | 'batch';
+type ExportFormat = 'mp4' | 'webm' | 'gif' | 'batch';
 
 interface CompletedDownload {
   blob: Blob;
@@ -48,6 +53,9 @@ interface CompletedDownload {
   elapsedMs: number;
   url?: string;
   streamedToDisk?: boolean;
+  hasAudioTrack?: boolean;
+  audioCodec?: 'aac' | 'opus';
+  audioOmittedReason?: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -89,6 +97,10 @@ export function ExportModal() {
   const [batchStatus, setBatchStatus] = useState('');
 
   const [webCodecsReady, setWebCodecsReady] = useState<boolean | null>(null);
+  const [mp4AudioSupport, setMp4AudioSupport] = useState<Mp4AudioCodecSupport | null | 'checking'>(
+    'checking'
+  );
+  const [allowSilentFallback, setAllowSilentFallback] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isCapturingPng, setIsCapturingPng] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -102,7 +114,10 @@ export function ExportModal() {
     if (isOpen) {
       setIsPlaying(false);
       setWebCodecsReady(null);
+      setMp4AudioSupport('checking');
+      setAllowSilentFallback(false);
       void isWebCodecsSupported(resolution, fps).then(setWebCodecsReady);
+      void findSupportedMp4AudioCodec(48000, 2).then(setMp4AudioSupport);
     } else {
       setResults((prev) => {
         prev.forEach((r) => r.url && URL.revokeObjectURL(r.url));
@@ -305,7 +320,7 @@ export function ExportModal() {
       const pngUrl = URL.createObjectURL(res.blob);
       triggerDownload(pngUrl, res.filename);
       setTimeout(() => URL.revokeObjectURL(pngUrl), 5000);
-      addToast('Downloaded high-res Thumbnail PNG!', 'success');
+      addToast('Downloaded high-res Thumbnail PNG.', 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Thumbnail capture failed', 'error');
     } finally {
@@ -317,19 +332,22 @@ export function ExportModal() {
     targetProject: Project,
     settings: ExportSettings,
     signal: AbortSignal,
-    suffix?: string
+    suffix?: string,
+    forceWebm = false
   ): Promise<CompletedDownload> => {
-    const canWc = await isWebCodecsSupported(settings.resolution, settings.fps);
+    const canWc = !forceWebm && (await isWebCodecsSupported(settings.resolution, settings.fps));
     let res: CompletedDownload;
     if (canWc) {
       try {
         res = await exportWithWebCodecs(targetProject, settings, setProgress, signal);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
-        // Surface real source/storage errors instead of masking them with real-time WebM fallback
+        // Surface real source/storage/audio-capability errors instead of silently discarding audio
         if (
           err instanceof Error &&
-          /not found|storage|quota|disk|unable to create/i.test(err.message)
+          /not found|storage|quota|disk|unable to create|AudioEncoder|cannot encode MP4 audio/i.test(
+            err.message
+          )
         ) {
           throw err;
         }
@@ -371,7 +389,7 @@ export function ExportModal() {
             run: () =>
               runVideoExport(
                 { ...project, canvasStyle: { ...project.canvasStyle, aspectRatio: '16:9' } },
-                { resolution: '1080p', fps: 60, quality: 'high' },
+                { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
                 controller.signal,
                 '16x9'
               ),
@@ -390,7 +408,7 @@ export function ExportModal() {
                     smartFollowCrop: true,
                   },
                 },
-                { resolution: '1080p', fps: 60, quality: 'high' },
+                { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
                 controller.signal,
                 '9x16-vertical'
               ),
@@ -471,8 +489,17 @@ export function ExportModal() {
 
         const res = await runVideoExport(
           project,
-          { resolution, fps, quality, streamToDisk: shouldStream, directWritableStream },
-          controller.signal
+          {
+            resolution,
+            fps,
+            quality,
+            streamToDisk: shouldStream,
+            directWritableStream,
+            allowSilentFallback,
+          },
+          controller.signal,
+          undefined,
+          format === 'webm'
         );
         if (res.streamedToDisk) {
           completed.push(res);
@@ -486,8 +513,8 @@ export function ExportModal() {
       setResults(completed);
       addToast(
         completed.length > 1
-          ? `Batch exported ${completed.length} files!`
-          : `Exported ${completed[0].filename} successfully!`,
+          ? `Batch exported ${completed.length} files`
+          : `Exported ${completed[0].filename}`,
         'success'
       );
     } catch (err) {
@@ -537,7 +564,7 @@ export function ExportModal() {
             type="button"
             onClick={handleClose}
             aria-label="Close export modal"
-            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -551,51 +578,119 @@ export function ExportModal() {
               {exportError && (
                 <div
                   role="alert"
-                  className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3 flex items-center justify-between gap-3 text-xs text-rose-200"
+                  className="rounded-[var(--radius-md)] bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/35 p-3 flex items-center justify-between gap-3 text-xs text-[var(--status-danger-text)]"
                 >
                   <div className="flex items-start gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <AlertTriangle className="w-4 h-4 text-[var(--status-danger-text)] shrink-0 mt-0.5" />
                     <span className="break-words">{exportError}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => void handleStartExport()}
-                    className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+                    className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--status-danger)] hover:opacity-90 text-white font-semibold text-[11px] shrink-0 cursor-pointer"
                   >
                     Retry Export
                   </button>
                 </div>
               )}
+
+              {format === 'mp4' &&
+                webCodecsReady === true &&
+                mp4AudioSupport === null &&
+                projectExpectsAudio(project) && (
+                  <div
+                    role="alert"
+                    data-testid="export-audio-warning"
+                    className="rounded-[var(--radius-md)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 p-3 space-y-2.5 text-xs text-[var(--text-primary)]"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-[var(--status-warning-text)] shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <p className="font-medium text-[var(--status-warning-text)]">
+                          MP4 audio encoding is unavailable in this browser
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                          Neither AAC nor Opus WebCodecs AudioEncoder is supported here. Export WebM
+                          to preserve your audio track, or opt in to silent video-only MP4.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <label className="inline-flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="allow-silent-mp4-checkbox"
+                          checked={allowSilentFallback}
+                          onChange={(e) => setAllowSilentFallback(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
+                        />
+                        Allow silent MP4 export (omit audio)
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="switch-webm-audio-btn"
+                        onClick={() => setFormat('webm')}
+                        className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                      >
+                        Switch to WebM (with audio)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
               {/* Format Switcher */}
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-900 border border-[#27272A] text-xs">
+              <div
+                role="group"
+                aria-label="Export format"
+                className="grid grid-cols-4 gap-1.5 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
+              >
                 <button
+                  type="button"
+                  aria-pressed={format === 'mp4'}
                   onClick={() => setFormat('mp4')}
-                  className={`py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     format === 'mp4'
-                      ? 'bg-[#596FC9] text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      ? 'bg-[var(--action-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Film className="w-3.5 h-3.5" />
                   MP4 Video
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={format === 'webm'}
+                  onClick={() => setFormat('webm')}
+                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    format === 'webm'
+                      ? 'bg-[var(--action-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  WebM
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={format === 'gif'}
                   onClick={() => setFormat('gif')}
-                  className={`py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     format === 'gif'
-                      ? 'bg-[#596FC9] text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      ? 'bg-[var(--action-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <FileImage className="w-3.5 h-3.5" />
                   GIF
                 </button>
                 <button
+                  type="button"
+                  aria-pressed={format === 'batch'}
                   onClick={() => setFormat('batch')}
-                  className={`py-2 rounded-lg font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     format === 'batch'
-                      ? 'bg-[#596FC9] text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      ? 'bg-[var(--action-primary)] text-white'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
@@ -603,11 +698,11 @@ export function ExportModal() {
                 </button>
               </div>
 
-              {format === 'mp4' && (
+              {(format === 'mp4' || format === 'webm') && (
                 <>
                   <div className="space-y-3 text-xs">
                     <div className="space-y-1.5">
-                      <label className="text-zinc-400 block">Resolution</label>
+                      <label className="text-[var(--text-secondary)] block">Resolution</label>
                         <div className="grid grid-cols-3 gap-2">
                         {(['720p', '1080p', '4k'] as ExportResolution[]).map((res) => (
                           <button
@@ -628,16 +723,17 @@ export function ExportModal() {
 
                     <div className="space-y-3">
                       <div className="space-y-1.5">
-                        <label className="text-zinc-400 block">Frame Rate</label>
+                        <label className="text-[var(--text-secondary)] block">Frame Rate</label>
                         <div className="grid grid-cols-2 gap-2">
                           {([30, 60] as ExportFps[]).map((f) => (
                             <button
                               key={f}
+                              type="button"
                               onClick={() => setFps(f)}
-                              className={`py-2 rounded-xl border font-medium cursor-pointer ${
+                              className={`py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
                                 fps === f
-                                  ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               }`}
                             >
                               {f} fps
@@ -647,7 +743,7 @@ export function ExportModal() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <label className="text-zinc-400 block">Bitrate Quality</label>
+                        <label className="text-[var(--text-secondary)] block">Bitrate Quality</label>
                         <div className="grid grid-cols-4 gap-2">
                           {(
                             [
@@ -659,6 +755,7 @@ export function ExportModal() {
                           ).map((q) => (
                             <button
                               key={q.id}
+                              type="button"
                               onClick={() => {
                                 setQuality(q.id);
                                 if (q.id === 'draft') {
@@ -666,10 +763,10 @@ export function ExportModal() {
                                   setFps(30);
                                 }
                               }}
-                              className={`py-2 px-2 rounded-xl border text-xs font-medium cursor-pointer ${
+                              className={`py-2 px-2 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
                                 quality === q.id
-                                  ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               }`}
                             >
                               {q.label}
@@ -693,38 +790,49 @@ export function ExportModal() {
                         </span>
                       </div>
 
-                    <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/50 border border-zinc-800/70 text-[11px] text-zinc-300 cursor-pointer">
-                      <span>Stream Directly to Disk (Zero-RAM for 4K / Long Clips)</span>
-                      <input
-                        type="checkbox"
-                        checked={
-                          streamToDisk ||
-                          estimateExportBytes(
-                            getEditedDurationMs(project.clips),
-                            { resolution, fps, quality },
-                            project.media.hasAudio && !project.audioConfig.muted
-                          ) >
-                            150 * 1024 * 1024
-                        }
-                        onChange={(e) => setStreamToDisk(e.target.checked)}
-                        className="accent-indigo-500 w-3.5 h-3.5 cursor-pointer"
-                      />
-                    </label>
+                    {format === 'mp4' && (
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                        <span>Stream Directly to Disk (Zero-RAM for 4K / Long Clips)</span>
+                        <input
+                          type="checkbox"
+                          checked={
+                            streamToDisk ||
+                            estimateExportBytes(
+                              getEditedDurationMs(project.clips),
+                              { resolution, fps, quality },
+                              project.media.hasAudio && !project.audioConfig.muted
+                            ) >
+                              150 * 1024 * 1024
+                          }
+                          onChange={(e) => setStreamToDisk(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
+                        />
+                      </label>
+                    )}
 
                     <AdvancedSection title="Advanced Encoder & Fallback">
-                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs">
-                        <span className="flex items-center gap-2 text-zinc-300">
-                          <Cpu className="w-4 h-4 text-indigo-400" />
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs">
+                        <span className="flex items-center gap-2 text-[var(--text-secondary)] shrink-0">
+                          <Cpu className="w-4 h-4 text-[var(--text-accent)]" />
                           Encoder Engine
                         </span>
-                        {webCodecsReady === null ? (
-                          <span className="text-zinc-500">Checking...</span>
+                        {format === 'webm' ? (
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--action-primary)]/15 text-[var(--text-accent)] border border-[var(--action-primary)]/30 font-medium">
+                            MediaRecorder WebM (Opus audio)
+                          </span>
+                        ) : webCodecsReady === null ? (
+                          <span className="text-[var(--text-muted)]">Checking...</span>
                         ) : webCodecsReady ? (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">
-                            WebCodecs H.264 MP4 (fastStart)
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--status-success)]/15 text-[var(--status-success-text)] border border-[var(--status-success)]/30 font-medium text-right">
+                            WebCodecs H.264 MP4
+                            {mp4AudioSupport && mp4AudioSupport !== 'checking'
+                              ? ` + ${mp4AudioSupport.muxerCodec.toUpperCase()}`
+                              : mp4AudioSupport === null
+                              ? ' (video only)'
+                              : ''}
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--status-warning)]/15 text-[var(--status-warning-text)] border border-[var(--status-warning)]/30 font-medium flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3" />
                             WebM Fallback
                           </span>
@@ -833,38 +941,43 @@ export function ExportModal() {
 
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={() => void handleStartExport()}
-                  className="flex-1 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer"
+                  className="flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer"
                 >
                   {format === 'batch'
                     ? 'Run Batch Export Pack'
                     : format === 'gif'
                     ? 'Export Animated GIF'
+                    : format === 'webm'
+                    ? 'Export WebM Video'
                     : 'Export MP4 Video'}
                 </button>
                 <button
+                  type="button"
                   onClick={() => void handleCaptureThumbnailPng()}
                   disabled={isCapturingPng}
-                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="px-3.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   title="Capture current styled frame as high-res PNG"
                 >
                   {isCapturingPng ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <ImageIcon className="w-3.5 h-3.5 text-indigo-400" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                   )}
                   PNG Frame
                 </button>
                 <button
+                  type="button"
                   data-testid="open-thumbnail-studio-btn"
                   onClick={() => {
                     setOpen(false);
                     setThumbnailModalOpen(true);
                   }}
-                  className="px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-indigo-500/40 text-xs font-medium text-indigo-200 inline-flex items-center gap-1.5 cursor-pointer"
-                  title="Open interactive YouTube / Social cover thumbnail designer"
+                  className="px-3.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Open interactive cover thumbnail designer"
                 >
-                  <FileImage className="w-3.5 h-3.5 text-indigo-400" />
+                  <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                   Design Cover
                 </button>
               </div>
@@ -949,6 +1062,12 @@ export function ExportModal() {
                       <p className="text-xs text-[var(--status-success-text)] tabular-nums">
                         Measured output: {formatBytes(item.blob.size)} · rendered in{' '}
                         {(item.elapsedMs / 1000).toFixed(1)}s
+                        {item.hasAudioTrack !== undefined &&
+                          ` · ${
+                            item.hasAudioTrack
+                              ? `Video + ${item.audioCodec?.toUpperCase() ?? 'Audio'}`
+                              : 'Video only'
+                          }`}
                       </p>
                     </div>
                     {item.url && (

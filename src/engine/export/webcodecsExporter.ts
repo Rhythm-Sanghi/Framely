@@ -7,11 +7,13 @@ import {
 import { loadMediaBlob } from '../../db/database';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { ExportFps, ExportResolution, ExportSettings, Project } from '../../types/project';
-import { renderDeterministicExportAudio } from '../audio/audioProcessor';
+import { projectExpectsAudio, renderDeterministicExportAudio } from '../audio/audioProcessor';
 import { renderFrame } from '../compositor/renderFrame';
 import { getCanvasDimensions, mapTimelineToSource } from '../compositor/timelineMath';
 import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegmenter';
 import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
+import { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport } from './audioCodecSupport';
+export { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport };
 import { sanitizeExportFilename } from './filenameUtils';
 
 export interface ExportProgress {
@@ -31,6 +33,9 @@ export interface ExportResult {
   durationMs: number;
   elapsedMs: number;
   streamedToDisk?: boolean;
+  hasAudioTrack?: boolean;
+  audioCodec?: 'aac' | 'opus';
+  audioOmittedReason?: string;
 }
 
 export function getPreferredH264Codecs(resolution: ExportResolution, fps: ExportFps): string[] {
@@ -311,25 +316,28 @@ export async function exportWithWebCodecs(
     // Prepare deterministic audio mix (voice enhance + voiceovers + ducked music)
     const targetSampleRate = 48000;
     let mixedAudio: { left: Float32Array; right: Float32Array; totalSamples: number } | null = null;
+    const audioCodecSpec = await findSupportedMp4AudioCodec(targetSampleRate, 2);
     let encodeAudio = false;
+    let audioOmittedReason: string | undefined;
 
-    if (typeof AudioEncoder !== 'undefined') {
+    if (audioCodecSpec) {
       try {
-        const aCheck = await AudioEncoder.isConfigSupported({
-          codec: 'mp4a.40.2',
-          sampleRate: targetSampleRate,
-          numberOfChannels: 2,
-          bitrate: 192_000,
-        });
-        if (aCheck.supported) {
-          mixedAudio = await renderDeterministicExportAudio(project);
-          if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-          encodeAudio = mixedAudio !== null;
-        }
+        mixedAudio = await renderDeterministicExportAudio(project);
+        if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
+        encodeAudio = mixedAudio !== null;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
         encodeAudio = false;
+        audioOmittedReason = 'Audio mixing failed for this clip.';
       }
+    } else if (projectExpectsAudio(project)) {
+      if (!settings.allowSilentFallback) {
+        throw new Error(
+          'This browser cannot encode MP4 audio (neither AAC nor Opus WebCodecs AudioEncoder is available). Allow video-only MP4 export or switch to WebM fallback to preserve audio.'
+        );
+      }
+      audioOmittedReason =
+        'Browser lacks WebCodecs AAC and Opus encoders; audio track was omitted by request.';
     }
 
     const canvas =
@@ -397,7 +405,10 @@ export async function exportWithWebCodecs(
         return new Muxer({
           target: new FileSystemWritableFileStreamTarget(directWritable),
           video: { codec: 'avc', width, height },
-          audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: targetSampleRate } : undefined,
+          audio:
+            encodeAudio && audioCodecSpec
+              ? { codec: audioCodecSpec.muxerCodec, numberOfChannels: 2, sampleRate: targetSampleRate }
+              : undefined,
           fastStart: false,
           firstTimestampBehavior: 'offset',
         });
@@ -417,7 +428,10 @@ export async function exportWithWebCodecs(
             },
           }),
           video: { codec: 'avc', width, height },
-          audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: targetSampleRate } : undefined,
+          audio:
+            encodeAudio && audioCodecSpec
+              ? { codec: audioCodecSpec.muxerCodec, numberOfChannels: 2, sampleRate: targetSampleRate }
+              : undefined,
           fastStart: false,
           firstTimestampBehavior: 'offset',
         });
@@ -425,7 +439,10 @@ export async function exportWithWebCodecs(
       return new Muxer({
         target: new ArrayBufferTarget(),
         video: { codec: 'avc', width, height },
-        audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: targetSampleRate } : undefined,
+        audio:
+          encodeAudio && audioCodecSpec
+            ? { codec: audioCodecSpec.muxerCodec, numberOfChannels: 2, sampleRate: targetSampleRate }
+            : undefined,
         fastStart: 'in-memory',
         firstTimestampBehavior: 'offset',
       });
@@ -556,7 +573,7 @@ export async function exportWithWebCodecs(
         if (localVideoEncoder.state !== 'closed') localVideoEncoder.close();
         localVideoEncoder = null;
 
-        if (encodeAudio && mixedAudio) {
+        if (encodeAudio && mixedAudio && audioCodecSpec) {
           onProgress({
             phase: 'audio',
             currentFrame: totalFrames,
@@ -573,14 +590,14 @@ export async function exportWithWebCodecs(
             },
           });
           localAudioEncoder.configure({
-            codec: 'mp4a.40.2',
+            codec: audioCodecSpec.webCodecsCodec,
             sampleRate: targetSampleRate,
             numberOfChannels: 2,
-            bitrate: 192_000,
+            bitrate: audioCodecSpec.bitrate,
           });
 
           const { left, right, totalSamples } = mixedAudio;
-          const chunkSamples = 1024;
+          const chunkSamples = audioCodecSpec.muxerCodec === 'opus' ? 960 : 1024;
           for (let offset = 0; offset < totalSamples; offset += chunkSamples) {
             if (signal.aborted) {
               throw new DOMException('Export cancelled', 'AbortError');
@@ -670,6 +687,9 @@ export async function exportWithWebCodecs(
         durationMs: editedDurationMs,
         elapsedMs: performance.now() - startWallMs,
         streamedToDisk: true,
+        hasAudioTrack: encodeAudio,
+        audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
+        audioOmittedReason,
       };
     }
 
@@ -687,6 +707,9 @@ export async function exportWithWebCodecs(
         extension: 'mp4',
         durationMs: editedDurationMs,
         elapsedMs: performance.now() - startWallMs,
+        hasAudioTrack: encodeAudio,
+        audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
+        audioOmittedReason,
       };
     }
 
@@ -699,6 +722,9 @@ export async function exportWithWebCodecs(
       extension: 'mp4',
       durationMs: editedDurationMs,
       elapsedMs: performance.now() - startWallMs,
+      hasAudioTrack: encodeAudio,
+      audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
+      audioOmittedReason,
     };
   } finally {
     if (directWritable && !directCompleted) {

@@ -41,6 +41,8 @@ export async function exportWithWebmFallback(
   let webcamUrl: string | null = null;
   let webcamVideo: HTMLVideoElement | null = null;
   let captureStream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let hasAudioTrack = false;
 
   try {
     if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
@@ -72,8 +74,25 @@ export async function exportWithWebmFallback(
     if (!ctx) throw new Error('Unable to create canvas context.');
 
     const stream = canvas.captureStream(fps);
+    if (project.media.hasAudio && !project.audioConfig.muted && typeof AudioContext !== 'undefined') {
+      try {
+        audioCtx = new AudioContext({ sampleRate: 48000 });
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+        const sourceNode = audioCtx.createMediaElementSource(screenVideo);
+        const destNode = audioCtx.createMediaStreamDestination();
+        sourceNode.connect(destNode);
+        for (const audioTrack of destNode.stream.getAudioTracks()) {
+          stream.addTrack(audioTrack);
+          hasAudioTrack = true;
+        }
+      } catch {
+        hasAudioTrack = false;
+      }
+    }
     captureStream = stream;
-    const mimeType = pickSupportedMimeType(false);
+    const mimeType = pickSupportedMimeType(hasAudioTrack);
     const chunks: Blob[] = [];
     const recorder = new MediaRecorder(stream, {
       mimeType,
@@ -163,9 +182,18 @@ export async function exportWithWebmFallback(
       extension: 'webm',
       durationMs: editedDurationMs,
       elapsedMs: performance.now() - startWallMs,
+      hasAudioTrack,
+      audioCodec: hasAudioTrack ? 'opus' : undefined,
+      audioOmittedReason:
+        !hasAudioTrack && project.media.hasAudio && !project.audioConfig.muted
+          ? 'Audio capture stream unavailable in MediaRecorder fallback.'
+          : undefined,
     };
   } finally {
     captureStream?.getTracks().forEach((t) => t.stop());
+    if (audioCtx) {
+      await audioCtx.close().catch(() => {});
+    }
     screenVideo.pause();
     screenVideo.removeAttribute('src');
     screenVideo.load();

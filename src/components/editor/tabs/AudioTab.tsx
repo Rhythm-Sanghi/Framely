@@ -67,7 +67,7 @@ export function AudioTab() {
         durationMs: saved.durationMs,
         volume: 1.0,
       });
-      addToast('Voiceover recorded & added at playhead!', 'success');
+      addToast('Voiceover recorded and added at playhead.', 'success');
     }
   };
 
@@ -95,7 +95,7 @@ export function AudioTab() {
         speed: 1,
         transition: 'crossfade',
       });
-      addToast(`Appended "${file.name}" to timeline!`, 'success');
+      addToast(`Appended "${file.name}" to timeline.`, 'success');
     } catch {
       addToast('Could not append video clip.', 'error');
     }

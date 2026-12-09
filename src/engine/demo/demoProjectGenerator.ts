@@ -16,6 +16,7 @@ import {
   type KeyEvent,
 } from '../../types/telemetry';
 import { pickSupportedMimeType } from '../capture/captureEngine';
+import { findSupportedMp4AudioCodec } from '../export/audioCodecSupport';
 
 function drawDemoDashboardFrame(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -319,7 +320,7 @@ async function tryGenerateWithWebCodecs(
   height: number,
   fps: number,
   durationMs: number
-): Promise<Blob | null> {
+): Promise<{ blob: Blob; hasAudio: boolean } | null> {
   if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
     return null;
   }
@@ -344,25 +345,15 @@ async function tryGenerateWithWebCodecs(
   }
   if (!codec) return null;
 
-  let encodeAudio = false;
-  if (typeof AudioEncoder !== 'undefined') {
-    try {
-      const aCheck = await AudioEncoder.isConfigSupported({
-        codec: 'mp4a.40.2',
-        sampleRate: 48000,
-        numberOfChannels: 2,
-        bitrate: 128_000,
-      });
-      encodeAudio = Boolean(aCheck.supported);
-    } catch {
-      encodeAudio = false;
-    }
-  }
+  const audioCodecSpec = await findSupportedMp4AudioCodec(48000, 2);
+  const encodeAudio = audioCodecSpec !== null;
 
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
     video: { codec: 'avc', width, height },
-    audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: 48000 } : undefined,
+    audio: audioCodecSpec
+      ? { codec: audioCodecSpec.muxerCodec, numberOfChannels: 2, sampleRate: 48000 }
+      : undefined,
     fastStart: 'in-memory',
     firstTimestampBehavior: 'offset',
   });
@@ -431,55 +422,58 @@ async function tryGenerateWithWebCodecs(
   }
   videoEncoder.close();
 
-  if (encodeAudio) {
-    const audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => {
-        try {
-          muxer.addAudioChunk(chunk, meta);
-        } catch (err) {
+    if (encodeAudio && audioCodecSpec) {
+      const audioEncoder = new AudioEncoder({
+        output: (chunk, meta) => {
+          try {
+            muxer.addAudioChunk(chunk, meta);
+          } catch (err) {
+            encodeError = err;
+          }
+        },
+        error: (err) => {
           encodeError = err;
-        }
-      },
-      error: (err) => {
-        encodeError = err;
-      },
-    });
-    audioEncoder.configure({
-      codec: 'mp4a.40.2',
-      sampleRate: 48000,
-      numberOfChannels: 2,
-      bitrate: 128_000,
-    });
-
-    const audioBuf = await synthesizeDemoAudio48k(durationMs / 1000);
-    const left = audioBuf.getChannelData(0);
-    const right = audioBuf.getChannelData(1);
-    const chunkSize = 1024;
-    for (let offset = 0; offset < left.length; offset += chunkSize) {
-      const count = Math.min(chunkSize, left.length - offset);
-      const planar = new Float32Array(count * 2);
-      planar.set(left.subarray(offset, offset + count), 0);
-      planar.set(right.subarray(offset, offset + count), count);
-      const ad = new AudioData({
-        format: 'f32-planar',
-        sampleRate: 48000,
-        numberOfFrames: count,
-        numberOfChannels: 2,
-        timestamp: Math.round((offset / 48000) * 1_000_000),
-        data: planar,
+        },
       });
-      try {
-        audioEncoder.encode(ad);
-      } finally {
-        ad.close();
-      }
-    }
-    await audioEncoder.flush();
-    audioEncoder.close();
-  }
+      audioEncoder.configure({
+        codec: audioCodecSpec.webCodecsCodec,
+        sampleRate: 48000,
+        numberOfChannels: 2,
+        bitrate: audioCodecSpec.bitrate,
+      });
 
-  muxer.finalize();
-  return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+      const audioBuf = await synthesizeDemoAudio48k(durationMs / 1000);
+      const left = audioBuf.getChannelData(0);
+      const right = audioBuf.getChannelData(1);
+      const chunkSize = audioCodecSpec.muxerCodec === 'opus' ? 960 : 1024;
+      for (let offset = 0; offset < left.length; offset += chunkSize) {
+        const count = Math.min(chunkSize, left.length - offset);
+        const planar = new Float32Array(count * 2);
+        planar.set(left.subarray(offset, offset + count), 0);
+        planar.set(right.subarray(offset, offset + count), count);
+        const ad = new AudioData({
+          format: 'f32-planar',
+          sampleRate: 48000,
+          numberOfFrames: count,
+          numberOfChannels: 2,
+          timestamp: Math.round((offset / 48000) * 1_000_000),
+          data: planar,
+        });
+        try {
+          audioEncoder.encode(ad);
+        } finally {
+          ad.close();
+        }
+      }
+      await audioEncoder.flush();
+      audioEncoder.close();
+    }
+
+    muxer.finalize();
+    return {
+      blob: new Blob([muxer.target.buffer], { type: 'video/mp4' }),
+      hasAudio: encodeAudio,
+    };
 }
 
 async function generateFallbackWebm(
@@ -529,11 +523,14 @@ export async function createInteractiveDemoProject(): Promise<Project> {
   const fps = 30;
   const durationMs = 8000;
 
-  let blob = await tryGenerateWithWebCodecs(width, height, fps, durationMs);
+  const webcodecsResult = await tryGenerateWithWebCodecs(width, height, fps, durationMs);
+  let blob = webcodecsResult?.blob ?? null;
   let mimeType = 'video/mp4';
+  let hasAudio = webcodecsResult?.hasAudio ?? false;
   if (!blob) {
     blob = await generateFallbackWebm(width, height, durationMs);
     mimeType = blob.type || 'video/webm';
+    hasAudio = false;
   }
 
   const now = Date.now();
@@ -552,7 +549,7 @@ export async function createInteractiveDemoProject(): Promise<Project> {
       width,
       height,
       durationMs,
-      hasAudio: mimeType === 'video/mp4',
+      hasAudio,
       mimeType,
     },
     clips: [

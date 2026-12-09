@@ -75,8 +75,8 @@ export function OverlaysTab() {
       y: 0.35,
       width: isSquare ? 0.22 : 0.26,
       height: isSquare ? 0.22 : 0.14,
-      color: type === 'box' ? '#ef4444' : '#6366f1',
-      text: type === 'text' ? 'Look here!' : undefined,
+      color: type === 'box' ? '#ef4444' : '#596FC9',
+      text: type === 'text' ? 'Look here' : undefined,
       magnification: type === 'loupe' ? 2.0 : undefined,
       blurStrength: type === 'privacy-blur' ? 16 : type === 'privacy-mosaic' ? 12 : undefined,
     });
@@ -114,7 +114,7 @@ export function OverlaysTab() {
           addToast('No emails, API keys, or tokens detected in this frame.', 'info');
         } else {
           proposals.forEach((p) => addAnnotation(p));
-          addToast(`Auto-placed ${proposals.length} privacy redaction box(es)!`, 'success');
+          addToast(`Auto-placed ${proposals.length} privacy redaction box(es).`, 'success');
         }
       } finally {
         URL.revokeObjectURL(url);
@@ -140,28 +140,30 @@ export function OverlaysTab() {
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(txt).catch(() => {});
     }
-    addToast('Copied YouTube timestamps to clipboard!', 'success');
+    addToast('Copied YouTube timestamps to clipboard.', 'success');
   };
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-zinc-900 border border-[#27272A]">
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
         <button
+          type="button"
           onClick={() => setSection('annotations')}
-          className={`py-1.5 rounded-lg text-[11px] font-medium cursor-pointer ${
+          className={`py-1.5 rounded-[var(--radius-sm)] text-[11px] font-medium cursor-pointer transition-colors ${
             section === 'annotations'
-              ? 'bg-indigo-500 text-white'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-[var(--action-primary)] text-white'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           Blur &amp; Loupe
         </button>
         <button
+          type="button"
           onClick={() => setSection('retention')}
-          className={`py-1.5 rounded-lg text-[11px] font-medium cursor-pointer ${
+          className={`py-1.5 rounded-[var(--radius-sm)] text-[11px] font-medium cursor-pointer transition-colors ${
             section === 'retention'
-              ? 'bg-indigo-500 text-white'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-[var(--action-primary)] text-white'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
           Retention &amp; Chapters
@@ -171,9 +173,10 @@ export function OverlaysTab() {
       {section === 'annotations' ? (
         <>
           <button
+            type="button"
             onClick={() => void handleScanSensitive()}
             disabled={isScanning}
-            className="w-full py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            className="w-full py-2 px-3 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/12 hover:bg-[var(--status-warning)]/20 border border-[var(--status-warning)]/35 text-[var(--status-warning-text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
           >
             {isScanning ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -189,10 +192,11 @@ export function OverlaysTab() {
               return (
                 <button
                   key={btn.type}
+                  type="button"
                   onClick={() => handleAdd(btn.type)}
-                  className="py-2 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 flex items-center gap-1.5 text-left cursor-pointer"
+                  className="py-2 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center gap-1.5 text-left cursor-pointer transition-colors"
                 >
-                  <Icon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                  <Icon className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
                   <span className="truncate">{btn.label}</span>
                 </button>
               );
@@ -200,20 +204,22 @@ export function OverlaysTab() {
           </div>
 
           {selected ? (
-            <div className="p-3 rounded-xl bg-zinc-900/90 border border-indigo-500/40 space-y-3">
+            <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--action-primary)]/40 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-indigo-300 capitalize">
+                <span className="font-semibold text-[var(--text-accent)] capitalize">
                   {selected.type.replace('-', ' ')}
                 </span>
                 <button
+                  type="button"
+                  aria-label="Delete overlay"
                   onClick={() => deleteAnnotation(selected.id)}
-                  className="p-1 text-zinc-400 hover:text-rose-400 cursor-pointer"
+                  className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <p className="text-[11px] text-zinc-400">
+              <p className="text-[11px] text-[var(--text-secondary)]">
                 Drag directly on the video preview canvas to reposition this overlay.
               </p>
 
@@ -222,7 +228,7 @@ export function OverlaysTab() {
                   type="text"
                   value={selected.text ?? ''}
                   onChange={(e) => updateAnnotation(selected.id, { text: e.target.value })}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
+                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                   placeholder="Callout text..."
                 />
               )}
@@ -272,7 +278,7 @@ export function OverlaysTab() {
                 selected.type === 'text' ||
                 selected.type === 'spotlight') && (
                 <label className="flex items-center justify-between">
-                  <span className="text-zinc-400">Accent Color</span>
+                  <span className="text-[var(--text-secondary)]">Accent Color</span>
                   <input
                     type="color"
                     value={selected.color}
@@ -283,7 +289,7 @@ export function OverlaysTab() {
               )}
             </div>
           ) : (
-            <div className="p-3.5 rounded-xl bg-zinc-900/50 border border-zinc-800 text-center text-zinc-400">
+            <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-center text-[var(--text-secondary)]">
               Add an overlay above or select one on the timeline to customize.
             </div>
           )}
@@ -293,18 +299,19 @@ export function OverlaysTab() {
               {annotations.map((ann) => (
                 <button
                   key={ann.id}
+                  type="button"
                   onClick={() => setSelectedAnnotationId(ann.id)}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border text-left flex items-center justify-between cursor-pointer ${
+                  className={`w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-left flex items-center justify-between cursor-pointer transition-colors ${
                     ann.id === selectedAnnotationId
-                      ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-200'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-300'
+                      ? 'bg-[var(--action-primary)]/15 border-[var(--action-primary)]/50 text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <span className="capitalize flex items-center gap-1.5">
-                    <ZoomIn className="w-3 h-3 text-indigo-400" />
+                    <ZoomIn className="w-3 h-3 text-[var(--text-accent)]" />
                     {ann.type.replace('-', ' ')}
                   </span>
-                  <span className="font-mono text-[11px] text-zinc-400">
+                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
                     {(ann.startTimeMs / 1000).toFixed(1)}s–{(ann.endTimeMs / 1000).toFixed(1)}s
                   </span>
                 </button>
@@ -315,9 +322,9 @@ export function OverlaysTab() {
       ) : (
         <div className="space-y-4">
           {/* Retention Progress Bar */}
-          <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
-            <div className="flex items-center gap-1.5 font-medium text-zinc-200">
-              <BarChart3 className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
+            <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <BarChart3 className="w-3.5 h-3.5 text-[var(--text-accent)]" />
               <span>Retention Progress Bar</span>
             </div>
             <ToggleField
@@ -331,11 +338,12 @@ export function OverlaysTab() {
                   {(['top', 'bottom'] as const).map((pos) => (
                     <button
                       key={pos}
+                      type="button"
                       onClick={() => updateRetentionBar({ position: pos })}
-                      className={`py-1.5 rounded-lg border capitalize cursor-pointer ${
+                      className={`py-1.5 rounded-[var(--radius-sm)] border capitalize cursor-pointer transition-colors ${
                         retentionBar.position === pos
-                          ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                          ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
                       {pos} Edge
@@ -356,8 +364,8 @@ export function OverlaysTab() {
                   onChange={(v) => updateRetentionBar({ segmentedByChapters: v })}
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="flex items-center justify-between px-2 py-1 rounded bg-zinc-950 border border-zinc-800">
-                    <span className="text-zinc-400">Start</span>
+                  <label className="flex items-center justify-between px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                    <span className="text-[var(--text-secondary)]">Start</span>
                     <input
                       type="color"
                       value={retentionBar.color}
@@ -365,8 +373,8 @@ export function OverlaysTab() {
                       className="w-6 h-5 bg-transparent cursor-pointer"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-2 py-1 rounded bg-zinc-950 border border-zinc-800">
-                    <span className="text-zinc-400">End</span>
+                  <label className="flex items-center justify-between px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+                    <span className="text-[var(--text-secondary)]">End</span>
                     <input
                       type="color"
                       value={retentionBar.gradientColor}
@@ -380,9 +388,9 @@ export function OverlaysTab() {
           </div>
 
           {/* Speaker Lower-Third */}
-          <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
-            <div className="flex items-center gap-1.5 font-medium text-zinc-200">
-              <UserCheck className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
+            <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+              <UserCheck className="w-3.5 h-3.5 text-[var(--text-accent)]" />
               <span>Speaker Lower-Third</span>
             </div>
             <ToggleField
@@ -397,24 +405,25 @@ export function OverlaysTab() {
                   value={lowerThird.name}
                   onChange={(e) => updateLowerThird({ name: e.target.value })}
                   placeholder="Speaker Name"
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
+                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 />
                 <input
                   type="text"
                   value={lowerThird.role}
                   onChange={(e) => updateLowerThird({ role: e.target.value })}
                   placeholder="Role / @handle"
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-300"
+                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
                 />
                 <div className="grid grid-cols-3 gap-1">
                   {(['bottom-left', 'bottom-right', 'top-left'] as const).map((pos) => (
                     <button
                       key={pos}
+                      type="button"
                       onClick={() => updateLowerThird({ position: pos })}
-                      className={`py-1 rounded border text-[10px] capitalize cursor-pointer ${
+                      className={`py-1 rounded-[var(--radius-xs)] border text-[10px] capitalize cursor-pointer transition-colors ${
                         lowerThird.position === pos
-                          ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                          ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
                       {pos.replace('-', ' ')}
@@ -426,15 +435,16 @@ export function OverlaysTab() {
           </div>
 
           {/* Chapter Markers */}
-          <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
+          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-                <Flag className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                <Flag className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                 Chapters ({chapters.length})
               </span>
               <button
+                type="button"
                 onClick={() => addChapter(currentTimeMs)}
-                className="px-2 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                className="px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                 title="Mark Chapter (M)"
               >
                 <Plus className="w-3 h-3" />
@@ -448,20 +458,22 @@ export function OverlaysTab() {
                   {chapters.map((ch) => (
                     <div
                       key={ch.id}
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-zinc-950 border border-zinc-800"
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]"
                     >
-                      <span className="font-mono text-[10px] text-indigo-300 shrink-0">
+                      <span className="font-mono tabular-nums text-[10px] text-[var(--text-accent)] shrink-0">
                         {(ch.timeMs / 1000).toFixed(1)}s
                       </span>
                       <input
                         type="text"
                         value={ch.title}
                         onChange={(e) => updateChapter(ch.id, { title: e.target.value })}
-                        className="flex-1 bg-transparent text-xs text-zinc-200 focus:outline-none min-w-0"
+                        className="flex-1 bg-transparent text-xs text-[var(--text-primary)] focus:outline-none min-w-0"
                       />
                       <button
+                        type="button"
+                        aria-label="Delete chapter"
                         onClick={() => deleteChapter(ch.id)}
-                        className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                        className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -469,10 +481,11 @@ export function OverlaysTab() {
                   ))}
                 </div>
                 <button
+                  type="button"
                   onClick={handleCopyTimestamps}
-                  className="w-full py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <Copy className="w-3 h-3 text-indigo-400" />
+                  <Copy className="w-3 h-3 text-[var(--text-accent)]" />
                   Copy YouTube Timestamps
                 </button>
               </>

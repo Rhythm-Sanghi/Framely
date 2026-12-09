@@ -330,6 +330,7 @@ export interface ExportSettings {
   quality: 'draft' | 'standard' | 'high' | 'lossless' | 'medium';
   streamToDisk?: boolean;
   directWritableStream?: FileSystemWritableFileStream | null;
+  allowSilentFallback?: boolean;
 }
 
 export const DEFAULT_SPRING_PHYSICS: CustomSpringPhysics = {

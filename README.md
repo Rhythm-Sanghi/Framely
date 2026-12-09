@@ -15,7 +15,7 @@ Record your screen, webcam, and microphone on separate tracks, add spring-physic
   - On-device **MediaPipe** selfie segmentation (`@mediapipe/tasks-vision`) for portrait blur, transparent presenter cutout, and dynamic scene layouts (`PiP`, `Split Screen`, `Camera Focus`, `Screen Only`).
 - **Privacy-First & Core Offline Support:**
   - All screen video, webcam video, voiceovers, music, and project metadata stay locally on your device inside **IndexedDB** (`dexie`) with crash-safe chunk recovery and cross-tab recording locks.
-  - Core recording, editing, compositing, and MP4/GIF/PNG exports work **100% offline** via the bundled Service Worker (`/sw.js`), verified by a runtime outgoing-upload audit (`0 B Uploaded`).
+  - Core recording, editing, compositing, and MP4/GIF/PNG exports work **100% offline** via the bundled Service Worker (`/sw.js`), with local-only processing and an inspectable session HTTP request diagnostics audit (`DiagnosticsModal`).
 - **Cross-Platform (Windows / macOS / Linux / Chromebook):**
   - Runs in modern desktop browsers (recommended: Chrome, Edge, or Brave for full `getDisplayMedia` + WebCodecs + WebGPU support), and imports existing browser-decodable video files (`.mp4`, `.webm`, `.mov` with H.264/VP8/VP9/AV1 codecs; `.mkv` only when browser codecs support the stream) or portable `.framely` project archives.
 - **Studio Editing & Motion Polish:**
@@ -48,7 +48,7 @@ Browsers restrict OS-global mouse/keyboard capture during screen sharing. Framel
 ## Local Development & Verification
 
 ### Prerequisites
-- Node.js 20+ and npm 10+
+- Node.js `>=20.19.0` or `>=22.12.0` (matching Vite 8 engine requirements; CI runs Node 22 LTS) and npm 10+
 
 ### Setup & Run
 ```bash
@@ -56,8 +56,10 @@ npm install
 npm run dev
 ```
 
-### Typecheck, Build & Automated E2E Tests
+### Lint, Unit Tests, Typecheck, Build & Automated E2E Tests
 ```bash
+npm run lint
+npm run test:unit
 npm run typecheck
 npm run build
 npm run test:e2e

@@ -80,11 +80,16 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setActiveIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    if (!isOpen) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    setQuery('');
+    setActiveIndex(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+    return () => {
+      if (prevFocus && prevFocus.isConnected) {
+        prevFocus.focus();
+      }
+    };
   }, [isOpen]);
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -186,7 +191,7 @@ export function CommandPalette() {
             y: 0.35,
             width: 0.3,
             height: 0.14,
-            color: '#6366f1',
+            color: '#596FC9',
             blurStrength: 18,
           });
           st.setSelectedAnnotationId(id);
@@ -213,7 +218,7 @@ export function CommandPalette() {
             y: 0.35,
             width: 0.22,
             height: 0.22,
-            color: '#6366f1',
+            color: '#596FC9',
             magnification: 2.0,
           });
           st.setSelectedAnnotationId(id);
@@ -405,23 +410,34 @@ export function CommandPalette() {
   return (
     <div
       data-testid="command-palette-overlay"
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[14vh] px-4"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-start justify-center pt-[14vh] px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="w-full max-w-xl rounded-2xl bg-[#131317] border border-[#27272A] shadow-2xl overflow-hidden flex flex-col">
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-[#27272A]">
-          <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command Palette"
+        style={{ boxShadow: 'var(--shadow-dialog)' }}
+        className="w-full max-w-xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden flex flex-col"
+      >
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--divider-subtle)]">
+          <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
           <input
             ref={inputRef}
             data-testid="command-palette-input"
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="command-palette-list"
+            aria-activedescendant={filtered[activeIndex] ? `command-opt-${filtered[activeIndex].id}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
+                e.stopPropagation();
                 setOpen(false);
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault();
@@ -433,6 +449,12 @@ export function CommandPalette() {
                 setActiveIndex((prev) =>
                   filtered.length === 0 ? 0 : (prev - 1 + filtered.length) % filtered.length
                 );
+              } else if (e.key === 'Home') {
+                e.preventDefault();
+                setActiveIndex(0);
+              } else if (e.key === 'End') {
+                e.preventDefault();
+                setActiveIndex(Math.max(0, filtered.length - 1));
               } else if (e.key === 'Enter') {
                 e.preventDefault();
                 const chosen = filtered[activeIndex];
@@ -440,16 +462,21 @@ export function CommandPalette() {
               }
             }}
             placeholder="Type a command, look recipe, or inspector tab..."
-            className="flex-1 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
-          <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-400">
+          <kbd className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-secondary)]">
             ESC
           </kbd>
         </div>
 
-        <div className="max-h-80 overflow-y-auto py-1.5 divide-y divide-zinc-900/60">
+        <div
+          id="command-palette-list"
+          role="listbox"
+          aria-label="Commands"
+          className="max-h-80 overflow-y-auto py-1.5 divide-y divide-[var(--divider-subtle)]"
+        >
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-zinc-500">
+            <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
               No matching commands for &ldquo;{query}&rdquo;
             </div>
           ) : (
@@ -459,39 +486,43 @@ export function CommandPalette() {
               return (
                 <button
                   key={item.id}
+                  id={`command-opt-${item.id}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
                   data-testid={`command-item-${item.id}`}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => executeItem(item)}
                   className={`w-full px-4 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                    isSelected ? 'bg-indigo-500/15' : 'hover:bg-zinc-900/70'
+                    isSelected ? 'bg-[var(--action-primary)]/18' : 'hover:bg-[var(--bg-interactive)]'
                   }`}
                 >
                   <div
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
+                    className={`w-7 h-7 rounded-[var(--radius-sm)] flex items-center justify-center shrink-0 border ${
                       isSelected
-                        ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-300'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                        ? 'bg-[var(--action-primary)]/20 border-[var(--action-primary)]/60 text-[var(--text-accent)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-zinc-100 truncate">
+                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                         {item.label}
                       </span>
-                      <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-zinc-800/80 text-zinc-400 shrink-0">
+                      <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0">
                         {item.category}
                       </span>
                     </div>
-                    <p className="text-[11px] text-zinc-500 truncate mt-0.5">{item.description}</p>
+                    <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.description}</p>
                   </div>
                   {item.shortcut ? (
-                    <kbd className="px-1.5 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[10px] font-mono text-zinc-300 shrink-0">
+                    <kbd className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-primary)] shrink-0">
                       {item.shortcut}
                     </kbd>
                   ) : (
-                    isSelected && <CornerDownLeft className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    isSelected && <CornerDownLeft className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
                   )}
                 </button>
               );

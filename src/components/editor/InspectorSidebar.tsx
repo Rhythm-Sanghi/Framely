@@ -121,7 +121,7 @@ export function InspectorSidebar() {
                 if (navigator.clipboard?.writeText) {
                   void navigator.clipboard.writeText(url).catch(() => {});
                 }
-                addToast('Copied shareable preset link!', 'success');
+                addToast('Copied shareable preset link.', 'success');
               } catch {
                 addToast('Preset exceeds URL length cap', 'error');
               }
@@ -340,19 +340,19 @@ export function InspectorSidebar() {
             />
 
             {/* Non-Destructive Source Crop */}
-            <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
+            <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-                  <Crop className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Crop className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                   <span>Source Crop</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsCroppingSource(!isCroppingSource)}
-                  className={`px-2 py-1 rounded-md text-[10px] font-medium border cursor-pointer ${
+                  className={`px-2 py-1 rounded-[var(--radius-xs)] text-[10px] font-medium border cursor-pointer transition-colors ${
                     isCroppingSource
-                      ? 'bg-indigo-500 text-white border-indigo-400'
-                      : 'bg-zinc-950 text-zinc-300 border-zinc-700 hover:border-indigo-500/60'
+                      ? 'bg-[var(--action-primary)] text-white border-[var(--action-primary)]'
+                      : 'bg-[var(--bg-panel)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--action-primary)]/60 hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {isCroppingSource ? 'Done Cropping' : 'Crop on Canvas'}
@@ -362,7 +362,7 @@ export function InspectorSidebar() {
                 <button
                   type="button"
                   onClick={() => updateCanvasStyle({ sourceCrop: { ...DEFAULT_SOURCE_CROP } })}
-                  className="py-1.5 px-2 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-300 cursor-pointer"
+                  className="py-1.5 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                 >
                   Reset Crop
                 </button>
@@ -373,7 +373,7 @@ export function InspectorSidebar() {
                       sourceCrop: { top: 0, right: 0, bottom: 0.055, left: 0 },
                     })
                   }
-                  className="py-1.5 px-2 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-200 cursor-pointer"
+                  className="py-1.5 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-primary)] cursor-pointer transition-colors"
                 >
                   Hide Windows Taskbar
                 </button>
@@ -384,7 +384,7 @@ export function InspectorSidebar() {
                       sourceCrop: { top: 0.09, right: 0, bottom: 0, left: 0 },
                     })
                   }
-                  className="py-1.5 px-2 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-200 cursor-pointer"
+                  className="py-1.5 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-primary)] cursor-pointer transition-colors"
                 >
                   Hide Browser Bar
                 </button>
@@ -395,7 +395,7 @@ export function InspectorSidebar() {
                       sourceCrop: { top: 0.06, right: 0, bottom: 0.055, left: 0 },
                     })
                   }
-                  className="py-1.5 px-2 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[10px] text-zinc-200 cursor-pointer"
+                  className="py-1.5 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[10px] text-[var(--text-primary)] cursor-pointer transition-colors"
                 >
                   16:9 Clean
                 </button>

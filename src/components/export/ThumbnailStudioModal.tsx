@@ -51,7 +51,7 @@ export function ThumbnailStudioModal() {
   const [layout, setLayout] = useState<ThumbnailLayout>('split-card');
   const [eyebrow, setEyebrow] = useState('NEW RELEASE');
   const [headline, setHeadline] = useState('');
-  const [accentColor, setAccentColor] = useState('#6366f1');
+  const [accentColor, setAccentColor] = useState('#596FC9');
   const [includeCamCutout, setIncludeCamCutout] = useState(true);
   const [darkScrim, setDarkScrim] = useState(true);
 
@@ -68,6 +68,25 @@ export function ThumbnailStudioModal() {
   }, [isOpen, project, headline]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (prevFocus && prevFocus.isConnected) {
+        prevFocus.focus();
+      }
+    };
+  }, [isOpen, setOpen]);
+
+  useEffect(() => {
     if (!isOpen || !project) return;
     let cancelled = false;
     const urls: string[] = [];
@@ -81,18 +100,24 @@ export function ThumbnailStudioModal() {
         const sv = document.createElement('video');
         sv.muted = true;
         sv.playsInline = true;
+        sv.preload = 'auto';
         sv.src = url;
         await new Promise<void>((res) => {
           sv.onloadeddata = () => res();
           sv.onerror = () => res();
-          setTimeout(res, 1000);
+          setTimeout(res, 1500);
         });
         const mapping = mapTimelineToSource(project.clips, currentTimeMs);
-        if (mapping) {
-          sv.currentTime = mapping.sourceTimeMs / 1000;
+        const rawSeekSec = mapping ? mapping.sourceTimeMs / 1000 : 0;
+        const safeSeekSec =
+          rawSeekSec < 0.01 && Number.isFinite(sv.duration) && sv.duration > 0.05
+            ? 0.005
+            : rawSeekSec;
+        if (safeSeekSec > 0) {
+          sv.currentTime = safeSeekSec;
           await new Promise<void>((res) => {
             sv.onseeked = () => res();
-            setTimeout(res, 300);
+            setTimeout(res, 400);
           });
         }
         if (cancelled) return;
@@ -347,7 +372,10 @@ export function ThumbnailStudioModal() {
         a.click();
         document.body.removeChild(a);
         setTimeout(() => URL.revokeObjectURL(url), 4000);
-        addToast(`Downloaded ${DIMENSIONS[format].width}x${DIMENSIONS[format].height} ${ext.toUpperCase()} cover!`, 'success');
+        addToast(
+          `Downloaded ${DIMENSIONS[format].width}x${DIMENSIONS[format].height} ${ext.toUpperCase()} cover`,
+          'success'
+        );
       },
       mime,
       0.95
@@ -357,23 +385,30 @@ export function ThumbnailStudioModal() {
   return (
     <div
       data-testid="thumbnail-studio-modal"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="thumbnail-studio-title"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="w-full max-w-4xl rounded-2xl bg-[#131317] border border-[#27272A] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#27272A]">
+      <div className="w-full max-w-4xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] overflow-hidden flex flex-col max-h-[calc(100vh-2rem)]">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--divider-subtle)] shrink-0">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Cover & Thumbnail Studio</h2>
-            <span className="text-[11px] font-mono text-zinc-500">
+            <Sparkles className="w-4 h-4 text-[var(--text-accent)]" />
+            <h2 id="thumbnail-studio-title" className="text-sm font-semibold text-[var(--text-primary)]">
+              Cover & Thumbnail Studio
+            </h2>
+            <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
               {DIMENSIONS[format].width}x{DIMENSIONS[format].height}
             </span>
           </div>
           <button
+            type="button"
+            aria-label="Close cover thumbnail studio"
             onClick={() => setOpen(false)}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -381,27 +416,28 @@ export function ThumbnailStudioModal() {
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_280px] overflow-y-auto">
           {/* Live Cover Preview */}
-          <div className="p-5 bg-[#09090B] flex items-center justify-center">
+          <div className="p-5 bg-[var(--bg-canvas)] flex items-center justify-center">
             <canvas
               ref={canvasRef}
               data-testid="thumbnail-studio-canvas"
-              className="max-w-full max-h-[420px] rounded-xl border border-zinc-800 shadow-2xl object-contain"
+              className="max-w-full max-h-[420px] rounded-[var(--radius-md)] border border-[var(--border-subtle)] shadow-2xl object-contain"
             />
           </div>
 
           {/* Controls */}
-          <div className="p-4 border-l border-[#27272A] space-y-4 text-xs">
+          <div className="p-4 border-l border-[var(--divider-subtle)] space-y-4 text-xs">
             <div className="space-y-1.5">
-              <span className="text-zinc-400 font-medium">Canvas Size</span>
+              <span className="text-[var(--text-secondary)] font-medium">Canvas Size</span>
               <div className="grid grid-cols-2 gap-1.5">
                 {(['16:9', '9:16'] as ThumbnailFormat[]).map((fmt) => (
                   <button
                     key={fmt}
+                    type="button"
                     onClick={() => setFormat(fmt)}
-                    className={`py-1.5 rounded-lg border font-medium cursor-pointer ${
+                    className={`py-1.5 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
                       format === fmt
-                        ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                        ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {fmt === '16:9' ? '1280x720' : '1080x1920'}
@@ -411,8 +447,8 @@ export function ThumbnailStudioModal() {
             </div>
 
             <div className="space-y-1.5">
-              <span className="text-zinc-400 font-medium flex items-center gap-1">
-                <LayoutTemplate className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="text-[var(--text-secondary)] font-medium flex items-center gap-1">
+                <LayoutTemplate className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                 Cover Layout
               </span>
               <div className="grid grid-cols-2 gap-1.5">
@@ -426,11 +462,12 @@ export function ThumbnailStudioModal() {
                 ).map(([id, label]) => (
                   <button
                     key={id}
+                    type="button"
                     onClick={() => setLayout(id)}
-                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                    className={`py-1.5 px-2 rounded-[var(--radius-sm)] border text-[11px] font-medium cursor-pointer transition-colors ${
                       layout === id
-                        ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                        : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                        ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {label}
@@ -440,30 +477,30 @@ export function ThumbnailStudioModal() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-zinc-400 block">Eyebrow Pill</label>
+              <label className="text-[var(--text-secondary)] block">Eyebrow Pill</label>
               <input
                 type="text"
                 value={eyebrow}
                 onChange={(e) => setEyebrow(e.target.value)}
                 placeholder="NEW RELEASE"
-                className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-indigo-500"
+                className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-zinc-400 block">Cover Headline</label>
+              <label className="text-[var(--text-secondary)] block">Cover Headline</label>
               <textarea
                 data-testid="thumbnail-headline-input"
                 rows={2}
                 value={headline}
                 onChange={(e) => setHeadline(e.target.value)}
-                placeholder="Ship 10x Faster..."
-                className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-indigo-500 resize-none"
+                placeholder="Ship faster with clean demos..."
+                className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] resize-none"
               />
             </div>
 
-            <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-900 border border-zinc-800">
-              <span className="text-zinc-300">Accent Glow Color</span>
+            <div className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <span className="text-[var(--text-primary)]">Accent Color</span>
               <input
                 type="color"
                 value={accentColor}
@@ -472,45 +509,47 @@ export function ThumbnailStudioModal() {
               />
             </div>
 
-            <label className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-900 border border-zinc-800 cursor-pointer">
-              <span className="text-zinc-300">Contrast Scrim</span>
+            <label className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+              <span className="text-[var(--text-primary)]">Contrast Scrim</span>
               <input
                 type="checkbox"
                 checked={darkScrim}
                 onChange={(e) => setDarkScrim(e.target.checked)}
-                className="accent-indigo-500 w-3.5 h-3.5"
+                className="accent-[var(--action-primary)] w-3.5 h-3.5"
               />
             </label>
 
             {project.media.webcamBlobId && (
-              <label className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-900 border border-zinc-800 cursor-pointer">
-                <span className="text-zinc-300 flex items-center gap-1.5">
-                  <Camera className="w-3.5 h-3.5 text-indigo-400" />
+              <label className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                <span className="text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                   Webcam Badge
                 </span>
                 <input
                   type="checkbox"
                   checked={includeCamCutout}
                   onChange={(e) => setIncludeCamCutout(e.target.checked)}
-                  className="accent-indigo-500 w-3.5 h-3.5"
+                  className="accent-[var(--action-primary)] w-3.5 h-3.5"
                 />
               </label>
             )}
 
             <div className="pt-2 space-y-2">
               <button
+                type="button"
                 data-testid="download-thumbnail-png"
                 onClick={() => handleDownload('image/png', 'png')}
-                className="w-full py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 Download PNG ({DIMENSIONS[format].width}x{DIMENSIONS[format].height})
               </button>
               <button
+                type="button"
                 onClick={() => handleDownload('image/webp', 'webp')}
-                className="w-full py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <Download className="w-3.5 h-3.5 text-zinc-400" />
+                <Download className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 Download WebP
               </button>
             </div>
