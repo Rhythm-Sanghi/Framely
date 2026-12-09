@@ -6,10 +6,11 @@ Framely runs in modern desktop browsers using WebCodecs, IndexedDB, and WebGL2. 
 
 | Capability | Desktop Chromium (Chrome, Edge, Brave) | Firefox / Safari | Mobile Browsers (iOS / Android) |
 |---|---|---|---|
-| Screen capture (`getDisplayMedia`) | Supported | Partial (system audio limits vary) | Generally unsupported by OS/browser APIs |
-| Video import, editing & timeline | Supported | Supported (codec dependent) | Supported for preview/demo exploration |
-| H.264 MP4 export (WebCodecs) | Hardware/software accelerated | Falls back to WebM where unavailable | Limited by codec & memory constraints |
-| WebM fallback export (`MediaRecorder`) | Supported | Supported | Codec dependent |
+| Screen capture (`getDisplayMedia`) | Supported | Partial (system audio limits vary; unavailable on iOS/Playwright Win WebKit) | Generally unsupported by OS/browser APIs |
+| Video import, editing & timeline | Supported (H.264/VP8/VP9/AV1) | Supported (native browser `<video>` codecs only) | Supported for preview when codecs decode |
+| Interactive procedural demo | Supported (WebCodecs or MediaRecorder) | Supported if `VideoEncoder` or `MediaRecorder` exists | Requires encoder API |
+| H.264 MP4 export (WebCodecs) | Hardware/software accelerated | Falls back to WebM where `MediaRecorder` is supported | Unavailable without encoder API |
+| WebM fallback export (`MediaRecorder`) | Supported | Supported where `MediaRecorder` is exposed (absent in Win WebKit) | Limited by OS codecs |
 | Companion cursor extension | Supported (Chromium unpacked extension) | Unavailable | Unavailable |
 
 ## Known Limitations

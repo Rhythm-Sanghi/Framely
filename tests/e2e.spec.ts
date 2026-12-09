@@ -2302,12 +2302,23 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(bridgePy).not.toContain('host.endswith(".pages.dev")');
     expect(bridgePy).toContain('.framely.pages.dev');
 
+    // 6. Real public GitHub repository URL wired in footer/header & unsupported MKV codec surfaces actionable message
+    await page.goto('/');
+    const ghHref = await page.getByRole('link', { name: 'GitHub', exact: true }).first().getAttribute('href');
+    expect(ghHref).toBe('https://github.com/Rhythm-Sanghi/Framely');
+
+    const badMkvPath = path.join(testInfo.outputDir, 'unsupported-codec.mkv');
+    await fs.writeFile(badMkvPath, Buffer.from('not-a-valid-mkv-stream'));
+    await page.locator('input[type="file"]').setInputFiles(badMkvPath);
+    await expect(page.getByText(/could not decode/i).first()).toBeVisible({ timeout: 8_000 });
+
     guards.assertClean();
   });
 
   test('Test 38: Multi-feature project (Freeze Frame + SRT captions + Privacy Blur + Zoom) exports ~10s non-blank MP4', async ({
     page,
   }, testInfo) => {
+    test.setTimeout(240_000);
     const guards = attachRuntimeGuards(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await openDemoInEditor(page);

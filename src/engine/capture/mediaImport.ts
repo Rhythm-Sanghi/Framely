@@ -10,12 +10,23 @@ import { probeVideoMetadata } from './webmDurationFix';
 export async function importVideoFile(file: File): Promise<Project> {
   const hasVideoExt = /\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name);
   if (!file.type.startsWith('video/') && !(file.type === '' && hasVideoExt)) {
-    throw new Error('Please choose a valid video file (MP4, WebM, MOV, MKV, or .framely).');
+    throw new Error(
+      'Please choose a valid video file (MP4, WebM, MOV with browser-supported H.264/VP8/VP9 codecs, or .framely).'
+    );
   }
 
-  const meta = await probeVideoMetadata(file);
+  let meta: Awaited<ReturnType<typeof probeVideoMetadata>>;
+  try {
+    meta = await probeVideoMetadata(file);
+  } catch {
+    throw new Error(
+      `This browser could not decode "${file.name}" (.mkv, HEVC/H.265, or ProRes .mov files are often unsupported in browsers — convert to H.264 MP4 or VP8/VP9 WebM and try again).`
+    );
+  }
   if (meta.durationMs <= 0) {
-    throw new Error('Could not determine video duration. Please try another file.');
+    throw new Error(
+      `Could not read duration from "${file.name}". Ensure it uses a browser-supported codec (H.264 MP4 or VP8/VP9 WebM).`
+    );
   }
 
   const now = Date.now();

@@ -19,7 +19,7 @@ export const SUPPORT_CONFIG = {
   upiDisplayName: 'RHYTHM SANGHI',
   upiNote: 'Support Framely',
   upiQrImagePath: '/upi-qr.png',
-  githubRepoUrl: 'https://github.com/framely-studio/framely',
+  githubRepoUrl: 'https://github.com/Rhythm-Sanghi/Framely',
 } as const;
 
 /**

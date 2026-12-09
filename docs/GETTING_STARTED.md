@@ -20,7 +20,7 @@ See [COMPATIBILITY.md](./COMPATIBILITY.md) for the detailed matrix.
 
 ## 3. Importing Existing Video or `.framely` Backups
 
-- Drop `.mp4`, `.webm`, `.mov`, `.mkv`, or `.framely` archives directly onto the landing page or click **Import video / .framely**.
+- Drop `.mp4`, `.webm`, `.mov` (using browser-supported H.264/VP8/VP9/AV1 codecs), or `.framely` archives directly onto the landing page or click **Import video**. `.mkv` files depend strictly on native browser `<video>` codec support; convert HEVC/ProRes/MKV files to H.264 MP4 or WebM if your browser cannot decode them.
 - Portable `.framely` files bundle your project JSON and recorded media blobs into a standard ZIP archive for long-term backup or moving between devices.
 
 ## 4. Polishing & Exporting

@@ -71,9 +71,9 @@ export function DiagnosticsModal({
       const audit = getNetworkAuditSnapshot();
       setChecks([
         {
-          label: 'Zero-Upload Network Audit',
+          label: 'Zero-Upload Network Audit (HTTP)',
           ok: audit.active && audit.uploadedBytes === 0,
-          detail: `${formatAuditBytes(audit.uploadedBytes)} uploaded (${audit.externalFetchHosts.length} external AI/CDN hosts contacted)`,
+          detail: `${formatAuditBytes(audit.uploadedBytes)} uploaded via fetch/XHR (${audit.externalFetchHosts.length} external AI/CDN hosts)`,
         },
         {
           label: 'WebCodecs H.264 (1080p60 MP4)',

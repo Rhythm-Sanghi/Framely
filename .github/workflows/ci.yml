@@ -36,7 +36,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run full Playwright E2E suite
-        run: npm run test:e2e
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npm run test:e2e
 
       - name: Upload Playwright trace artifacts on failure
         if: failure()

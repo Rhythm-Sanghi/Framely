@@ -1286,9 +1286,11 @@ export function LandingPage() {
                 type="button"
                 data-testid="upload-audit-badge"
                 onClick={() => setDiagnosticsOpen(true)}
+                title="Runtime audit of fetch, XMLHttpRequest, and sendBeacon payloads in this session — click for diagnostics"
+                aria-label="Engine Status"
                 className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
               >
-                Engine status ({isOnline ? 'online' : 'offline'}) ·{' '}
+                Local processing ({isOnline ? 'online' : 'offline'}) ·{' '}
                 {formatAuditBytes(networkAudit.uploadedBytes)} uploaded
               </button>
             </div>
