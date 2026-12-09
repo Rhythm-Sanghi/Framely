@@ -1,29 +1,32 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Video,
-  Upload,
   Trash2,
   FolderOpen,
   ShieldCheck,
   Clock,
-  Film,
   Loader2,
   HardDrive,
   AlertTriangle,
   X,
   Puzzle,
   PlayCircle,
-  MonitorDown,
+  Play,
+  Pause,
   WifiOff,
   Activity,
   RotateCcw,
   Share2,
   Copy,
   Check,
+  Menu,
+  MoreHorizontal,
+  ArrowRight,
+  Video,
 } from 'lucide-react';
 import type { Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
 import { BrandLockup, BrandSymbol } from '../brand';
+import { Button, DropdownMenu, IconButton, type MenuItem } from '../ui';
 import { BentoFeatureGrid } from './BentoFeatureGrid';
 import { ComparisonTable } from './ComparisonTable';
 import {
@@ -85,6 +88,46 @@ export function LandingPage() {
   );
   const [showMobileEditorAnyway, setShowMobileEditorAnyway] = useState(false);
   const [copiedDesktopLink, setCopiedDesktopLink] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showStorageTools, setShowStorageTools] = useState(false);
+  const [heroVideoPlaying, setHeroVideoPlaying] = useState(false);
+  const userPausedVideoRef = useRef(false);
+  const heroVideoRef = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    const videoEl = heroVideoRef.current;
+    if (!videoEl || typeof window === 'undefined') return;
+    const prefersReducedMotion =
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (!entry.isIntersecting) {
+          if (!videoEl.paused) videoEl.pause();
+        } else if (!prefersReducedMotion && !userPausedVideoRef.current) {
+          void videoEl.play().catch(() => {});
+        }
+      },
+      { threshold: 0.25 }
+    );
+    observer.observe(videoEl);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -267,9 +310,47 @@ export function LandingPage() {
     }
   };
 
+  const toolsMenuItems: MenuItem[] = [
+    {
+      id: 'cursor-extension',
+      label: 'Cursor tracking extension (optional)',
+      onSelect: () => setExtensionModalOpen(true),
+    },
+    ...(canInstall
+      ? [
+          {
+            id: 'install-pwa',
+            label: 'Install desktop app',
+            onSelect: () => {
+              void promptInstall();
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'engine-diagnostics',
+      label: `Engine diagnostics · ${formatAuditBytes(networkAudit.uploadedBytes)} uploaded`,
+      onSelect: () => setDiagnosticsOpen(true),
+    },
+  ];
+
+  const toggleHeroVideo = () => {
+    const videoEl = heroVideoRef.current;
+    if (!videoEl) return;
+    if (videoEl.paused) {
+      userPausedVideoRef.current = false;
+      void videoEl.play().catch(() => {});
+    } else {
+      userPausedVideoRef.current = true;
+      videoEl.pause();
+    }
+  };
+
   return (
     <div
-      className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col"
+      className={`min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col ${
+        isDraggingOver ? 'ring-2 ring-inset ring-[var(--action-primary)]' : ''
+      }`}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingOver(true);
@@ -282,148 +363,343 @@ export function LandingPage() {
         if (file) void handleImportFile(file);
       }}
     >
-      {/* Top Bar */}
-      <header className="h-14 border-b border-[#242429] px-6 flex items-center justify-between bg-[#0C0C0E]/92 backdrop-blur-md sticky top-0 z-20">
-        <div className="flex items-center gap-3">
-          <BrandLockup variant="compact" height={30} theme="dark" />
-          <span className="sr-only">Framely</span>
-          <span className="hidden sm:inline text-[11px] px-2 py-0.5 rounded-full bg-[#16161A] border border-[#242429] text-[#A8A8B3]">
-            100% Local
-          </span>
+      {/* Drag-and-drop overlay indicator only while actively dragging a file */}
+      {isDraggingOver && (
+        <div className="fixed inset-0 z-40 pointer-events-none bg-[var(--bg-canvas)]/75 flex items-center justify-center">
+          <div className="px-6 py-4 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] border border-[var(--action-primary)] text-sm font-medium text-[var(--text-primary)]">
+            Drop MP4, WebM, MOV, or .framely file to open in Studio
+          </div>
         </div>
-        <div className="flex items-center gap-2 text-xs text-zinc-400">
-          {canInstall && (
-            <button
-              onClick={() => void promptInstall()}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#596FC9]/20 hover:bg-[#596FC9]/30 border border-[#596FC9]/45 text-[#DCE3FC] font-medium transition-colors cursor-pointer"
+      )}
+
+      {/* Navigation Bar */}
+      <header className="h-[68px] border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] sticky top-0 z-30">
+        <div className="max-w-[1280px] h-full mx-auto px-5 sm:px-8 lg:px-14 flex items-center justify-between gap-6">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="inline-flex items-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] rounded-[var(--radius-xs)]"
+          >
+            <BrandLockup variant="compact" height={28} theme="dark" />
+            <span className="sr-only">Framely</span>
+          </a>
+
+          {/* Desktop Navigation */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-7 text-[13px] font-medium text-[var(--text-secondary)]"
+          >
+            <a
+              href="#before-after"
+              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
             >
-              <MonitorDown className="w-3.5 h-3.5" />
-              <span>Install Desktop App</span>
+              Product
+            </a>
+            <button
+              type="button"
+              onClick={() => void handleLaunchDemo()}
+              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)] cursor-pointer"
+            >
+              Demo
             </button>
-          )}
-          <button
-            onClick={() => setExtensionModalOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#16161A] hover:bg-[#242429] border border-[#242429] text-zinc-300 transition-colors cursor-pointer"
-          >
-            <Puzzle className="w-3.5 h-3.5 text-[#8FA2F2]" />
-            <span>Cursor Extension</span>
-          </button>
-          <span
-            data-testid="upload-audit-badge"
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900/70 border border-zinc-800 text-zinc-300"
-            title="Live runtime counter verifying outgoing request payload bytes. Optional AI weights download from CDN only when invoked."
-          >
-            {isOnline ? (
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            ) : (
-              <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+            <a
+              href={`${SUPPORT_CONFIG.githubRepoUrl}#readme`}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
+            >
+              Documentation
+            </a>
+            <a
+              href={SUPPORT_CONFIG.githubRepoUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
+            >
+              GitHub
+            </a>
+            {!isLoading && projects.length > 0 && (
+              <a
+                href="#local-projects"
+                className="text-[var(--text-primary)] hover:text-[var(--text-accent)] transition-colors duration-[var(--dur-hover)]"
+              >
+                Projects ({projects.length})
+              </a>
             )}
-            <span>
-              {isOnline ? 'Offline Ready' : 'Offline Mode'} ·{' '}
-              {formatAuditBytes(networkAudit.uploadedBytes)} Uploaded
-            </span>
-          </span>
+          </nav>
+
+          {/* Desktop Actions */}
+          <div className="hidden md:flex items-center gap-2 shrink-0">
+            <DropdownMenu
+              items={toolsMenuItems}
+              trigger={({ open, toggle }) => (
+                <IconButton
+                  variant="ghost"
+                  size="md"
+                  onClick={toggle}
+                  aria-label="Studio tools and companion options"
+                  aria-expanded={open}
+                  aria-haspopup="menu"
+                  title="Studio tools & companion extension"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </IconButton>
+              )}
+            />
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => setView('recording-setup')}
+              disabled={!supportsDisplayCapture}
+              aria-label="Open studio recorder"
+              title={
+                supportsDisplayCapture
+                  ? 'Open recording setup'
+                  : 'Screen capture requires a supported desktop browser'
+              }
+            >
+              Open studio
+            </Button>
+          </div>
+
+          {/* Mobile Navigation Toggle */}
+          <div className="flex md:hidden items-center gap-2">
+            <IconButton
+              variant="ghost"
+              size="lg"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </IconButton>
+          </div>
         </div>
+
+        {/* Mobile Navigation Drawer */}
+        {mobileMenuOpen && (
+          <nav
+            aria-label="Mobile navigation"
+            style={{ boxShadow: 'var(--shadow-menu)' }}
+            className="md:hidden border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-5 py-4 space-y-1"
+          >
+            <a
+              href="#before-after"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-2.5 text-[15px] font-medium text-[var(--text-primary)]"
+            >
+              Product
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                void handleLaunchDemo();
+              }}
+              className="w-full text-left py-2.5 text-[15px] font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              Explore the demo
+            </button>
+            <a
+              href={`${SUPPORT_CONFIG.githubRepoUrl}#readme`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-2.5 text-[15px] font-medium text-[var(--text-secondary)]"
+            >
+              Documentation
+            </a>
+            <a
+              href={SUPPORT_CONFIG.githubRepoUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-2.5 text-[15px] font-medium text-[var(--text-secondary)]"
+            >
+              GitHub
+            </a>
+            {!isLoading && projects.length > 0 && (
+              <a
+                href="#local-projects"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block py-2.5 text-[15px] font-medium text-[var(--text-accent)]"
+              >
+                Projects ({projects.length})
+              </a>
+            )}
+            <div className="pt-2 mt-2 border-t border-[var(--border-subtle)] space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setExtensionModalOpen(true);
+                }}
+                className="w-full text-left py-2 text-[14px] text-[var(--text-secondary)] cursor-pointer"
+              >
+                Cursor tracking extension (optional)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setDiagnosticsOpen(true);
+                }}
+                className="w-full text-left py-2 text-[14px] text-[var(--text-secondary)] cursor-pointer"
+              >
+                Engine diagnostics
+              </button>
+              {canInstall && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void promptInstall();
+                  }}
+                  className="w-full text-left py-2 text-[14px] text-[var(--text-accent)] cursor-pointer"
+                >
+                  Install desktop app
+                </button>
+              )}
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-5 sm:px-6 py-7 space-y-7">
-        {/* Browser Compatibility Banner */}
-        {showCompatBanner && (
-          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex items-start justify-between gap-3 text-xs text-amber-200">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-medium text-amber-100">Limited Browser Media Support Detected</p>
-                <p className="text-amber-200/80 leading-relaxed">
-                  {!supportsDisplayCapture &&
-                    'Screen recording (getDisplayMedia) is unavailable on this browser/device — you can still import existing MP4/WebM videos to edit. '}
-                  {!supportsWebCodecs &&
-                    'WebCodecs H.264 MP4 export is unavailable in this browser — exports will automatically use the real-time WebM fallback. For the best experience, use desktop Chrome, Edge, or Brave.'}
-                </p>
-              </div>
+      <main id="top" className="flex-1 w-full">
+        <div className="max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 pt-8 sm:pt-12 pb-16 space-y-16 sm:space-y-24">
+          {/* Compatibility & Contextual Notices */}
+          {(showCompatBanner || stagedSharedPreset || orphanedSessions.length > 0) && (
+            <div className="space-y-3">
+              {showCompatBanner && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--status-warning)]/40 bg-[var(--status-warning)]/10 px-4 py-3 flex items-start justify-between gap-3 text-[13px] text-[var(--text-primary)]">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-[var(--status-warning-text)] shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-medium">Limited Browser Media Support Detected</p>
+                      <p className="text-[var(--text-secondary)] leading-relaxed">
+                        {!supportsDisplayCapture &&
+                          'Screen recording (getDisplayMedia) is unavailable in this browser — you can still import existing MP4 or WebM clips to edit. '}
+                        {!supportsWebCodecs &&
+                          'Hardware WebCodecs MP4 export is unavailable here — exports will use the WebM fallback. Desktop Chrome, Edge, or Brave provide full support.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCompatDismissed(true)}
+                    className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    aria-label="Dismiss compatibility notice"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {stagedSharedPreset && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--status-success)]/40 bg-[var(--status-success)]/10 px-4 py-2.5 flex items-center justify-between gap-3 text-[13px] text-[var(--text-primary)]">
+                  <span>
+                    Shared Look staged: <strong>{stagedSharedPreset.name}</strong> (applies to your next recording, import, or demo)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStagedSharedPreset(null)}
+                    className="text-[var(--status-success-text)] hover:text-[var(--text-primary)] text-xs underline underline-offset-4 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
+              {orphanedSessions.length > 0 && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--action-primary)]/45 bg-[var(--bg-panel)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+                  <div className="flex items-center gap-2.5">
+                    <RotateCcw className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
+                    <div>
+                      <p className="font-medium text-[var(--text-primary)]">Recover Unsaved Recording</p>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Found {orphanedSessions[0].chunkCount} interrupted chunks (
+                        {formatStorageSize(orphanedSessions[0].totalBytes)}) from an unsaved session.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={isRecovering}
+                      onClick={() => void handleRecoverSession(orphanedSessions[0].sessionId)}
+                    >
+                      {isRecovering ? 'Recovering...' : 'Recover Project'}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isRecovering}
+                      onClick={() => void handleDiscardSession(orphanedSessions[0].sessionId)}
+                    >
+                      Discard
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
-            <button
-              onClick={() => setCompatDismissed(true)}
-              className="p-1 rounded-md text-amber-300/70 hover:text-amber-100 cursor-pointer"
-              aria-label="Dismiss compatibility notice"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+          )}
 
-        {/* Staged URL Shared Preset Notice */}
-        {stagedSharedPreset && (
-          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-emerald-100">
-            <span>
-              Shared Look staged: <strong>{stagedSharedPreset.name}</strong> (auto-applies to your next recording, import, or Interactive Demo)
-            </span>
-            <button
-              onClick={() => setStagedSharedPreset(null)}
-              className="text-emerald-300 hover:text-white text-[11px] underline cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-        )}
-
-        {/* Hero Card */}
-        <section
-          className={`relative rounded-2xl border transition-all p-6 md:p-7 bg-gradient-to-b from-[#16161B] to-[#0E0E12] overflow-hidden ${
-            isDraggingOver
-              ? 'border-[#596FC9] ring-2 ring-[#596FC9]/30'
-              : 'border-[#242429]'
-          }`}
-        >
-          <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-[#596FC9]/10 blur-3xl pointer-events-none" />
-          <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-7 space-y-4">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#596FC9]/15 border border-[#596FC9]/35 text-[#C5D0FA] text-xs font-medium">
-                <BrandSymbol size={12} variant="periwinkle" optical="favicon" />
-                Browser-Native Product Demo Studio
+          {/* Flagship Editorial Hero (Product-First Direction C) */}
+          <section aria-labelledby="hero-heading" className="space-y-6 sm:space-y-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-end pb-7 border-b border-[var(--border-subtle)]">
+              <div className="lg:col-span-7">
+                <h1
+                  id="hero-heading"
+                  className="text-[36px] sm:text-[48px] lg:text-[60px] leading-[1.04] tracking-[-0.032em] font-medium text-[var(--text-primary)] max-w-[18ch]"
+                >
+                  Make every recording worth watching.
+                </h1>
               </div>
-              <h1 className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight text-white">
-                Record &amp; polish product demos right in your browser.
-              </h1>
-              <p className="text-[#A8A8B3] text-sm leading-relaxed">
-                Capture your screen, webcam, and mic on separate tracks. Add spring-physics zooms,
-                sleek macOS backgrounds, auto-remove silences, and export crisp 60fps MP4 locally.
-              </p>
 
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <div className="lg:col-span-5 space-y-5">
+                <p className="text-[16px] sm:text-[17px] leading-[1.55] text-[var(--text-secondary)] max-w-[42ch]">
+                  Record and refine beautiful screen videos, right in your browser.
+                </p>
+
                 {isMobileShowcase && !showMobileEditorAnyway ? (
                   <div
                     data-testid="mobile-showcase-cta"
-                    className="w-full rounded-xl bg-zinc-900/90 border border-[#242429] p-3.5 space-y-2.5"
+                    className="rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-4 space-y-3"
                   >
-                    <p className="text-xs text-zinc-300 leading-relaxed">
-                      Framely runs WebCodecs screen &amp; webcam recording directly inside desktop
-                      browsers (Chrome, Edge, Brave). Save or message this link to open on your
-                      laptop:
+                    <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                      Screen capture runs on desktop Chromium browsers (Chrome, Edge, Brave). Open
+                      this link on your laptop to record:
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
+                      <Button
+                        variant="primary"
+                        size="md"
                         data-testid="mobile-copy-link-btn"
                         onClick={handleCopyDesktopLink}
-                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-xs font-semibold cursor-pointer"
+                        iconLeft={
+                          copiedDesktopLink ? (
+                            <Check className="w-4 h-4" />
+                          ) : (
+                            <Copy className="w-4 h-4" />
+                          )
+                        }
+                        className="flex-1 min-w-[148px]"
                       >
-                        {copiedDesktopLink ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiedDesktopLink ? 'Link Copied!' : 'Copy Desktop Link'}
-                      </button>
-                      <button
-                        type="button"
+                        {copiedDesktopLink ? 'Link copied' : 'Copy desktop link'}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="md"
                         onClick={handleShareDesktopLink}
-                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1C1C22] hover:bg-[#242429] border border-[#2E2E36] text-zinc-200 text-xs font-medium cursor-pointer"
+                        iconLeft={<Share2 className="w-4 h-4" />}
                       >
-                        <Share2 className="w-3.5 h-3.5 text-[#8FA2F2]" />
-                        Send Link to Myself
-                      </button>
+                        Share
+                      </Button>
                     </div>
                     <button
                       type="button"
@@ -431,55 +707,56 @@ export function LandingPage() {
                         setShowMobileEditorAnyway(true);
                         void handleLaunchDemo();
                       }}
-                      className="text-[11px] text-zinc-400 hover:text-[#C5D0FA] underline cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
                     >
-                      Explore Editor Preview Anyway &rarr;
+                      Explore the demo
+                      <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ) : (
-                  <>
-                    <button
-                      onClick={() => setView('recording-setup')}
-                      disabled={!supportsDisplayCapture}
-                      title={
-                        supportsDisplayCapture
-                          ? 'Start a new screen recording'
-                          : 'Screen recording requires a desktop browser with getDisplayMedia'
-                      }
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-medium text-sm shadow-lg shadow-[#596FC9]/20 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      <Video className="w-4 h-4" />
-                      Start Recording
-                    </button>
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        variant="primary"
+                        size="lg"
+                        onClick={() => setView('recording-setup')}
+                        disabled={!supportsDisplayCapture}
+                        title={
+                          supportsDisplayCapture
+                            ? 'Start a new screen recording'
+                            : 'Screen recording requires a desktop browser with getDisplayMedia'
+                        }
+                      >
+                        Start recording
+                      </Button>
 
-                    <button
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={isImporting}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#16161B] hover:bg-[#242429] border border-[#242429] text-zinc-200 font-medium text-sm transition-all cursor-pointer disabled:opacity-60"
-                    >
-                      {isImporting ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Upload className="w-4 h-4 text-zinc-400" />
-                      )}
-                      {isImporting ? 'Importing...' : 'Import Existing Video'}
-                    </button>
+                      <Button
+                        variant="secondary"
+                        size="lg"
+                        loading={isImporting}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        {isImporting ? 'Importing...' : 'Import video'}
+                      </Button>
 
-                    <button
-                      onClick={() => void handleLaunchDemo()}
-                      disabled={isGeneratingDemo}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#596FC9]/15 hover:bg-[#596FC9]/25 border border-[#596FC9]/40 text-[#DCE3FC] font-medium text-sm transition-all cursor-pointer disabled:opacity-60"
-                    >
-                      {isGeneratingDemo ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <PlayCircle className="w-4 h-4 text-[#8FA2F2]" />
-                      )}
-                      {isGeneratingDemo
-                        ? 'Building Demo...'
-                        : 'Try Interactive Demo (No Recording Needed)'}
-                    </button>
-                  </>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchDemo()}
+                        disabled={isGeneratingDemo}
+                        className="inline-flex items-center gap-1.5 px-1.5 py-2 text-[14px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-60"
+                      >
+                        {isGeneratingDemo ? (
+                          <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
+                        ) : null}
+                        <span>{isGeneratingDemo ? 'Preparing demo...' : 'Explore the demo'}</span>
+                        {!isGeneratingDemo && <ArrowRight className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+
+                    <p className="text-[13px] text-[var(--text-muted)]">
+                      Free and open source. Your recordings stay on your device.
+                    </p>
+                  </div>
                 )}
 
                 <input
@@ -494,308 +771,348 @@ export function LandingPage() {
                   }}
                 />
               </div>
+            </div>
 
-              <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 text-[11px] text-zinc-400">
-                <span className="inline-flex items-center gap-1.5 text-emerald-300/90 font-medium">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Zero Media Uploads · Offline Core Studio · Zero Watermarks
+            {/* Flagship Product Demonstration Video */}
+            <div className="space-y-2.5">
+              <div className="relative aspect-video w-full rounded-[var(--radius-media)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] overflow-hidden">
+                <video
+                  ref={heroVideoRef}
+                  src="/media/framely-showcase.mp4"
+                  poster="/media/framely-showcase-poster.png"
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  aria-label="Framely product demonstration recording"
+                  onPlay={() => setHeroVideoPlaying(true)}
+                  onPause={() => setHeroVideoPlaying(false)}
+                  className="w-full h-full object-cover block"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
+                <span>
+                  Sample capture framed, auto-zoomed, and exported inside Framely · Drop MP4, WebM,
+                  or .framely anywhere to edit
                 </span>
-                <span className="text-zinc-500">
-                  Drop MP4, WebM, or <code className="text-zinc-300">.framely</code> anywhere
-                </span>
+                <button
+                  type="button"
+                  onClick={toggleHeroVideo}
+                  aria-label={heroVideoPlaying ? 'Pause demonstration video' : 'Play demonstration video'}
+                  className="h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors duration-[var(--dur-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] shrink-0"
+                >
+                  {heroVideoPlaying ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Pause demo</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Play demo</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
+          </section>
 
-            <div className="lg:col-span-5">
-              <BeforeAfterSlider />
-            </div>
-          </div>
-        </section>
-
-        {/* Interrupted Recording Recovery Banner */}
-        {orphanedSessions.length > 0 && (
-          <div className="rounded-xl border border-[#596FC9]/40 bg-[#596FC9]/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5 text-[#DCE3FC]">
-              <RotateCcw className="w-4 h-4 text-[#8FA2F2] shrink-0" />
-              <div>
-                <p className="font-semibold">Recover Unsaved Recording</p>
-                <p className="text-[#C5D0FA]/80">
-                  Found {orphanedSessions[0].chunkCount} interrupted chunks (
-                  {formatStorageSize(orphanedSessions[0].totalBytes)}) from an unsaved session.
+          {/* Genuine Raw vs Framely Comparison */}
+          <section
+            id="before-after"
+            aria-labelledby="before-after-heading"
+            className="scroll-mt-24 pt-8 border-t border-[var(--border-subtle)] space-y-6"
+          >
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div className="space-y-1.5">
+                <h2
+                  id="before-after-heading"
+                  className="text-[28px] sm:text-[36px] leading-[1.12] tracking-[-0.024em] font-medium text-[var(--text-primary)]"
+                >
+                  Raw capture, framed to finish.
+                </h2>
+                <p className="text-[14px] sm:text-[15px] text-[var(--text-secondary)] max-w-[52ch]">
+                  Matched frames from the same recording before and after window framing, spring
+                  zoom, and captions.
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => void handleRecoverSession(orphanedSessions[0].sessionId)}
-                disabled={isRecovering}
-                className="px-3 py-1.5 rounded-lg bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-medium cursor-pointer disabled:opacity-50"
-              >
-                {isRecovering ? 'Recovering...' : 'Recover Project'}
-              </button>
-              <button
-                onClick={() => void handleDiscardSession(orphanedSessions[0].sessionId)}
-                disabled={isRecovering}
-                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 cursor-pointer"
-              >
-                Discard
-              </button>
-            </div>
-          </div>
-        )}
+            <BeforeAfterSlider />
+          </section>
 
-        {/* Recent Local Projects */}
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-zinc-200 uppercase tracking-wider flex items-center gap-2">
-              <FolderOpen className="w-4 h-4 text-[#8FA2F2]" />
-              Recent Local Projects
-            </h2>
+          {/* Returning-User Local Projects (shown only when saved projects exist) */}
+          {!isLoading && projects.length > 0 && (
+            <section
+              id="local-projects"
+              aria-labelledby="recent-projects-heading"
+              className="scroll-mt-24 pt-8 border-t border-[var(--border-subtle)] space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2
+                  id="recent-projects-heading"
+                  className="text-lg font-medium text-[var(--text-primary)] flex items-center gap-2"
+                >
+                  <FolderOpen className="w-4 h-4 text-[var(--text-accent)]" />
+                  <span>Recent Local Projects</span>
+                </h2>
 
-            <div className="flex items-center gap-3 text-xs text-zinc-400">
-              {storageInfo && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#16161A] border border-[#242429]">
-                  <HardDrive className="w-3.5 h-3.5 text-[#8FA2F2]" />
-                  <span>
-                    {formatStorageSize(storageInfo.usageBytes)}
-                    {storageInfo.quotaBytes
-                      ? ` / ${formatStorageSize(storageInfo.quotaBytes)}`
-                      : ' used'}
-                  </span>
-                </span>
-              )}
-              <button
-                onClick={() => void handleCleanupOrphans()}
-                className="text-zinc-500 hover:text-zinc-200 underline underline-offset-2 transition-colors cursor-pointer"
-                title="Remove any orphaned media blobs or crashed recording chunks"
-              >
-                Clean Cache
-              </button>
-            </div>
-          </div>
-
-          {isLoading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="h-32 rounded-xl bg-[#18181B] border border-[#27272A] animate-pulse"
-                />
-              ))}
-            </div>
-          ) : projects.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#27272A] bg-[#18181B]/40 p-10 text-center space-y-2">
-              <Film className="w-8 h-8 text-zinc-600 mx-auto" />
-              <p className="text-sm text-zinc-400">No saved projects yet.</p>
-              <p className="text-xs text-zinc-500">
-                Start a screen recording or import a video to create your first project.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {projects.map((proj) => {
-                const editedMs = getEditedDurationMs(proj.clips);
-                return (
-                  <article
-                    key={proj.id}
-                    data-testid={`project-card-${proj.id}`}
-                    tabIndex={0}
-                    aria-label={`Open project ${proj.title}`}
-                    onClick={() => handleOpenProject(proj)}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleOpenProject(proj);
-                      }
-                    }}
-                    className="group rounded-xl bg-[#16161A] border border-[#242429] hover:border-[#596FC9]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8FA2F2] p-4 transition-all cursor-pointer flex flex-col justify-between gap-3"
+                <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
+                  <button
+                    type="button"
+                    onClick={() => setShowStorageTools((v) => !v)}
+                    className="hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1 min-w-0">
-                        <h3 className="text-sm font-medium text-[#F7F7F5] truncate group-hover:text-[#A3B3F7] transition-colors">
-                          {proj.title}
-                        </h3>
-                        <p className="text-xs text-zinc-500">
-                          {proj.media.width}×{proj.media.height} • {proj.zoomSegments.length} zoom
-                          {proj.zoomSegments.length === 1 ? '' : 's'}
-                        </p>
+                    {showStorageTools ? 'Hide storage details' : 'Manage local cache'}
+                  </button>
+                  {showStorageTools && storageInfo && (
+                    <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] tabular-nums">
+                      <HardDrive className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+                      {formatStorageSize(storageInfo.usageBytes)} used
+                    </span>
+                  )}
+                  {showStorageTools && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCleanupOrphans()}
+                      className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
+                    >
+                      Clean Cache
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {projects.map((proj) => {
+                  const editedMs = getEditedDurationMs(proj.clips);
+                  return (
+                    <article
+                      key={proj.id}
+                      data-testid={`project-card-${proj.id}`}
+                      tabIndex={0}
+                      aria-label={`Open project ${proj.title}`}
+                      onClick={() => handleOpenProject(proj)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleOpenProject(proj);
+                        }
+                      }}
+                      className="group rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] hover:border-[var(--action-primary)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] p-4 transition-colors duration-[var(--dur-hover)] cursor-pointer flex flex-col justify-between gap-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <h3 className="text-sm font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--text-accent)] transition-colors">
+                            {proj.title}
+                          </h3>
+                          <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                            {proj.media.width}×{proj.media.height} · {proj.zoomSegments.length} zoom
+                            {proj.zoomSegments.length === 1 ? '' : 's'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => void handleDelete(e, proj)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors shrink-0 cursor-pointer"
+                          title="Delete project and local media"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => void handleDelete(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/30 transition-colors shrink-0 cursor-pointer"
-                        title="Delete Project & Media"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
-                    </div>
 
-                    <div className="flex items-center justify-between text-xs text-zinc-400 pt-2 border-t border-zinc-800/80">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {formatDuration(editedMs)}
-                      </span>
-                      <span>{new Date(proj.updatedAt).toLocaleDateString()}</span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] pt-2 border-t border-[var(--border-subtle)] tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {formatDuration(editedMs)}
+                        </span>
+                        <span>{new Date(proj.updatedAt).toLocaleDateString()}</span>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
           )}
-        </section>
 
-        {/* Feature Bento Grid */}
-        <BentoFeatureGrid />
+          {/* Below-Hero Existing Sections (Deep refactor queued for Phase 3) */}
+          <BentoFeatureGrid />
 
-        {/* 3-Step Workflow */}
-        <section
-          aria-labelledby="workflow-heading"
-          className="rounded-2xl border border-white/10 bg-[#111114] p-5 sm:p-6 space-y-4"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-400">
-                3-Step Workflow
-              </p>
-              <h2 id="workflow-heading" className="text-lg sm:text-xl font-bold text-zinc-100">
-                From raw screen capture to polished trailer in under a minute
-              </h2>
+          {/* 3-Step Workflow */}
+          <section
+            aria-labelledby="workflow-heading"
+            className="rounded-2xl border border-white/10 bg-[#111114] p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-400">
+                  3-Step Workflow
+                </p>
+                <h2 id="workflow-heading" className="text-lg sm:text-xl font-bold text-zinc-100">
+                  From raw screen capture to polished trailer in under a minute
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono text-zinc-500">
+                No install · Core studio works offline
+              </span>
             </div>
-            <span className="text-[11px] font-mono text-zinc-500">
-              No install · Core studio works offline
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
-              <div className="text-xs font-mono text-[#8FA2F2]">01 · Capture</div>
-              <h3 className="text-sm font-semibold text-[#F7F7F5]">Record or Import</h3>
-              <p className="text-xs text-[#A8A8B3] leading-relaxed">
-                Capture screen, webcam &amp; mic locally or drop any existing MP4/WebM/MKV clip straight onto the canvas.
-              </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
+                <div className="text-xs font-mono text-[#8FA2F2]">01 · Capture</div>
+                <h3 className="text-sm font-semibold text-[#F7F7F5]">Record or Import</h3>
+                <p className="text-xs text-[#A8A8B3] leading-relaxed">
+                  Capture screen, webcam &amp; mic locally or drop any existing MP4/WebM/MKV clip straight onto the canvas.
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
+                <div className="text-xs font-mono text-[#A3B3F7]">02 · Refine</div>
+                <h3 className="text-sm font-semibold text-[#F7F7F5]">Polish in One Click</h3>
+                <p className="text-xs text-[#A8A8B3] leading-relaxed">
+                  Apply Magic Polish, Studio Look Recipes, spring auto-zooms, AI captions, and silence cuts effortlessly.
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
+                <div className="text-xs font-mono text-emerald-400">03 · Ship</div>
+                <h3 className="text-sm font-semibold text-[#F7F7F5]">Export Locally</h3>
+                <p className="text-xs text-[#A8A8B3] leading-relaxed">
+                  Stream local MP4 (up to 4K60, hardware dependent), fast GIFs, or high-res PNG stills directly to disk with zero watermarks.
+                </p>
+              </div>
             </div>
-            <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
-              <div className="text-xs font-mono text-[#A3B3F7]">02 · Refine</div>
-              <h3 className="text-sm font-semibold text-[#F7F7F5]">Polish in One Click</h3>
-              <p className="text-xs text-[#A8A8B3] leading-relaxed">
-                Apply Magic Polish, Studio Look Recipes, spring auto-zooms, AI captions, and silence cuts effortlessly.
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#0C0C0E] border border-[#242429] p-4 space-y-1.5">
-              <div className="text-xs font-mono text-emerald-400">03 · Ship</div>
-              <h3 className="text-sm font-semibold text-[#F7F7F5]">Export Locally</h3>
-              <p className="text-xs text-[#A8A8B3] leading-relaxed">
-                Stream local MP4 (up to 4K60, hardware dependent), fast GIFs, or high-res PNG stills directly to disk with zero watermarks.
-              </p>
-            </div>
-          </div>
-        </section>
+          </section>
 
-        {/* Honest Comparison Table */}
-        <ComparisonTable />
+          {/* Honest Comparison Table */}
+          <ComparisonTable />
 
-        {/* Tight Final CTA Band */}
-        <section className="rounded-2xl border border-[#596FC9]/30 bg-gradient-to-br from-[#596FC9]/12 via-[#111115] to-[#0C0C0E] p-6 sm:p-8 text-center space-y-4">
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-            Ready in 10 seconds. Zero sign-up.
-          </h2>
-          <p className="text-xs sm:text-sm text-zinc-300 max-w-xl mx-auto">
-            Open Framely on desktop Chrome, Edge, or Brave—or try the interactive sandbox right now with zero permissions needed.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-            {supportsDisplayCapture && (
+          {/* Tight Final CTA Band */}
+          <section className="rounded-2xl border border-[#596FC9]/30 bg-gradient-to-br from-[#596FC9]/12 via-[#111115] to-[#0C0C0E] p-6 sm:p-8 text-center space-y-4">
+            <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+              Ready in 10 seconds. Zero sign-up.
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-300 max-w-xl mx-auto">
+              Open Framely on desktop Chrome, Edge, or Brave—or try the interactive sandbox right now with zero permissions needed.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              {supportsDisplayCapture && (
+                <button
+                  type="button"
+                  aria-label="Open Studio Recorder"
+                  onClick={() => setView('recording-setup')}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-colors cursor-pointer motion-reduce:transition-none"
+                >
+                  <Video className="w-4 h-4" />
+                  <span>Start Recording</span>
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="Open Studio Recorder"
-                onClick={() => setView('recording-setup')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-colors cursor-pointer motion-reduce:transition-none"
+                aria-label="Launch Demo Studio"
+                onClick={() => void handleLaunchDemo()}
+                disabled={isGeneratingDemo}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-100 text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 motion-reduce:transition-none"
               >
-                <Video className="w-4 h-4" />
-                <span>Start Recording</span>
+                {isGeneratingDemo ? (
+                  <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <PlayCircle className="w-4 h-4 text-emerald-400" />
+                )}
+                <span>{isGeneratingDemo ? 'Building Demo...' : 'Try Interactive Demo'}</span>
               </button>
-            )}
-            <button
-              type="button"
-              aria-label="Launch Demo Studio"
-              onClick={() => void handleLaunchDemo()}
-              disabled={isGeneratingDemo}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-zinc-100 text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 motion-reduce:transition-none"
-            >
-              {isGeneratingDemo ? (
-                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
-              ) : (
-                <PlayCircle className="w-4 h-4 text-emerald-400" />
-              )}
-              <span>{isGeneratingDemo ? 'Building Demo...' : 'Try Interactive Demo'}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* Footer & Local Engine Diagnostics Trigger */}
-        <footer className="pt-5 border-t border-[#242429] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#A8A8B3]">
-          <div className="flex items-center gap-3">
-            <BrandSymbol size={18} variant="periwinkle" optical="favicon" />
-            <div className="space-y-0.5">
-              <div className="text-[#F7F7F5] font-medium">
-                framely.works · Built in public · 100% open-source &amp; client-side
-              </div>
-              <div>Zero cloud uploads · Zero watermarks · WebCodecs + IndexedDB</div>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={SUPPORT_CONFIG.githubRepoUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 hover:text-white text-[11px] transition-colors motion-reduce:transition-none"
-            >
-              GitHub
-            </a>
-            <a
-              href={SUPPORT_CONFIG.buyMeACoffeeUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-[11px] transition-colors motion-reduce:transition-none"
-            >
-              Buy Me a Coffee
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(SUPPORT_CONFIG.upiId).catch(() => {});
-                addToast(`UPI ID copied: ${SUPPORT_CONFIG.upiId}`, 'success');
-              }}
-              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 hover:text-white text-[11px] transition-colors cursor-pointer motion-reduce:transition-none"
-              title={`Copy UPI ID (${SUPPORT_CONFIG.upiId})`}
-            >
-              UPI
-            </button>
-            <a
-              href={buildGitHubIssueUrl('bug')}
-              target="_blank"
-              rel="noreferrer"
-              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors motion-reduce:transition-none"
-            >
-              Report Bug
-            </a>
-            <a
-              href={buildGitHubIssueUrl('feature')}
-              target="_blank"
-              rel="noreferrer"
-              className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors motion-reduce:transition-none"
-            >
-              Request Feature
-            </a>
-            <button
-              onClick={() => setDiagnosticsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 text-[11px] font-medium transition-colors cursor-pointer motion-reduce:transition-none"
-            >
-              <Activity className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Engine Status</span>
-            </button>
-          </div>
-        </footer>
+          </section>
+
+          {/* Footer & Local Engine Diagnostics Trigger */}
+          <footer className="pt-5 border-t border-[#242429] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#A8A8B3]">
+            <div className="flex items-center gap-3">
+              <BrandSymbol size={18} variant="periwinkle" optical="favicon" />
+              <div className="space-y-0.5">
+                <div className="text-[#F7F7F5] font-medium">
+                  framely.works · Built in public · 100% open-source &amp; client-side
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>Zero cloud uploads · Zero watermarks · WebCodecs + IndexedDB</span>
+                  <span
+                    data-testid="upload-audit-badge"
+                    className="inline-flex items-center gap-1 text-zinc-400"
+                    title="Live runtime counter verifying outgoing request payload bytes."
+                  >
+                    {isOnline ? (
+                      <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                    ) : (
+                      <WifiOff className="w-3 h-3 text-amber-400" />
+                    )}
+                    <span>
+                      {isOnline ? 'Offline Ready' : 'Offline Mode'} ·{' '}
+                      {formatAuditBytes(networkAudit.uploadedBytes)} Uploaded
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setExtensionModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 text-[11px] cursor-pointer transition-colors"
+              >
+                <Puzzle className="w-3.5 h-3.5 text-[#8FA2F2]" />
+                <span>Cursor Extension</span>
+              </button>
+              <a
+                href={SUPPORT_CONFIG.githubRepoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 hover:text-white text-[11px] transition-colors motion-reduce:transition-none"
+              >
+                GitHub
+              </a>
+              <a
+                href={SUPPORT_CONFIG.buyMeACoffeeUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-[11px] transition-colors motion-reduce:transition-none"
+              >
+                Buy Me a Coffee
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(SUPPORT_CONFIG.upiId).catch(() => {});
+                  addToast(`UPI ID copied: ${SUPPORT_CONFIG.upiId}`, 'success');
+                }}
+                className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 hover:text-white text-[11px] transition-colors cursor-pointer motion-reduce:transition-none"
+                title={`Copy UPI ID (${SUPPORT_CONFIG.upiId})`}
+              >
+                UPI
+              </button>
+              <a
+                href={buildGitHubIssueUrl('bug')}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors motion-reduce:transition-none"
+              >
+                Report Bug
+              </a>
+              <a
+                href={buildGitHubIssueUrl('feature')}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-[11px] transition-colors motion-reduce:transition-none"
+              >
+                Request Feature
+              </a>
+              <button
+                type="button"
+                onClick={() => setDiagnosticsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 text-[11px] font-medium transition-colors cursor-pointer motion-reduce:transition-none"
+              >
+                <Activity className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Engine Status</span>
+              </button>
+            </div>
+          </footer>
+        </div>
       </main>
 
       <DiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
