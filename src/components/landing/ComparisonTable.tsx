@@ -87,11 +87,11 @@ export function ComparisonTable() {
               </th>
               <th
                 scope="col"
-                className="py-3.5 px-4 font-semibold text-white bg-indigo-500/10 border-x border-indigo-500/25 w-[30%]"
+                className="py-3.5 px-4 font-semibold text-white bg-[#596FC9]/12 border-x border-[#596FC9]/30 w-[30%]"
               >
                 <div className="flex items-center gap-2">
                   <span>Framely</span>
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-mono text-indigo-200">
+                  <span className="px-2 py-0.5 rounded-full bg-[#596FC9]/20 border border-[#596FC9]/35 text-[10px] font-mono text-[#DCE3FC]">
                     framely.works
                   </span>
                 </div>

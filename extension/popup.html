@@ -8,24 +8,30 @@
         width: 280px;
         margin: 0;
         padding: 14px;
-        background: #09090b;
-        color: #f4f4f5;
+        background: #0c0c0e;
+        color: #f7f7f5;
         font-family: -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 6px;
       }
       .title {
         font-size: 13px;
         font-weight: 600;
-        margin-bottom: 4px;
+        color: #f7f7f5;
       }
       .sub {
         font-size: 11px;
-        color: #a1a1aa;
+        color: #a8a8b3;
         margin-bottom: 12px;
-        line-height: 1.4;
+        line-height: 1.45;
       }
       .stats {
-        background: #18181b;
-        border: 1px solid #27272a;
+        background: #16161a;
+        border: 1px solid #242429;
         border-radius: 10px;
         padding: 10px;
         font-size: 11px;
@@ -44,21 +50,32 @@
         margin-bottom: 6px;
       }
       .primary {
-        background: #6366f1;
+        background: #596fc9;
         color: #ffffff;
+      }
+      .primary:hover {
+        background: #6b80d6;
       }
       .danger {
         background: #e11d48;
         color: #ffffff;
       }
       .secondary {
-        background: #27272a;
-        color: #e4e4e7;
+        background: #242429;
+        color: #f7f7f5;
       }
     </style>
   </head>
   <body>
-    <div class="title">Framely Cursor Companion</div>
+    <div class="header">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="20" height="20" fill="none" aria-hidden="true">
+        <rect width="1024" height="1024" rx="224" fill="#596FC9" />
+        <g transform="translate(65.80, 65.80) scale(0.87149)">
+          <path d="M 194 136 L 594.69 136 L 236 888 L 194 888 Z M 667.81 136 L 758.39 136 C 804.36 136 830 161.64 830 207.61 L 830 287.66 A 4 4 0 0 1 826 291.66 L 621.56 291.66 L 621.56 429.28 L 775.12 429.28 A 4 4 0 0 1 779.12 433.28 L 779.12 567.41 A 4 4 0 0 1 775.12 571.41 L 621.56 571.41 L 621.56 888 L 309.12 888 Z" fill="#FFFFFF" />
+        </g>
+      </svg>
+      <div class="title">Framely Cursor Companion</div>
+    </div>
     <div class="sub">
       Captures 60Hz cursor moves, clicks &amp; shortcuts locally. Auto-syncs with Framely.
     </div>

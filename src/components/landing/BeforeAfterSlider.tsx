@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { MoveHorizontal, Sparkles } from 'lucide-react';
+import { MoveHorizontal } from 'lucide-react';
+import { BrandSymbol } from '../brand';
 
 export function BeforeAfterSlider() {
   const [splitPct, setSplitPct] = useState(52);
@@ -113,17 +114,17 @@ export function BeforeAfterSlider() {
             {/* Zoomed UI Card Inside */}
             <div className="flex-1 bg-slate-950 p-3 relative flex flex-col justify-between">
               <div className="grid grid-cols-3 gap-2">
-                <div className="col-span-2 rounded-lg bg-zinc-900/90 border border-indigo-500/35 p-2.5 shadow-lg">
-                  <div className="text-[9px] text-indigo-300 font-semibold">CONVERSION LIFT</div>
+                <div className="col-span-2 rounded-lg bg-zinc-900/90 border border-[#596FC9]/40 p-2.5 shadow-lg">
+                  <div className="text-[9px] text-[#8FA2F2] font-semibold">CONVERSION LIFT</div>
                   <div className="text-lg font-bold text-white leading-tight mt-0.5">+142%</div>
                   <div className="mt-1.5 h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
-                    <div className="h-full w-4/5 bg-gradient-to-r from-indigo-500 to-violet-400 rounded-full" />
+                    <div className="h-full w-4/5 bg-[#596FC9] rounded-full" />
                   </div>
                 </div>
-                <div className="rounded-lg bg-indigo-500/20 border border-indigo-400/40 p-2 flex flex-col justify-center items-center relative">
-                  <span className="text-[9px] font-semibold text-indigo-100">Deploy</span>
+                <div className="rounded-lg bg-[#596FC9]/20 border border-[#596FC9]/45 p-2 flex flex-col justify-center items-center relative">
+                  <span className="text-[9px] font-semibold text-[#DCE3FC]">Deploy</span>
                   {/* Ripple + Smooth Cursor */}
-                  <span className="absolute -bottom-1.5 -right-1 w-6 h-6 rounded-full border-2 border-indigo-400/80 animate-ping" />
+                  <span className="absolute -bottom-1.5 -right-1 w-6 h-6 rounded-full border-2 border-[#8FA2F2]/80 animate-ping" />
                   <svg
                     viewBox="0 0 18 24"
                     className="w-3.5 h-4.5 absolute -bottom-2.5 right-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]"
@@ -140,13 +141,13 @@ export function BeforeAfterSlider() {
 
               {/* Creator Pop Caption Overlay */}
               <div className="self-center px-2.5 py-0.5 rounded-full bg-zinc-950/85 border border-white/15 text-[10px] font-bold tracking-tight text-white shadow-lg">
-                Ship <span className="text-indigo-400">60fps</span> demos in seconds
+                Ship <span className="text-[#8FA2F2]">60fps</span> demos in seconds
               </div>
             </div>
           </div>
 
-          <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-[10px] font-semibold text-indigo-100 backdrop-blur-sm">
-            <Sparkles className="w-2.5 h-2.5" />
+          <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#0C0C0E]/85 border border-[#596FC9]/45 text-[10px] font-semibold text-[#DCE3FC] backdrop-blur-sm">
+            <BrandSymbol size={10} variant="periwinkle" optical="favicon" />
             Framely Output
           </span>
         </div>

@@ -3,6 +3,11 @@
   "name": "Framely — Cursor Companion",
   "version": "2.0.1",
   "description": "Captures 60Hz cursor telemetry, clicks, cursor icons, and keyboard shortcuts across any tab for Framely — 100% locally with zero servers.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": ["activeTab", "scripting", "storage", "tabs"],
   "host_permissions": ["<all_urls>"],
   "externally_connectable": {
@@ -28,6 +33,10 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Framely Cursor Companion"
+    "default_title": "Framely Cursor Companion",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png"
+    }
   }
 }

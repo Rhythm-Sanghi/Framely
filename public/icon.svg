@@ -1,13 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <title>Framely</title>
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#6366f1"/>
-      <stop offset="100%" stop-color="#9333ea"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="120" fill="url(#g)"/>
-  <rect x="112" y="144" width="288" height="192" rx="36" fill="none" stroke="#ffffff" stroke-width="28"/>
-  <circle cx="256" cy="240" r="38" fill="#ffffff"/>
-  <path d="M192 384h128" stroke="#ffffff" stroke-width="28" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none"><title>Framely</title><rect width="1024" height="1024" rx="224" fill="#596FC9"/><g transform="translate(65.80, 65.80) scale(0.87149)"><path d="M 194 136 L 594.69 136 L 236 888 L 194 888 Z M 667.81 136 L 758.39 136 C 804.36 136 830 161.64 830 207.61 L 830 287.66 A 4 4 0 0 1 826 291.66 L 621.56 291.66 L 621.56 429.28 L 775.12 429.28 A 4 4 0 0 1 779.12 433.28 L 779.12 567.41 A 4 4 0 0 1 775.12 571.41 L 621.56 571.41 L 621.56 888 L 309.12 888 Z" fill="#FFFFFF"/></g></svg>

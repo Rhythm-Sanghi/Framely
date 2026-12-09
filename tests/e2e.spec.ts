@@ -961,9 +961,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await page.mouse.click(box.x + Math.min(180, box.width * 0.3), box.y + box.height / 2);
     }
     await page.keyboard.press('Control+s');
+    await expect(page.getByText('Saved project locally')).toBeVisible();
     await expect(page.getByText('Clip 2', { exact: true })).toHaveCount(0);
 
-    // Add a chapter ('m'), verify it is present, then Undo (Ctrl+Z) and immediately reload
+    // Add a chapter ('m'), verify it is present, then Undo (Ctrl+Z) and confirm Back flushes IDB before reload
     await page.keyboard.press('m');
     await page.getByRole('button', { name: 'Mask' }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
@@ -972,14 +973,38 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.keyboard.press('Control+z');
     await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
 
-    // Immediate Back + reload (testing unload/back flush of undone state!)
+    // Click Back to Projects (waits for IDB flush -> Landing transition), reload repeatedly & verify undone state
     await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
     await page.reload();
     await page.getByText('Interactive SaaS Demo').first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Mask' }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
+
+    // Multi-project & explicit Ctrl+S + repeated reload persistence check
+    await page.keyboard.press('m');
+    await expect(page.locator('input[value="Section 1"]')).toBeVisible();
+    await page.keyboard.press('Control+s');
+    await expect(page.getByText('Saved locally')).toBeVisible();
+
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await page.getByRole('button', { name: /Try Interactive Demo/i }).click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await page.getByTitle('Back to Projects').click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await expect(page.getByText('Interactive SaaS Demo')).toHaveCount(2);
+
+    await page.reload();
+    await page.reload();
+    await expect(page.getByText('Interactive SaaS Demo')).toHaveCount(2);
+    await page.getByText('Interactive SaaS Demo').nth(1).click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Retention & Chapters' }).click();
+    await expect(page.locator('input[value="Section 1"]')).toBeVisible();
 
     guards.assertClean();
   });
@@ -1899,6 +1924,67 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const ciYml = await fs.readFile(path.resolve('.github', 'workflows', 'ci.yml'), 'utf8');
     expect(ciYml).toContain('npm run typecheck');
     expect(ciYml).toContain('npm run test:e2e');
+
+    guards.assertClean();
+  });
+
+  test('Test 33: B03-R3.1 brand assets, SVG favicon, maskable PWA manifest, and responsive overflow', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+
+    // 1. Canonical SVG icon uses B03-R3.1 Periwinkle without legacy linearGradient
+    const iconSvgRes = await page.request.get('/icon.svg');
+    expect(iconSvgRes.status()).toBe(200);
+    const iconSvg = await iconSvgRes.text();
+    expect(iconSvg).toContain('#596FC9');
+    expect(iconSvg).not.toContain('linearGradient');
+
+    // 2. Manifest defines #0C0C0E theme and split any/maskable icons
+    const manifestRes = await page.request.get('/manifest.webmanifest');
+    expect(manifestRes.status()).toBe(200);
+    const manifest = await manifestRes.json();
+    expect(manifest.theme_color).toBe('#0C0C0E');
+    expect(manifest.background_color).toBe('#0C0C0E');
+    expect(manifest.icons.some((i: { purpose?: string }) => i.purpose === 'any')).toBe(true);
+    expect(manifest.icons.some((i: { purpose?: string }) => i.purpose === 'maskable')).toBe(true);
+
+    // 3. ICO, Apple Touch Icon, and maskable PNGs return HTTP 200; extension ZIP contains icons
+    for (const p of [
+      '/favicon.ico',
+      '/apple-touch-icon.png',
+      '/icon-maskable-192.png',
+      '/icon-maskable-512.png',
+    ]) {
+      const res = await page.request.get(p);
+      expect(res.status(), p).toBe(200);
+      expect((await res.body()).byteLength).toBeGreaterThan(500);
+    }
+
+    const extZip = await page.request.get('/downloads/cursor-companion-extension.zip');
+    expect(extZip.status()).toBe(200);
+    const extZipText = (await extZip.body()).toString('latin1');
+    expect(extZipText).toContain('icons/icon-16.png');
+    expect(extZipText).toContain('icons/icon-128.png');
+
+    // 4. Responsive layout checks & zero broken images across desktop, tablet, and mobile viewports
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto('/');
+      await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1
+      );
+      expect(overflow, `horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      const brokenImgs = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('img')).filter((img) => !img.complete || img.naturalWidth === 0).length
+      );
+      expect(brokenImgs).toBe(0);
+    }
 
     guards.assertClean();
   });

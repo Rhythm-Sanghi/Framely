@@ -166,6 +166,7 @@ export type ProjectStore = EditableProjectState & UIAndPlaybackState & ProjectAc
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingProjectToSave: Project | null = null;
 let lastScheduledProject: Project | null = null;
+let lastPersistedProject: Project | null = null;
 let suppressAutoPersistProject: Project | null = null;
 let activeSavePromise: Promise<boolean> | null = null;
 
@@ -181,6 +182,7 @@ async function persistProjectNow(project: Project): Promise<boolean> {
   const run = (async () => {
     try {
       await saveProject(project);
+      lastPersistedProject = project;
       if (pendingProjectToSave && pendingProjectToSave !== project) {
         return true;
       }
@@ -332,6 +334,7 @@ export const useProjectStore = create<ProjectStore>()(
         }
         pendingProjectToSave = null;
         lastScheduledProject = project;
+        lastPersistedProject = project;
         suppressAutoPersistProject = project;
         set({
           project,
@@ -354,17 +357,17 @@ export const useProjectStore = create<ProjectStore>()(
           clearTimeout(saveDebounceTimer);
           saveDebounceTimer = null;
         }
-        if (activeSavePromise) {
+        while (activeSavePromise) {
           await activeSavePromise;
         }
         const current = pendingProjectToSave || get().project;
         if (!current) return true;
         if (
-          pendingProjectToSave === current ||
-          get().saveStatus === 'saving' ||
-          get().saveStatus === 'error'
+          !pendingProjectToSave &&
+          current === lastPersistedProject &&
+          get().saveStatus === 'saved'
         ) {
-          return persistProjectNow(current);
+          return true;
         }
         return persistProjectNow(current);
       },
