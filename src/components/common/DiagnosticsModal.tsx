@@ -3,6 +3,7 @@ import { Activity, Bug, CheckCircle2, Copy, Lightbulb, X, XCircle } from 'lucide
 import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
 import { getStorageEstimate } from '../../db/database';
+import { getAiModelCacheSummary } from '../../engine/storage/aiModelCache';
 import { formatAuditBytes, getNetworkAuditSnapshot } from '../../engine/storage/networkAudit';
 import { useProjectStore } from '../../store/useProjectStore';
 
@@ -61,7 +62,7 @@ export function DiagnosticsModal({
         typeof navigator !== 'undefined' &&
         Boolean(navigator.storage && 'getDirectory' in navigator.storage);
 
-      const est = await getStorageEstimate();
+      const [est, aiCache] = await Promise.all([getStorageEstimate(), getAiModelCacheSummary()]);
       const usedMb = (est.usageBytes / (1024 * 1024)).toFixed(1);
       const quotaGb = est.quotaBytes ? (est.quotaBytes / (1024 * 1024 * 1024)).toFixed(1) : 'n/a';
 
@@ -83,6 +84,13 @@ export function DiagnosticsModal({
           label: 'WebGPU (Whisper AI Transcription)',
           ok: hasWebGpu,
           detail: hasWebGpu ? 'GPU Adapter Active' : 'Using Single-Thread WASM',
+        },
+        {
+          label: 'Optional AI Model Cache',
+          ok: aiCache.hasCacheApi,
+          detail: aiCache.whisperCached
+            ? `${aiCache.entryCount} cached files (offline ready)`
+            : 'Not downloaded (on-demand only)',
         },
         {
           label: 'WebGL2 (3D Perspective Tilt)',

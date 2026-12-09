@@ -154,6 +154,15 @@ export async function exportFramelyArchive(
  * Imports a `.framely` store-mode ZIP archive back into IndexedDB and returns the hydrated Project.
  */
 export async function importFramelyArchive(file: File): Promise<Project> {
+  const MAX_ARCHIVE_BYTES = 1536 * 1024 * 1024; // 1.5 GB memory-safe store archive ceiling
+  const MAX_ENTRY_BYTES = 768 * 1024 * 1024;
+  if (file.size < 22) {
+    throw new Error('Corrupted .framely archive: file is empty or truncated.');
+  }
+  if (file.size > MAX_ARCHIVE_BYTES) {
+    throw new Error('Archive exceeds 1.5 GB browser import limit.');
+  }
+
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
   const view = new DataView(buf);
@@ -197,10 +206,16 @@ export async function importFramelyArchive(file: File): Promise<Project> {
     const extraLen = view.getUint16(pos + 28, true);
     const nameStart = pos + 30;
     const dataStart = nameStart + nameLen + extraLen;
-    const dataEnd = dataStart + compSize;
-    if (compSize !== uncompSize || dataEnd > bytes.length) {
+    if (
+      compSize > MAX_ENTRY_BYTES ||
+      uncompSize > MAX_ENTRY_BYTES ||
+      compSize !== uncompSize ||
+      dataStart > bytes.length ||
+      compSize > bytes.length - dataStart
+    ) {
       throw new Error('Corrupted .framely archive.');
     }
+    const dataEnd = dataStart + compSize;
 
     const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
     if (name.includes('..') || name.includes('\\') || name.startsWith('/')) {

@@ -68,6 +68,25 @@ npm run test:e2e
 
 ---
 
+## Documentation & Resources
+
+- [Getting Started Guide](./docs/GETTING_STARTED.md)
+- [Frequently Asked Questions](./docs/FAQ.md)
+- [Browser Compatibility & Known Limitations](./docs/COMPATIBILITY.md)
+- [Privacy & Zero-Upload Architecture](./docs/PRIVACY.md)
+- [Changelog](./CHANGELOG.md)
+
+---
+
+## Voluntary Support
+
+Framely is 100% free and open-source with zero subscriptions, accounts, or watermarks. If it makes your work better, voluntary contributions help fund ongoing maintenance:
+
+- **Buy Me a Coffee:** [buymeacoffee.com/framely](https://buymeacoffee.com/framely)
+- **UPI (India):** `rhythmsanghi06@pingpay` (`RHYTHM SANGHI`, QR code available in-app via **Support Framely** or [`public/upi-qr.png`](./public/upi-qr.png))
+
+---
+
 ## License & Brand Attribution
 
 - Application source code and custom Framely B03-R3.1 SVG brand geometry are released under the [MIT License](./LICENSE).

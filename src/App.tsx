@@ -9,6 +9,7 @@ import { ToastContainer } from './components/common/ToastContainer';
 import { PwaUpdateToast } from './components/common/PwaUpdateToast';
 import { ShortcutsModal } from './components/common/ShortcutsModal';
 import { ExtensionModal } from './components/common/ExtensionModal';
+import { SupportModal } from './components/common/SupportModal';
 import { LandingPage } from './components/landing/LandingPage';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
@@ -32,6 +33,13 @@ const ThumbnailStudioModal = lazy(() =>
     default: m.ThumbnailStudioModal,
   }))
 );
+const DesignSystemPage = import.meta.env.DEV
+  ? lazy(() =>
+      import('./components/dev/DesignSystemPage').then((m) => ({
+        default: m.DesignSystemPage,
+      }))
+    )
+  : null;
 
 function StudioFallback() {
   return (
@@ -42,6 +50,11 @@ function StudioFallback() {
 }
 
 export function App() {
+  const isDevDesignSystem =
+    import.meta.env.DEV &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).has('design-system');
+
   const view = useProjectStore((s) => s.view);
   const isCommandPaletteOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const isThumbnailModalOpen = useProjectStore((s) => s.isThumbnailModalOpen);
@@ -79,8 +92,16 @@ export function App() {
     return () => window.removeEventListener('hashchange', applyHashPreset);
   }, []);
 
+  if (isDevDesignSystem && DesignSystemPage) {
+    return (
+      <Suspense fallback={<StudioFallback />}>
+        <DesignSystemPage />
+      </Suspense>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
       {view === 'landing' && <LandingPage />}
       <Suspense fallback={<StudioFallback />}>
         {(view === 'recording-setup' || view === 'recording') && <RecordingStudio />}
@@ -93,6 +114,7 @@ export function App() {
       </Suspense>
       <ShortcutsModal />
       <ExtensionModal />
+      <SupportModal />
       {view === 'editor' && isCommandPaletteOpen && (
         <Suspense fallback={null}>
           <CommandPalette />

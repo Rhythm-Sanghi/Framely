@@ -80,7 +80,7 @@ export function ExtensionModal() {
           <div className="flex items-center gap-2">
             <Puzzle className="w-4 h-4 text-[#8FA2F2]" />
             <h2 id="extension-modal-title" className="text-sm font-semibold text-zinc-100">
-              Cursor Companions
+              Cursor tracking extension
             </h2>
           </div>
           <button
@@ -124,15 +124,17 @@ export function ExtensionModal() {
           {tab === 'extension' ? (
             <>
               <p className="text-zinc-400">
-                Best for recording <strong>browser tabs &amp; SaaS web apps</strong>. Captures 60Hz
-                cursor moves, clicks, shortcuts, plus <code className="text-zinc-200">Alt+D</code>{' '}
-                draw &amp; <code className="text-zinc-200">Alt+L</code> laser pointer.
+                Optional companion for supported desktop browsers when recording{' '}
+                <strong>browser tabs &amp; SaaS web apps</strong>. Captures 60Hz cursor moves,
+                clicks, shortcuts, plus <code className="text-zinc-200">Alt+D</code> draw &amp;{' '}
+                <code className="text-zinc-200">Alt+L</code> laser pointer. Operating-system capture
+                outside the browser remains desktop-companion dependent.
               </p>
 
               <a
                 href="/downloads/cursor-companion-extension.zip"
                 download="cursor-companion-extension.zip"
-                className="w-full py-2.5 px-4 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#596FC9]/20 transition-colors"
+                className="w-full py-2.5 px-4 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#596FC9]/20 transition-colors"
               >
                 <Download className="w-4 h-4" />
                 Download Companion Extension (.zip)

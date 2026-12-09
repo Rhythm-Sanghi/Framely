@@ -444,21 +444,26 @@ export function TimelineDock() {
   }
 
   return (
-    <section className="h-full border-t border-[#27272A] bg-[#121215] flex flex-col shrink-0 select-none">
+    <section
+      aria-label="Multi-track timeline"
+      className="h-full border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-col shrink-0 select-none"
+    >
       {/* Timeline Toolbar */}
-      <div className="h-10 border-b border-[#27272A] px-3 sm:px-4 flex items-center justify-between gap-2 bg-[#18181B]">
+      <div className="h-10 border-b border-[var(--border-subtle)] px-3 sm:px-4 flex items-center justify-between gap-2 bg-[var(--bg-panel)]">
         <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={() => splitClipAt(currentTimeMs)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] transition-colors cursor-pointer"
             title="Split clip at playhead (S)"
           >
-            <Scissors className="w-3.5 h-3.5 text-zinc-400" />
+            <Scissors className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <span>Split</span>
-            <kbd className="hidden lg:inline text-[10px] text-zinc-500 font-mono">S</kbd>
+            <kbd className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">S</kbd>
           </button>
 
           <button
+            type="button"
             onClick={() =>
               addZoomSegment({
                 startTimeMs: currentTimeMs,
@@ -469,39 +474,42 @@ export function TimelineDock() {
                 preset: 'snappy',
               })
             }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] transition-colors cursor-pointer"
             title="Add zoom keyframe (Z)"
           >
-            <ZoomIn className="w-3.5 h-3.5 text-indigo-400" />
+            <ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" />
             <span>Zoom</span>
-            <kbd className="hidden lg:inline text-[10px] text-zinc-500 font-mono">Z</kbd>
+            <kbd className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">Z</kbd>
           </button>
 
           <button
+            type="button"
             data-testid="insert-freeze-frame-btn"
             onClick={() => {
               insertFreezeFrameAt(currentTimeMs, 2000);
               addToast('Inserted 2s Freeze Frame at playhead', 'success');
             }}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] transition-colors cursor-pointer"
             title="Insert 2s Freeze Frame at playhead (F)"
           >
-            <Snowflake className="w-3.5 h-3.5 text-amber-300" />
+            <Snowflake className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
             <span>Freeze</span>
-            <kbd className="hidden lg:inline text-[10px] text-zinc-500 font-mono">F</kbd>
+            <kbd className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">F</kbd>
           </button>
 
           <button
+            type="button"
             onClick={() => addChapter(currentTimeMs)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] transition-colors cursor-pointer"
             title="Add chapter marker at playhead (M) — Hold Alt while dragging to bypass snap"
           >
-            <Flag className="w-3.5 h-3.5 text-emerald-400" />
+            <Flag className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
             <span>Chapter</span>
-            <kbd className="hidden lg:inline text-[10px] text-zinc-500 font-mono">M</kbd>
+            <kbd className="hidden lg:inline text-[11px] text-[var(--text-muted)] font-mono">M</kbd>
           </button>
 
           <button
+            type="button"
             onClick={() => {
               if (selectedZoomId) {
                 deleteZoomSegment(selectedZoomId);
@@ -519,22 +527,24 @@ export function TimelineDock() {
               !selectedAnnotationId &&
               project.clips.length <= 1
             }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs text-zinc-300 disabled:opacity-40 transition-colors cursor-pointer"
+            aria-label="Delete selected timeline item"
+            className="inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs text-[var(--status-error-text)] disabled:opacity-35 transition-colors cursor-pointer"
             title="Delete selected item (Backspace)"
           >
-            <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+            <Trash2 className="w-3.5 h-3.5" />
           </button>
 
           {/* Clip Speed & Transition Selector */}
           {selectedClip && (
-            <div className="flex items-center gap-1.5 ml-1 pl-2 border-l border-zinc-800">
-              <Gauge className="w-3.5 h-3.5 text-zinc-400" />
+            <div className="flex items-center gap-1.5 ml-1 pl-2 border-l border-[var(--divider-subtle)]">
+              <Gauge className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <select
+                aria-label="Clip playback speed"
                 value={selectedClip.speed}
                 onChange={(e) =>
                   setClipSpeed(selectedClip.id, parseFloat(e.target.value) as PlaybackSpeed)
                 }
-                className="rounded-md bg-zinc-900 border border-[#27272A] px-1.5 py-0.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                className="h-7 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer tabular-nums"
                 title="Playback speed for selected clip"
               >
                 {SPEEDS.map((sp) => (
@@ -544,11 +554,12 @@ export function TimelineDock() {
                 ))}
               </select>
               <select
+                aria-label="Clip transition"
                 value={selectedClip.transition ?? 'cut'}
                 onChange={(e) =>
                   setClipTransition(selectedClip.id, e.target.value as ClipTransition)
                 }
-                className="rounded-md bg-zinc-900 border border-[#27272A] px-1.5 py-0.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500 cursor-pointer"
+                className="h-7 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] px-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--action-primary)] cursor-pointer"
                 title="Clip entrance transition"
               >
                 <option value="cut">Cut</option>
@@ -562,47 +573,51 @@ export function TimelineDock() {
         {/* Smart Assistants & Timeline Zoom */}
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => void handleDetectSilences()}
             disabled={isDetectingSilence}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-xs text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             {isDetectingSilence ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--status-warning-text)]" />
             ) : (
-              <AudioLines className="w-3.5 h-3.5 text-amber-400" />
+              <AudioLines className="w-3.5 h-3.5 text-[var(--status-warning-text)]" />
             )}
-            Auto-Detect Silence
+            <span>Auto-Detect Silence</span>
           </button>
 
           {detectedSilences.length > 0 && (
             <button
+              type="button"
               onClick={() => {
                 removeSilenceRegions(detectedSilences);
                 addToast('Silent segments removed cleanly!', 'success');
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs text-rose-200 font-medium transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--status-error)]/18 hover:bg-[var(--status-error)]/28 border border-[var(--status-error)]/45 text-xs text-[var(--status-error-text)] font-medium transition-colors cursor-pointer"
             >
               Remove All Silences ({detectedSilences.length})
             </button>
           )}
 
           <button
+            type="button"
             onClick={() => void handleSuggestZooms()}
             disabled={isScanningMotion}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-xs text-indigo-300 font-medium transition-colors cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--action-primary)]/15 hover:bg-[var(--action-primary)]/25 border border-[var(--action-primary)]/40 text-xs text-[var(--text-accent)] font-medium transition-colors cursor-pointer disabled:opacity-60"
           >
             {isScanningMotion ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Wand2 className="w-3.5 h-3.5" />
             )}
-            {isScanningMotion ? `Scanning ${motionPct}%` : 'Suggest Zooms'}
+            <span>{isScanningMotion ? `Scanning ${motionPct}%` : 'Suggest Zooms'}</span>
           </button>
 
-          <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-zinc-800">
-            <Sparkles className="w-3 h-3 text-zinc-500" />
+          <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-[var(--divider-subtle)]">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--text-muted)]" />
             <input
               type="range"
+              aria-label="Timeline horizontal zoom"
               min={25}
               max={240}
               value={timelineZoom}
@@ -617,18 +632,26 @@ export function TimelineDock() {
       {/* Scrollable Multi-Track Canvas */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Track Labels */}
-        <div className="w-24 shrink-0 border-r border-[#27272A] bg-[#151518] flex flex-col text-[11px] font-medium text-zinc-400">
-          <div className="h-6 border-b border-[#27272A] px-2.5 flex items-center text-[10px] text-zinc-500 uppercase">
+        <div className="w-24 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col text-[11px] font-medium text-[var(--text-secondary)]">
+          <div className="h-6 border-b border-[var(--border-subtle)] px-2.5 flex items-center text-[11px] text-[var(--text-muted)]">
             Time
           </div>
-          <div className="h-14 border-b border-zinc-800/60 px-2.5 flex items-center">Video</div>
-          <div className="h-12 border-b border-zinc-800/60 px-2.5 flex items-center justify-between">
-            <span>Audio</span>
-            {project.audioConfig.muted && <VolumeX className="w-3 h-3 text-zinc-500" />}
+          <div className="h-14 border-b border-[var(--border-subtle)]/70 px-2.5 flex items-center">
+            Video
           </div>
-          <div className="h-10 border-b border-zinc-800/60 px-2.5 flex items-center text-indigo-300">Zoom</div>
-          <div className="h-9 border-b border-zinc-800/60 px-2.5 flex items-center text-emerald-300">Layout</div>
-          <div className="flex-1 px-2.5 flex items-center text-amber-300">Overlays</div>
+          <div className="h-12 border-b border-[var(--border-subtle)]/70 px-2.5 flex items-center justify-between">
+            <span>Audio</span>
+            {project.audioConfig.muted && <VolumeX className="w-3 h-3 text-[var(--text-muted)]" />}
+          </div>
+          <div className="h-10 border-b border-[var(--border-subtle)]/70 px-2.5 flex items-center text-[var(--text-accent)]">
+            Zoom
+          </div>
+          <div className="h-9 border-b border-[var(--border-subtle)]/70 px-2.5 flex items-center text-[var(--status-success-text)]">
+            Layout
+          </div>
+          <div className="flex-1 px-2.5 flex items-center text-[var(--status-warning-text)]">
+            Overlays
+          </div>
         </div>
 
         {/* Tracks Area */}
@@ -835,7 +858,7 @@ export function TimelineDock() {
             {/* Track 3: Zoom Keyframes */}
             <div
               onPointerDown={handleScrubPointer}
-              className="h-10 border-b border-zinc-800/60 relative bg-zinc-950/20 flex items-center"
+              className="h-10 border-b border-[var(--border-subtle)]/70 relative bg-[var(--bg-canvas)]/40 flex items-center"
             >
               {project.zoomSegments.map((zoom) => {
                 const leftPx = zoom.startTimeMs * pxPerMs;
@@ -847,10 +870,10 @@ export function TimelineDock() {
                     key={zoom.id}
                     onPointerDown={(e) => startZoomDrag(e, zoom.id, 'move')}
                     style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
-                    className={`absolute top-1.5 bottom-1.5 rounded-full border flex items-center justify-center px-3 cursor-grab active:cursor-grabbing transition-colors ${
+                    className={`absolute top-1.5 bottom-1.5 rounded-[var(--radius-sm)] border flex items-center justify-center px-3 cursor-grab active:cursor-grabbing transition-colors ${
                       isSelected
-                        ? 'bg-indigo-500 text-white border-white shadow-lg shadow-indigo-500/30'
-                        : 'bg-indigo-500/25 text-indigo-200 border-indigo-500/50 hover:bg-indigo-500/35'
+                        ? 'bg-[var(--action-primary)] text-white border-[var(--brand-porcelain)]'
+                        : 'bg-[var(--action-primary)]/20 text-[var(--text-primary)] border-[var(--action-primary)]/50 hover:bg-[var(--action-primary)]/30'
                     }`}
                   >
                     <div

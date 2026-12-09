@@ -67,6 +67,9 @@ interface UIAndPlaybackState {
   isExtensionModalOpen: boolean;
   isCommandPaletteOpen: boolean;
   isThumbnailModalOpen: boolean;
+  isSupportModalOpen: boolean;
+  isWalkthroughOpen: boolean;
+  previewQuality: 'auto' | '720p' | '480p';
   isCroppingSource: boolean;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt: number | null;
@@ -107,6 +110,9 @@ interface ProjectActions {
   setExtensionModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setThumbnailModalOpen: (open: boolean) => void;
+  setSupportModalOpen: (open: boolean) => void;
+  setWalkthroughOpen: (open: boolean) => void;
+  setPreviewQuality: (quality: 'auto' | '720p' | '480p') => void;
   setIsCroppingSource: (active: boolean) => void;
   addToast: (message: string, type?: ToastMessage['type']) => void;
   removeToast: (id: string) => void;
@@ -169,6 +175,7 @@ let lastScheduledProject: Project | null = null;
 let lastPersistedProject: Project | null = null;
 let suppressAutoPersistProject: Project | null = null;
 let activeSavePromise: Promise<boolean> | null = null;
+let persistSeq = 0;
 
 export function hasPendingProjectSave(): boolean {
   const status = useProjectStore.getState().saveStatus;
@@ -176,8 +183,11 @@ export function hasPendingProjectSave(): boolean {
 }
 
 async function persistProjectNow(project: Project): Promise<boolean> {
+  const seq = persistSeq;
   pendingProjectToSave = null;
-  useProjectStore.setState({ saveStatus: 'saving' });
+  if (useProjectStore.getState().saveStatus !== 'saving') {
+    useProjectStore.setState({ saveStatus: 'saving' });
+  }
 
   const run = (async () => {
     try {
@@ -186,7 +196,9 @@ async function persistProjectNow(project: Project): Promise<boolean> {
       if (pendingProjectToSave && pendingProjectToSave !== project) {
         return true;
       }
-      useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
+      if (seq === persistSeq) {
+        useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
+      }
       return true;
     } catch {
       useProjectStore.setState({ saveStatus: 'error' });
@@ -205,11 +217,12 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 
 function schedulePersist(project: Project | null) {
   if (!project) return;
+  persistSeq += 1;
   lastScheduledProject = project;
   pendingProjectToSave = project;
-  queueMicrotask(() => {
+  if (useProjectStore.getState().saveStatus !== 'saving') {
     useProjectStore.setState({ saveStatus: 'saving' });
-  });
+  }
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = setTimeout(() => {
     saveDebounceTimer = null;
@@ -319,6 +332,9 @@ export const useProjectStore = create<ProjectStore>()(
       isExtensionModalOpen: false,
       isCommandPaletteOpen: false,
       isThumbnailModalOpen: false,
+      isSupportModalOpen: false,
+      isWalkthroughOpen: false,
+      previewQuality: 'auto',
       isCroppingSource: false,
       saveStatus: 'saved',
       lastSavedAt: null,
@@ -369,7 +385,12 @@ export const useProjectStore = create<ProjectStore>()(
         ) {
           return true;
         }
-        return persistProjectNow(current);
+        let ok = await persistProjectNow(current);
+        while (pendingProjectToSave) {
+          const next = pendingProjectToSave;
+          ok = await persistProjectNow(next);
+        }
+        return ok;
       },
 
       replaceProjectAtomic: (nextProject) =>
@@ -590,6 +611,9 @@ export const useProjectStore = create<ProjectStore>()(
       setExtensionModalOpen: (isExtensionModalOpen) => set({ isExtensionModalOpen }),
       setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
       setThumbnailModalOpen: (isThumbnailModalOpen) => set({ isThumbnailModalOpen }),
+      setSupportModalOpen: (isSupportModalOpen) => set({ isSupportModalOpen }),
+      setWalkthroughOpen: (isWalkthroughOpen) => set({ isWalkthroughOpen }),
+      setPreviewQuality: (previewQuality) => set({ previewQuality }),
       setIsCroppingSource: (isCroppingSource) => set({ isCroppingSource }),
 
       addToast: (message, type = 'info') => {

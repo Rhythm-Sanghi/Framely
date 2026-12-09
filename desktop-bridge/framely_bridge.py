@@ -40,8 +40,10 @@ def is_allowed_origin(origin: Optional[str]) -> bool:
     if scheme == "https" and (
         host == "framely.works"
         or host == "www.framely.works"
-        or host.endswith(".pages.dev")
-        or host.endswith(".workers.dev")
+        or host == "framely.pages.dev"
+        or host.endswith(".framely.pages.dev")
+        or host == "framely-studio.workers.dev"
+        or host.endswith(".framely-studio.workers.dev")
     ):
         return True
     if scheme in ("http", "https") and host in ("localhost", "127.0.0.1"):

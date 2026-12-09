@@ -1,0 +1,118 @@
+/**
+ * Framely Permanent Design System Tokens
+ * Swiss editorial minimalism meets precision-engineered creative software.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* ── Canonical B03-R3.1 Brand Palette (Frozen) ───────────────────────── */
+  --brand-periwinkle: #596FC9;
+  --brand-obsidian: #0C0C0E;
+  --brand-porcelain: #F7F7F5;
+  --brand-graphite: #242429;
+  --brand-titanium: #A8A8B3;
+  --brand-white: #FFFFFF;
+
+  /* ── Semantic Dark Studio Surfaces ───────────────────────────────────── */
+  --bg-canvas: #0C0C0E;
+  --bg-panel: #141416;
+  --bg-elevated: #1B1B1F;
+  --bg-interactive: #242429;
+  --bg-hover: #2C2C33;
+  --bg-active: #34343D;
+  --bg-selected: rgba(89, 111, 201, 0.18);
+
+  /* ── Text Hierarchy (WCAG 2.2 AA/AAA Verified) ──────────────────────── */
+  --text-primary: #F7F7F5;      /* 18.22:1 on canvas, 17.15:1 on panel */
+  --text-secondary: #A8A8B3;    /*  8.30:1 on canvas,  7.81:1 on panel */
+  --text-muted: #8C8C9A;        /*  5.58:1 on panel,   4.66:1 on interactive */
+  --text-disabled: #646470;
+  --text-accent: #8FA2F2;       /*  8.02:1 on canvas,  7.55:1 on panel */
+  --text-on-brand: #FFFFFF;     /*  4.62:1 on #596FC9, 5.56:1 hover, 6.63:1 pressed */
+
+  /* ── Borders & Dividers ──────────────────────────────────────────────── */
+  --divider-subtle: #242429;
+  --border-subtle: #303036;
+  --border-default: #3E3E47;
+  --border-control: #5C5C68;    /* >3.0:1 graphical boundary contrast on panel */
+  --border-focus: #8FA2F2;      /*  7.55:1 on panel */
+
+  /* ── Brand Actions & Selection ───────────────────────────────────────── */
+  --action-primary: #596FC9;
+  --action-primary-hover: #4E62BA;
+  --action-primary-pressed: #4356AC;
+  --selection-bg: rgba(89, 111, 201, 0.28);
+  --selection-text: #FFFFFF;
+
+  /* ── Functional Status Palette ───────────────────────────────────────── */
+  --status-recording: #BE123C;
+  --status-recording-dot: #F43F5E;
+  --status-success: #10B981;
+  --status-success-text: #6EE7B7;
+  --status-warning: #F59E0B;
+  --status-warning-text: #FCD34D;
+  --status-error: #F43F5E;
+  --status-error-text: #FDA4AF;
+  --status-info: #8FA2F2;
+
+  /* ── Typography Scale ────────────────────────────────────────────────── */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+
+  /* ── Spacing Scale (px) ──────────────────────────────────────────────── */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-10: 32px;
+  --space-12: 40px;
+  --space-14: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+  --space-32: 128px;
+  --space-36: 144px;
+
+  /* ── Corner Radius Scale ─────────────────────────────────────────────── */
+  --radius-xs: 4px;   /* compact controls */
+  --radius-sm: 6px;   /* standard buttons/badges */
+  --radius-md: 8px;   /* inputs & dropdown menus */
+  --radius-lg: 12px;  /* dialogs & major containers */
+  --radius-media: 16px; /* marketing media frames */
+  --radius-pill: 9999px;
+
+  /* ── Elevation Shadows (menus & dialogs only) ────────────────────────── */
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+
+  /* ── Motion & Timing ─────────────────────────────────────────────────── */
+  --dur-press: 100ms;
+  --dur-hover: 140ms;
+  --dur-menu: 150ms;
+  --dur-dialog: 200ms;
+  --dur-panel: 220ms;
+  --dur-page: 240ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ── Standardized Iconography ────────────────────────────────────────── */
+  --icon-meta: 14px;
+  --icon-control: 16px;
+  --icon-toolbar: 20px;
+  --icon-prominent: 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-hover: 0ms;
+    --dur-menu: 0ms;
+    --dur-dialog: 0ms;
+    --dur-panel: 0ms;
+    --dur-page: 0ms;
+  }
+}

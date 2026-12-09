@@ -29,7 +29,7 @@ import {
 import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
-import { SUPPORT_CONFIG } from '../../config/support';
+import { buildUpiPayUri, SUPPORT_CONFIG } from '../../config/support';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { LowStorageBanner } from '../common/LowStorageBanner';
 import { AdvancedSection } from '../editor/InspectorControls';
@@ -68,6 +68,7 @@ export function ExportModal() {
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const setOpen = useProjectStore((s) => s.setExportModalOpen);
   const setThumbnailModalOpen = useProjectStore((s) => s.setThumbnailModalOpen);
+  const setSupportModalOpen = useProjectStore((s) => s.setSupportModalOpen);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
   const addToast = useProjectStore((s) => s.addToast);
 
@@ -175,6 +176,7 @@ export function ExportModal() {
       sv = document.createElement('video');
       sv.muted = true;
       sv.playsInline = true;
+      sv.preload = 'auto';
       sv.src = screenUrl;
       await new Promise<void>((resolve, reject) => {
         sv!.onloadeddata = () => resolve();
@@ -187,12 +189,14 @@ export function ExportModal() {
           Number.isFinite(sv.duration) && sv.duration > 0.05
             ? Math.max(0, sv.duration - 0.03)
             : mapping.sourceTimeMs / 1000;
-        const targetSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, maxSec));
-        if (Math.abs(sv.currentTime - targetSec) > 0.01) {
-          sv.currentTime = targetSec;
+        const rawSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, maxSec));
+        // Nudge 0s -> 5ms so Chromium always completes a frame decode before one-shot drawImage
+        const targetSec = rawSec < 0.005 && maxSec >= 0.005 ? 0.005 : rawSec;
+        if (Math.abs(sv.currentTime - targetSec) > 0.001) {
           await new Promise<void>((r) => {
             sv!.onseeked = () => r();
-            setTimeout(r, 350);
+            setTimeout(r, 400);
+            sv!.currentTime = targetSec;
           });
         }
       }
@@ -205,6 +209,7 @@ export function ExportModal() {
           wv = document.createElement('video');
           wv.muted = true;
           wv.playsInline = true;
+          wv.preload = 'auto';
           wv.src = camUrl;
           await new Promise<void>((r) => {
             wv!.onloadeddata = () => r();
@@ -215,12 +220,13 @@ export function ExportModal() {
               Number.isFinite(wv.duration) && wv.duration > 0.05
                 ? Math.max(0, wv.duration - 0.03)
                 : mapping.sourceTimeMs / 1000;
-            const camTargetSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, camMaxSec));
-            if (Math.abs(wv.currentTime - camTargetSec) > 0.01) {
-              wv.currentTime = camTargetSec;
+            const rawCamSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, camMaxSec));
+            const camTargetSec = rawCamSec < 0.005 && camMaxSec >= 0.005 ? 0.005 : rawCamSec;
+            if (Math.abs(wv.currentTime - camTargetSec) > 0.001) {
               await new Promise<void>((r) => {
                 wv!.onseeked = () => r();
-                setTimeout(r, 350);
+                setTimeout(r, 400);
+                wv!.currentTime = camTargetSec;
               });
             }
           }
@@ -508,23 +514,23 @@ export function ExportModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
-        className="w-full max-w-lg max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-lg max-h-[90vh] rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between shrink-0">
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-indigo-400" />
-            <h2 id="export-modal-title" className="text-sm font-semibold text-zinc-100">
+            <Download className="w-4 h-4 text-[var(--text-accent)]" />
+            <h2 id="export-modal-title" className="text-sm font-medium text-[var(--text-primary)]">
               {results.length > 0
                 ? 'Export Complete'
                 : isExporting
                 ? 'Rendering Locally'
-                : 'Pro Export Suite'}
+                : 'Export Video'}
             </h2>
           </div>
           <button
@@ -602,15 +608,16 @@ export function ExportModal() {
                   <div className="space-y-3 text-xs">
                     <div className="space-y-1.5">
                       <label className="text-zinc-400 block">Resolution</label>
-                      <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                         {(['720p', '1080p', '4k'] as ExportResolution[]).map((res) => (
                           <button
                             key={res}
+                            type="button"
                             onClick={() => setResolution(res)}
-                            className={`py-2 rounded-xl border font-medium uppercase cursor-pointer ${
+                            className={`py-2 rounded-[var(--radius-sm)] border font-medium uppercase cursor-pointer transition-colors ${
                               resolution === res
-                                ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                             }`}
                           >
                             {res}
@@ -619,7 +626,7 @@ export function ExportModal() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-3">
                       <div className="space-y-1.5">
                         <label className="text-zinc-400 block">Frame Rate</label>
                         <div className="grid grid-cols-2 gap-2">
@@ -641,7 +648,7 @@ export function ExportModal() {
 
                       <div className="space-y-1.5">
                         <label className="text-zinc-400 block">Bitrate Quality</label>
-                        <div className="grid grid-cols-4 gap-1">
+                        <div className="grid grid-cols-4 gap-2">
                           {(
                             [
                               { id: 'draft', label: 'Draft' },
@@ -659,7 +666,7 @@ export function ExportModal() {
                                   setFps(30);
                                 }
                               }}
-                              className={`py-2 px-1 rounded-xl border text-[11px] font-medium cursor-pointer truncate ${
+                              className={`py-2 px-2 rounded-xl border text-xs font-medium cursor-pointer ${
                                 quality === q.id
                                   ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
                                   : 'bg-zinc-900 border-zinc-800 text-zinc-400'
@@ -672,19 +679,19 @@ export function ExportModal() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800/80 text-[11px] text-zinc-400">
-                      <span>Estimated MP4 File Size</span>
-                      <span className="font-mono text-zinc-200">
-                        ~
-                        {formatBytes(
-                          estimateExportBytes(
-                            getEditedDurationMs(project.clips),
-                            { resolution, fps, quality },
-                            project.media.hasAudio && !project.audioConfig.muted
-                          )
-                        )}
-                      </span>
-                    </div>
+                      <div className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+                        <span>Estimated output size (approximate)</span>
+                        <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                          ~
+                          {formatBytes(
+                            estimateExportBytes(
+                              getEditedDurationMs(project.clips),
+                              { resolution, fps, quality },
+                              project.media.hasAudio && !project.audioConfig.muted
+                            )
+                          )}
+                        </span>
+                      </div>
 
                     <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/50 border border-zinc-800/70 text-[11px] text-zinc-300 cursor-pointer">
                       <span>Stream Directly to Disk (Zero-RAM for 4K / Long Clips)</span>
@@ -827,7 +834,7 @@ export function ExportModal() {
               <div className="flex gap-2">
                 <button
                   onClick={() => void handleStartExport()}
-                  className="flex-1 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer"
+                  className="flex-1 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer"
                 >
                   {format === 'batch'
                     ? 'Run Batch Export Pack'
@@ -865,7 +872,7 @@ export function ExportModal() {
           )}
 
           {isExporting && (
-            <div className="space-y-4 py-2">
+            <div className="space-y-4 py-2" role="status" aria-live="polite">
               {batchStatus && (
                 <div className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs font-medium text-indigo-200">
                   {batchStatus}
@@ -927,20 +934,21 @@ export function ExportModal() {
           )}
 
           {results.length > 0 && (
-            <div className="space-y-4">
+            <div className="space-y-4" role="status" aria-live="polite">
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {results.map((item) => (
                   <div
                     key={item.filename}
-                    className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-3"
+                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--status-success)]/10 border border-[var(--status-success)]/35 flex items-center gap-3"
                   >
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)] shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-emerald-200 truncate">
+                      <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                         {item.filename}
                       </p>
-                      <p className="text-[11px] text-emerald-300/80">
-                        {formatBytes(item.blob.size)} • {(item.elapsedMs / 1000).toFixed(1)}s
+                      <p className="text-xs text-[var(--status-success-text)] tabular-nums">
+                        Measured output: {formatBytes(item.blob.size)} · rendered in{' '}
+                        {(item.elapsedMs / 1000).toFixed(1)}s
                       </p>
                     </div>
                     {item.url && (
@@ -961,7 +969,7 @@ export function ExportModal() {
                     onClick={() =>
                       results.forEach((r) => r.url && triggerDownload(r.url, r.filename))
                     }
-                    className="flex-1 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     {results.length > 1 ? 'Download All Again' : 'Download Again'}
@@ -976,7 +984,10 @@ export function ExportModal() {
               </div>
 
               {!supportDismissed && (
-                <div className="relative p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-3">
+                <div
+                  data-testid="export-support-card"
+                  className="relative p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-3"
+                >
                   <button
                     onClick={() => setSupportDismissed(true)}
                     className="absolute top-2.5 right-2.5 p-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
@@ -987,7 +998,7 @@ export function ExportModal() {
                   <p className="text-xs text-zinc-300 leading-relaxed pr-5">
                     {SUPPORT_CONFIG.headline}
                   </p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <a
                       href={SUPPORT_CONFIG.buyMeACoffeeUrl}
                       target="_blank"
@@ -998,19 +1009,29 @@ export function ExportModal() {
                       Buy Me a Coffee
                     </a>
                     <a
-                      href={`upi://pay?pa=${encodeURIComponent(SUPPORT_CONFIG.upiId)}&pn=${encodeURIComponent(SUPPORT_CONFIG.upiDisplayName)}&tn=${encodeURIComponent(SUPPORT_CONFIG.upiNote)}`}
-                      onClick={(e) => {
-                        e.preventDefault();
+                      href={buildUpiPayUri()}
+                      onClick={() => {
                         if (navigator.clipboard?.writeText) {
                           void navigator.clipboard.writeText(SUPPORT_CONFIG.upiId).catch(() => {});
                         }
-                        addToast(`Copied UPI ID: ${SUPPORT_CONFIG.upiId}`, 'info');
+                        addToast(
+                          `UPI ID ${SUPPORT_CONFIG.upiId} copied — open Support for QR code on desktop.`,
+                          'info'
+                        );
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-medium transition-colors"
                     >
                       <Heart className="w-3.5 h-3.5" />
                       UPI / Chai ({SUPPORT_CONFIG.upiId})
                     </a>
+                    <button
+                      type="button"
+                      data-testid="export-open-support-modal"
+                      onClick={() => setSupportModalOpen(true)}
+                      className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-4 px-1 py-1 cursor-pointer"
+                    >
+                      Show UPI QR
+                    </button>
                   </div>
                 </div>
               )}

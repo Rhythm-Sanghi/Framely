@@ -65,15 +65,16 @@ export function SliderField({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-zinc-300">
+      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
         <span>{label}</span>
-        <span className="font-mono text-zinc-400">
+        <span className="font-mono tabular-nums text-[var(--text-primary)]">
           {Number.isInteger(step) ? value : value.toFixed(1)}
           {unit}
         </span>
       </div>
       <input
         type="range"
+        aria-label={label}
         min={min}
         max={max}
         step={step}
@@ -103,12 +104,12 @@ export function ToggleField({
 }) {
   return (
     <label className="flex items-center justify-between py-1 cursor-pointer">
-      <span className="text-zinc-300">{label}</span>
+      <span className="text-xs text-[var(--text-secondary)]">{label}</span>
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="accent-indigo-500 w-4 h-4 cursor-pointer"
+        className="accent-[#596FC9] w-4 h-4 cursor-pointer rounded-[var(--radius-xs)]"
       />
     </label>
   );

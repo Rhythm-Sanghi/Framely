@@ -150,7 +150,7 @@ export class StudioErrorBoundary extends Component<
           <div className="flex flex-wrap gap-2">
             <button
               onClick={this.handleReload}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold cursor-pointer transition-colors"
+              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-xs font-semibold cursor-pointer transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reload Editor
