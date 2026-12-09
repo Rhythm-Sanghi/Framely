@@ -2235,4 +2235,170 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     guards.assertClean();
   });
+
+  test('Test 37: Phase 7 hardening — duplicate non-overwriting .framely import, truncated guard, missing media alert, no-encoder banner, bridge allowlist', async ({
+    page,
+    baseURL,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // 1. Honest banner when BOTH VideoEncoder and MediaRecorder are unavailable
+    const noEncCtx = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 800 } });
+    await noEncCtx.addInitScript(() => {
+      Object.defineProperty(window, 'VideoEncoder', { value: undefined, configurable: true });
+      Object.defineProperty(window, 'MediaRecorder', { value: undefined, configurable: true });
+    });
+    const noEncPage = await noEncCtx.newPage();
+    await noEncPage.goto(baseURL!);
+    await expect(
+      noEncPage.getByText(/Video encoding \(WebCodecs and MediaRecorder\) is unavailable/i)
+    ).toBeVisible();
+    await noEncCtx.close();
+
+    // 2. Truncated (<22B) .framely import fails cleanly without leaking DB records
+    await page.goto('/');
+    await fs.mkdir(testInfo.outputDir, { recursive: true });
+    const tinyPath = path.join(testInfo.outputDir, 'tiny.framely');
+    await fs.writeFile(tinyPath, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
+    await page.locator('input[type="file"]').setInputFiles(tinyPath);
+    await expect(page.getByText(/empty or truncated/i).first()).toBeVisible({ timeout: 8_000 });
+
+    // 3. Export demo to .framely, import twice -> creates distinct non-overwriting copy (2 projects)
+    await openDemoInEditor(page);
+    const dlPromise = page.waitForEvent('download', { timeout: 25_000 });
+    await page.getByRole('button', { name: /\.framely/i }).click();
+    const archiveDl = await dlPromise;
+    const archivePath = path.join(testInfo.outputDir, 'dup-test.framely');
+    await archiveDl.saveAs(archivePath);
+
+    await page.getByRole('button', { name: /Back to Projects/i }).click();
+    await page.locator('input[type="file"]').setInputFiles(archivePath);
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+    await page.getByRole('button', { name: /Back to Projects/i }).click();
+    await expect(page.locator('[data-testid^="project-card-"]')).toHaveCount(2);
+
+    // 4. Missing IndexedDB blob surfaces readable preview error alert instead of endless loading
+    await page.evaluate(async () => {
+      const req = indexedDB.open('ScreenStudioWebDB');
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(['mediaBlobs'], 'readwrite');
+      tx.objectStore('mediaBlobs').clear();
+      await new Promise<void>((res, rej) => {
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+      db.close();
+    });
+    await page.locator('[data-testid^="project-card-"]').first().click();
+    await expect(page.getByTestId('preview-error-overlay')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('preview-error-overlay')).toContainText(/could not be found/i);
+
+    // 5. Desktop bridge origin allowlist rejects generic *.pages.dev wildcard bypass
+    const bridgePy = await fs.readFile(path.resolve('desktop-bridge', 'framely_bridge.py'), 'utf8');
+    expect(bridgePy).not.toContain('host.endswith(".pages.dev")');
+    expect(bridgePy).toContain('.framely.pages.dev');
+
+    guards.assertClean();
+  });
+
+  test('Test 38: Multi-feature project (Freeze Frame + SRT captions + Privacy Blur + Zoom) exports ~10s non-blank MP4', async ({
+    page,
+  }, testInfo) => {
+    const guards = attachRuntimeGuards(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDemoInEditor(page);
+
+    // Add 2s Freeze Frame (F) -> ~10s edited timeline
+    await page.keyboard.press('f');
+    await expect(page.getByTestId('transport-total-time')).toHaveText('00:10.0', { timeout: 10_000 });
+
+    // Import SRT captions
+    await fs.mkdir(testInfo.outputDir, { recursive: true });
+    const srtPath = path.join(testInfo.outputDir, 'phase7.srt');
+    await fs.writeFile(
+      srtPath,
+      '1\n00:00:00,200 --> 00:00:04,500\nPhase Seven Verified Caption\n\n2\n00:00:05,000 --> 00:00:09,500\nNo Watermarks Local Export\n'
+    );
+    await page.getByRole('button', { name: 'Script', exact: true }).click();
+    await page.getByTestId('srt-file-input').setInputFiles(srtPath);
+
+    // Add Privacy Blur overlay
+    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: /Privacy Blur/i }).click();
+
+    // Export 720p30 Draft MP4
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByRole('button', { name: '720p', exact: true }).click();
+    await page.getByRole('button', { name: '30 fps', exact: true }).click();
+    await page.getByRole('button', { name: 'Draft', exact: true }).click();
+    const mp4DlP = page.waitForEvent('download', { timeout: 120_000 });
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    const mp4Dl = await mp4DlP;
+    const mp4Path = path.join(testInfo.outputDir, 'phase7-multi-feature.mp4');
+    await mp4Dl.saveAs(mp4Path);
+
+    // Decode MP4 inside Chromium and check dimensions, ~10s duration, and first/mid/end non-blank frames
+    const mp4B64 = (await fs.readFile(mp4Path)).toString('base64');
+    const inspectRes = await page.evaluate(async (b64) => {
+      const bin = atob(b64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([u8], { type: 'video/mp4' }));
+      try {
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = 'auto';
+        v.src = url;
+        await new Promise<void>((res, rej) => {
+          v.onloadeddata = () => res();
+          v.onerror = () => rej(new Error('Failed to decode Phase 7 MP4'));
+        });
+        const c = document.createElement('canvas');
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        const ctx = c.getContext('2d')!;
+        const countBright = async (sec: number) => {
+          await new Promise<void>((r) => {
+            v.onseeked = () => r();
+            setTimeout(r, 400);
+            v.currentTime = Math.min(sec, Math.max(0.1, v.duration - 0.1));
+          });
+          ctx.drawImage(v, 0, 0);
+          const data = ctx.getImageData(0, 0, c.width, c.height).data;
+          let bright = 0;
+          for (let i = 0; i < data.length; i += 40) {
+            if (data[i] + data[i + 1] + data[i + 2] > 140) bright += 1;
+          }
+          return bright;
+        };
+        const bStart = await countBright(0.15);
+        const bMid = await countBright(4.5);
+        const bEnd = await countBright(v.duration - 0.15);
+        return {
+          width: v.videoWidth,
+          height: v.videoHeight,
+          duration: v.duration,
+          bStart,
+          bMid,
+          bEnd,
+        };
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }, mp4B64);
+
+    expect(inspectRes.width).toBe(1280);
+    expect(inspectRes.height).toBe(720);
+    expect(inspectRes.duration).toBeGreaterThanOrEqual(9.5);
+    expect(inspectRes.bStart).toBeGreaterThan(500);
+    expect(inspectRes.bMid).toBeGreaterThan(500);
+    expect(inspectRes.bEnd).toBeGreaterThan(500);
+
+    guards.assertClean();
+  });
 });

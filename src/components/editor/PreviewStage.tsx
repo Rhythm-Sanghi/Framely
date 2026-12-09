@@ -116,6 +116,7 @@ export function PreviewStage({
   }, []);
 
   const [mediaReady, setMediaReady] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const [isDraggingTarget, setIsDraggingTarget] = useState(false);
   const [canvasViewMode, setCanvasViewMode] = useState<'fit' | 'actual'>('fit');
 
@@ -127,10 +128,15 @@ export function PreviewStage({
     let cancelled = false;
 
     setMediaReady(false);
+    setMediaError(null);
 
     const loadMedia = async () => {
       const screenRec = await loadMediaBlob(project.media.screenBlobId);
-      if (cancelled || !screenRec) return;
+      if (cancelled) return;
+      if (!screenRec) {
+        setMediaError('Project source media could not be found in local IndexedDB storage.');
+        return;
+      }
 
       screenUrl = URL.createObjectURL(screenRec.blob);
       const sv = document.createElement('video');
@@ -138,11 +144,17 @@ export function PreviewStage({
       sv.preload = 'auto';
       sv.playsInline = true;
       sv.preservesPitch = true;
-      await new Promise<void>((resolve) => {
-        sv.onloadeddata = () => resolve();
-        sv.onerror = () => resolve();
+      const decodedOk = await new Promise<boolean>((resolve) => {
+        sv.onloadeddata = () => resolve(true);
+        sv.onerror = () => resolve(false);
       });
       if (cancelled) return;
+      if (!decodedOk) {
+        setMediaError(
+          'This browser cannot decode the project video codec. Open in desktop Chrome, Edge, or Brave.'
+        );
+        return;
+      }
       screenVideoRef.current = sv;
       onScreenVideoReady?.(sv);
 
@@ -803,13 +815,23 @@ export function PreviewStage({
             </div>
           )}
 
-          {!mediaReady && (
+          {mediaError ? (
             <div
-              data-testid="preview-loading-overlay"
-              className="absolute inset-0 flex items-center justify-center bg-[var(--bg-canvas)]/80 rounded-[var(--radius-md)] text-xs text-[var(--text-secondary)]"
+              role="alert"
+              data-testid="preview-error-overlay"
+              className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--bg-canvas)]/90 rounded-[var(--radius-md)] p-6 text-center text-xs text-[var(--status-error-text)]"
             >
-              Loading local media...
+              <span>{mediaError}</span>
             </div>
+          ) : (
+            !mediaReady && (
+              <div
+                data-testid="preview-loading-overlay"
+                className="absolute inset-0 flex items-center justify-center bg-[var(--bg-canvas)]/80 rounded-[var(--radius-md)] text-xs text-[var(--text-secondary)]"
+              >
+                Loading local media...
+              </div>
+            )
           )}
         </div>
       </div>

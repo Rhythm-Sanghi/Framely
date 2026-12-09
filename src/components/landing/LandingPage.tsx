@@ -678,7 +678,9 @@ export function LandingPage() {
                         {!supportsDisplayCapture &&
                           'Screen capture is unavailable in this browser; you can still import existing MP4 or WebM videos. '}
                         {!supportsWebCodecs &&
-                          'WebCodecs H.264 MP4 export is unavailable here; exports will use WebM fallback. Use desktop Chrome, Edge, or Brave for full support.'}
+                          (supportsMediaRecorder
+                            ? 'WebCodecs H.264 MP4 export is unavailable here; exports will use WebM fallback. Use desktop Chrome, Edge, or Brave for full support.'
+                            : 'Video encoding (WebCodecs and MediaRecorder) is unavailable in this browser; use desktop Chrome, Edge, or Brave to record and export MP4/WebM.')}
                       </p>
                     </div>
                   </div>

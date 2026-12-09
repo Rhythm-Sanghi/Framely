@@ -331,7 +331,7 @@ export function RecordingStudio() {
     };
   }, [view, captureWebcam, webcamDeviceId, captureMic, micDeviceId, echoCancellation, noiseSuppression]);
 
-  // Update elapsed timer while recording
+  // Update elapsed timer and guard accidental reload/close while recording
   useEffect(() => {
     if (view !== 'recording') return;
     const interval = setInterval(() => {
@@ -339,7 +339,15 @@ export function RecordingStudio() {
         setElapsedMs(sessionRef.current.getElapsedMs());
       }
     }, 100);
-    return () => clearInterval(interval);
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
   }, [view]);
 
   // Attach live streams to HUD preview video elements when recording starts
