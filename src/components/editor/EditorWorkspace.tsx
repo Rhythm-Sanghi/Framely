@@ -126,7 +126,7 @@ export function EditorWorkspace({
     try {
       const { nextProject, summary } = await computeMagicPolish(project);
       replaceProjectAtomic(nextProject);
-      addToast(`✨ Magic Polish: ${summary}`, 'success');
+      addToast(`Magic Polish: ${summary}`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Magic Polish failed', 'error');
     } finally {
@@ -323,7 +323,7 @@ export function EditorWorkspace({
 
           <button
             onClick={() => setExportModalOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-xs font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             Export Video

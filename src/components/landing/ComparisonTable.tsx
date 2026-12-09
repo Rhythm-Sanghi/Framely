@@ -35,7 +35,7 @@ const COMPARISON_ROWS = [
   },
   {
     feature: 'Export Limits',
-    framely: 'Unlimited duration, 4K60 MP4/GIF, no watermark',
+    framely: 'No artificial duration cap; up to 4K60 MP4/GIF (hardware & disk dependent), no watermark',
     screenStudio: 'Unlimited on paid license',
     loom: '5-minute limit on Free tier',
     framelyHighlight: true,

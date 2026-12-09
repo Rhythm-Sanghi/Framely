@@ -88,10 +88,10 @@ export function BentoFeatureGrid() {
 
             <div className="space-y-1.5">
               <h3 className="text-base sm:text-lg font-semibold text-zinc-100">
-                100% Local WebCodecs 4K60 Export
+                Local WebCodecs MP4 Export (up to 4K60)
               </h3>
               <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Hardware-accelerated encoding straight inside your browser with File System streaming—your footage never leaves your machine, even offline.
+                Hardware-accelerated encoding in supported Chromium browsers with local disk streaming—your media stays on your device, even in the offline core studio.
               </p>
             </div>
           </div>

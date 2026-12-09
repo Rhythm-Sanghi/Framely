@@ -132,7 +132,7 @@ export function ExtensionModal() {
               <a
                 href="/downloads/cursor-companion-extension.zip"
                 download="cursor-companion-extension.zip"
-                className="w-full py-2.5 px-4 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#596FC9]/20 transition-colors"
+                className="w-full py-2.5 px-4 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#596FC9]/20 transition-colors"
               >
                 <Download className="w-4 h-4" />
                 Download Companion Extension (.zip)

@@ -863,7 +863,7 @@ export function RecordingStudio() {
             <button
               onClick={() => void handleBeginCapture()}
               disabled={isPreparing || countdown !== null}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] disabled:opacity-60 text-white text-sm font-medium shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] disabled:opacity-60 text-white text-sm font-medium shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
             >
               {isPreparing ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

@@ -12,15 +12,21 @@ export function ToastContainer() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-zinc-900/95 border border-zinc-800 shadow-2xl backdrop-blur-md text-sm text-zinc-100"
+          className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2.5 rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shadow-[var(--shadow-menu)] text-[13px] text-[var(--text-primary)]"
         >
-          {toast.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
-          {toast.type === 'error' && <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />}
-          {toast.type === 'info' && <Info className="w-4 h-4 text-indigo-400 shrink-0" />}
+          {toast.type === 'success' && (
+            <CheckCircle2 className="w-4 h-4 text-[var(--status-success-text)] shrink-0" />
+          )}
+          {toast.type === 'error' && (
+            <AlertCircle className="w-4 h-4 text-[var(--status-error-text)] shrink-0" />
+          )}
+          {toast.type === 'info' && (
+            <Info className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
+          )}
           <span className="flex-1">{toast.message}</span>
           <button
             onClick={() => removeToast(toast.id)}
-            className="text-zinc-500 hover:text-zinc-200 transition-colors"
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)] cursor-pointer"
             aria-label="Dismiss notification"
           >
             <X className="w-3.5 h-3.5" />

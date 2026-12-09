@@ -54,7 +54,7 @@ export function PwaUpdateToast() {
         type="button"
         disabled={isBusy}
         onClick={handleUpdateAndReload}
-        className="px-2.5 py-1.5 rounded-lg bg-[#596FC9] hover:bg-[#6B80D6] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+        className="px-2.5 py-1.5 rounded-lg bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:cursor-not-allowed"
       >
         <RefreshCw className="w-3 h-3" />
         Update &amp; Reload

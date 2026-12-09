@@ -42,7 +42,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Start Recording/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Try Interactive Demo/i })).toBeVisible();
-    await expect(page.getByText(/100% Local WebCodecs/i).first()).toBeVisible();
+    await expect(page.getByText(/Local WebCodecs MP4 Export/i).first()).toBeVisible();
     await expect(page.getByTestId('bento-feature-grid')).toBeVisible();
     await expect(page.getByTestId('comparison-table')).toBeVisible();
     await expect(page.getByRole('heading', { name: /How Framely Compares/i })).toBeVisible();

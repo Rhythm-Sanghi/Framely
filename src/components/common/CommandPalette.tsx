@@ -102,7 +102,7 @@ export function CommandPalette() {
           if (!st.project) return;
           const { nextProject, summary } = await computeMagicPolish(st.project);
           st.replaceProjectAtomic(nextProject);
-          st.addToast(`✨ Magic Polish: ${summary}`, 'success');
+          st.addToast(`Magic Polish: ${summary}`, 'success');
         },
       },
       {

@@ -269,7 +269,7 @@ export function LandingPage() {
 
   return (
     <div
-      className="min-h-screen bg-[#0C0C0E] text-[#F7F7F5] flex flex-col"
+      className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingOver(true);
@@ -407,7 +407,7 @@ export function LandingPage() {
                         type="button"
                         data-testid="mobile-copy-link-btn"
                         onClick={handleCopyDesktopLink}
-                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-xs font-semibold cursor-pointer"
+                        className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-xs font-semibold cursor-pointer"
                       >
                         {copiedDesktopLink ? (
                           <Check className="w-3.5 h-3.5" />
@@ -446,7 +446,7 @@ export function LandingPage() {
                           ? 'Start a new screen recording'
                           : 'Screen recording requires a desktop browser with getDisplayMedia'
                       }
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-medium text-sm shadow-lg shadow-[#596FC9]/20 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-medium text-sm shadow-lg shadow-[#596FC9]/20 disabled:shadow-none transition-all cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Video className="w-4 h-4" />
                       Start Recording
@@ -498,7 +498,7 @@ export function LandingPage() {
               <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 text-[11px] text-zinc-400">
                 <span className="inline-flex items-center gap-1.5 text-emerald-300/90 font-medium">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  100% Local WebCodecs · Works Offline · Zero Watermarks
+                  Zero Media Uploads · Offline Core Studio · Zero Watermarks
                 </span>
                 <span className="text-zinc-500">
                   Drop MP4, WebM, or <code className="text-zinc-300">.framely</code> anywhere
@@ -529,7 +529,7 @@ export function LandingPage() {
               <button
                 onClick={() => void handleRecoverSession(orphanedSessions[0].sessionId)}
                 disabled={isRecovering}
-                className="px-3 py-1.5 rounded-lg bg-[#596FC9] hover:bg-[#6B80D6] text-white font-medium cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-medium cursor-pointer disabled:opacity-50"
               >
                 {isRecovering ? 'Recovering...' : 'Recover Project'}
               </button>
@@ -686,7 +686,7 @@ export function LandingPage() {
               <div className="text-xs font-mono text-emerald-400">03 · Ship</div>
               <h3 className="text-sm font-semibold text-[#F7F7F5]">Export Locally</h3>
               <p className="text-xs text-[#A8A8B3] leading-relaxed">
-                Stream 4K60 MP4, fast GIFs, or 4K stills directly to disk with zero watermarks or upload queues.
+                Stream local MP4 (up to 4K60, hardware dependent), fast GIFs, or high-res PNG stills directly to disk with zero watermarks.
               </p>
             </div>
           </div>
@@ -709,7 +709,7 @@ export function LandingPage() {
                 type="button"
                 aria-label="Open Studio Recorder"
                 onClick={() => setView('recording-setup')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#596FC9] hover:bg-[#6B80D6] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-colors cursor-pointer motion-reduce:transition-none"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-sm font-semibold shadow-lg shadow-[#596FC9]/20 transition-colors cursor-pointer motion-reduce:transition-none"
               >
                 <Video className="w-4 h-4" />
                 <span>Start Recording</span>

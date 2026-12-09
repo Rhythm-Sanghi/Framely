@@ -44,13 +44,14 @@ export function ShortcutsModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="shortcuts-modal-title"
-        className="w-full max-w-md max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
+        style={{ boxShadow: 'var(--shadow-dialog)' }}
+        className="w-full max-w-md max-h-[90vh] rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#27272A] shrink-0">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--divider-subtle)] shrink-0">
           <div className="flex items-center gap-2">
-            <Keyboard className="w-4 h-4 text-indigo-400" />
-            <h2 id="shortcuts-modal-title" className="text-sm font-semibold text-zinc-100">
+            <Keyboard className="w-4 h-4 text-[var(--text-accent)]" />
+            <h2 id="shortcuts-modal-title" className="text-sm font-medium text-[var(--text-primary)]">
               Keyboard Shortcuts
             </h2>
           </div>

@@ -5,8 +5,8 @@
 
 export const BRAND_COLORS = {
   periwinkle: '#596FC9',
-  periwinkleHover: '#6B80D6',
-  periwinkleActive: '#4B61BA',
+  periwinkleHover: '#4E62BA',
+  periwinkleActive: '#4356AC',
   periwinkleTint: '#8FA2F2',
   obsidian: '#0C0C0E',
   porcelain: '#F7F7F5',
