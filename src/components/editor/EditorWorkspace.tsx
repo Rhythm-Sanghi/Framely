@@ -6,7 +6,6 @@ import {
   Download,
   Keyboard,
   Wand2,
-  Loader2,
   Archive,
   PanelRightClose,
   PanelRightOpen,
@@ -23,6 +22,7 @@ import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
 import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
 import type { AspectRatio } from '../../types/project';
 import { BrandIcon } from '../brand';
+import { Button, IconButton } from '../ui';
 import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
 
@@ -153,11 +153,14 @@ export function EditorWorkspace({
   };
 
   return (
-    <div className="h-screen bg-[#0C0C0E] text-[#F7F7F5] flex flex-col overflow-hidden">
-      {/* Top Header */}
-      <header className="h-13 border-b border-[#242429] bg-[#141418]/90 backdrop-blur-md px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
-        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
-          <button
+    <div className="h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+      {/* Top Workspace Header */}
+      <header className="h-13 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-20">
+        {/* Left: Navigation, Project Name, Undo/Redo, Save State */}
+        <div className="flex items-center gap-2 min-w-0">
+          <IconButton
+            variant="ghost"
+            size="md"
             disabled={isReturning}
             onClick={() => {
               if (isReturning) return;
@@ -167,29 +170,31 @@ export function EditorWorkspace({
                 setView('landing');
               });
             }}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer"
+            aria-label="Back to Projects"
             title="Back to Projects"
           >
             <ArrowLeft className="w-4 h-4" />
-          </button>
+          </IconButton>
 
           <div className="flex items-center gap-2 min-w-0">
-            <BrandIcon size={24} tone="obsidian" />
+            <BrandIcon size={22} tone="obsidian" />
             {isEditingTitle ? (
               <input
                 autoFocus
+                aria-label="Project title"
                 value={project.title}
                 onChange={(e) => updateTitle(e.target.value)}
                 onBlur={() => setIsEditingTitle(false)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === 'Escape') setIsEditingTitle(false);
                 }}
-                className="px-2 py-0.5 rounded bg-zinc-900 border border-[#596FC9] text-sm font-medium text-zinc-100 focus:outline-none max-w-[140px] sm:max-w-[200px]"
+                className="px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--action-primary)] text-sm font-medium text-[var(--text-primary)] focus:outline-none max-w-[140px] sm:max-w-[200px]"
               />
             ) : (
               <button
+                type="button"
                 onClick={() => setIsEditingTitle(true)}
-                className="text-sm font-medium text-zinc-100 hover:text-indigo-300 truncate max-w-[110px] sm:max-w-[160px] lg:max-w-[220px] cursor-text"
+                className="text-sm font-medium text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate max-w-[110px] sm:max-w-[170px] lg:max-w-[220px] cursor-text rounded-[var(--radius-xs)] px-1 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                 title="Click to rename project"
               >
                 {project.title}
@@ -197,113 +202,132 @@ export function EditorWorkspace({
             )}
           </div>
 
-          <div className="h-4 w-px bg-zinc-800 mx-1" />
+          <div className="h-4 w-px bg-[var(--divider-subtle)] mx-0.5 hidden sm:block" />
 
           {/* Undo / Redo */}
-          <div className="flex items-center gap-1">
-            <button
+          <div className="flex items-center gap-0.5">
+            <IconButton
+              variant="ghost"
+              size="sm"
               onClick={() => undo()}
               disabled={pastStates.length === 0}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-30 transition-colors cursor-pointer"
+              aria-label="Undo"
               title="Undo (Ctrl/Cmd+Z)"
             >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
+              <Undo2 className="w-3.5 h-3.5" />
+            </IconButton>
+            <IconButton
+              variant="ghost"
+              size="sm"
               onClick={() => redo()}
               disabled={futureStates.length === 0}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-30 transition-colors cursor-pointer"
+              aria-label="Redo"
               title="Redo (Ctrl/Cmd+Shift+Z)"
             >
-              <Redo2 className="w-4 h-4" />
-            </button>
+              <Redo2 className="w-3.5 h-3.5" />
+            </IconButton>
           </div>
 
+          {/* Truthful Save Indicator */}
           <button
             type="button"
             onClick={() => void flushPendingSave()}
-            className={`hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] transition-colors cursor-pointer ${
+            data-testid="save-status-indicator"
+            className={`hidden xl:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[var(--radius-xs)] text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
               saveStatus === 'error'
-                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                : 'bg-zinc-900/80 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'
+                ? 'bg-[var(--status-error)]/15 text-[var(--status-error-text)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)]'
             }`}
-            title="Click to force local IndexedDB save (Ctrl/Cmd+S)"
+            title="Click to save locally to IndexedDB now (Ctrl/Cmd+S)"
           >
             {saveStatus === 'saving' ? (
               <>
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)] animate-pulse" />
                 <span>Saving...</span>
               </>
             ) : saveStatus === 'error' ? (
               <span>Save failed (Retry)</span>
             ) : (
               <>
-                <Check className="w-3 h-3 text-emerald-400" />
+                <Check className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
                 <span>Saved locally</span>
               </>
             )}
           </button>
         </div>
 
-        {/* Aspect Ratio Switcher */}
-        <div className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-zinc-900 border border-[#27272A]">
-          {ASPECT_RATIOS.map((ar) => (
-            <button
-              key={ar.value}
-              onClick={() => updateCanvasStyle({ aspectRatio: ar.value })}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                project.canvasStyle.aspectRatio === ar.value
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {ar.label}
-            </button>
-          ))}
+        {/* Center: Aspect Ratio Switcher */}
+        <div
+          role="group"
+          aria-label="Output aspect ratio"
+          className="hidden lg:inline-flex items-center p-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] gap-0.5"
+        >
+          {ASPECT_RATIOS.map((ar) => {
+            const active = project.canvasStyle.aspectRatio === ar.value;
+            return (
+              <button
+                key={ar.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => updateCanvasStyle({ aspectRatio: ar.value })}
+                className={`px-2.5 py-1 rounded-[var(--radius-xs)] text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+                  active
+                    ? 'bg-[var(--action-primary)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)]'
+                }`}
+              >
+                {ar.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Right: Secondary Utilities + Primary Export */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
+            type="button"
             data-testid="command-palette-trigger"
             onClick={() => setCommandPaletteOpen(true)}
-            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-[#27272A] text-zinc-400 hover:text-zinc-200 text-xs transition-colors cursor-pointer"
+            className="hidden lg:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
             title="Open Command Palette (Ctrl/Cmd+K)"
           >
-            <Search className="w-3.5 h-3.5 text-zinc-500" />
-            <span>Search</span>
-            <kbd className="px-1 py-0.5 rounded bg-zinc-800 border border-zinc-700 text-[9px] font-mono text-zinc-400">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+            <span>Commands</span>
+            <kbd className="px-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">
               Ctrl+K
             </kbd>
           </button>
 
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={isPolishing}
             onClick={() => void handleMagicPolish()}
-            disabled={isPolishing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#596FC9]/15 hover:bg-[#596FC9]/25 border border-[#596FC9]/40 text-[#DCE3FC] text-xs font-semibold transition-all cursor-pointer disabled:opacity-60"
+            iconLeft={!isPolishing ? <Wand2 className="w-3.5 h-3.5 text-[var(--text-accent)]" /> : undefined}
             title="Auto-trim silences, add smart zooms & apply studio styling (Ctrl+Z to undo)"
           >
-            {isPolishing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Wand2 className="w-3.5 h-3.5 text-[#8FA2F2]" />
-            )}
-            <span>{isPolishing ? 'Polishing...' : 'Magic Polish'}</span>
-          </button>
+            {isPolishing ? 'Polishing...' : 'Magic Polish'}
+          </Button>
 
-          <button
+          <Button
+            variant="subtle"
+            size="sm"
+            loading={isArchiving}
             onClick={() => void handleSaveArchive()}
-            disabled={isArchiving}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#27272A] text-zinc-300 text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+            iconLeft={<Archive className="w-3.5 h-3.5" />}
+            className="hidden sm:inline-flex"
             title="Save portable .framely project archive (project JSON + local media)"
           >
-            <Archive className="w-3.5 h-3.5 text-zinc-400" />
-            <span>{isArchiving ? 'Packing...' : '.framely'}</span>
-          </button>
+            {isArchiving ? 'Packing...' : '.framely'}
+          </Button>
 
-          <button
+          <div className="hidden sm:block h-4 w-px bg-[var(--divider-subtle)] mx-0.5" />
+
+          <IconButton
+            variant="ghost"
+            size="sm"
             onClick={() => setInspectorOpen((prev) => !prev)}
-            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+            aria-label={inspectorOpen ? 'Collapse Inspector Panel' : 'Expand Inspector Panel'}
             title={inspectorOpen ? 'Collapse Inspector Panel' : 'Expand Inspector Panel'}
           >
             {inspectorOpen ? (
@@ -311,23 +335,26 @@ export function EditorWorkspace({
             ) : (
               <PanelRightOpen className="w-4 h-4" />
             )}
-          </button>
+          </IconButton>
 
-          <button
+          <IconButton
+            variant="ghost"
+            size="sm"
             onClick={() => setShortcutsModalOpen(true)}
-            className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
+            aria-label="Keyboard Shortcuts"
             title="Keyboard Shortcuts (?)"
           >
             <Keyboard className="w-4 h-4" />
-          </button>
+          </IconButton>
 
-          <button
+          <Button
+            variant="primary"
+            size="md"
             onClick={() => setExportModalOpen(true)}
-            className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white text-xs font-semibold shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
+            iconLeft={<Download className="w-3.5 h-3.5" />}
           >
-            <Download className="w-3.5 h-3.5" />
             Export Video
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -343,10 +370,11 @@ export function EditorWorkspace({
           onPointerDown={startResizeTimeline}
           role="separator"
           aria-orientation="horizontal"
+          aria-label="Resize timeline panel"
           title="Drag to resize timeline height"
-          className="h-1.5 bg-[#121215] hover:bg-[#596FC9]/40 border-t border-[#242429] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
+          className="h-1.5 bg-[var(--bg-panel)] hover:bg-[var(--action-primary)]/40 border-t border-[var(--border-subtle)] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
         >
-          <div className="w-10 h-0.5 rounded-full bg-zinc-700 group-hover:bg-[#8FA2F2] transition-colors" />
+          <div className="w-10 h-0.5 rounded-full bg-[var(--border-control)] group-hover:bg-[var(--text-accent)] transition-colors" />
         </div>
       )}
 
@@ -357,37 +385,39 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {/* Compact Studio Shortcut & Status Hint Bar (24px) */}
-      <footer className="h-6 border-t border-[#27272A] bg-[#0D0D10] px-4 flex items-center justify-between text-[10px] text-zinc-500 shrink-0 select-none">
+      {/* Compact Studio Shortcut & Status Hint Bar */}
+      <footer className="h-7 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 flex items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
         <div className="flex items-center gap-3 truncate">
           {isCroppingSource ? (
-            <span className="text-emerald-400 font-medium">
+            <span className="text-[var(--status-success-text)] font-medium">
               Source Crop active — drag canvas edges to crop taskbar/browser chrome
             </span>
           ) : selectedZoomId ? (
             <span>
-              <strong className="text-zinc-300">Zoom selected</strong> · Drag focal point on canvas
-              or Delete to remove
+              <strong className="font-medium text-[var(--text-primary)]">Zoom selected</strong> ·
+              Drag focal crosshair on preview canvas or press Delete to remove
             </span>
           ) : selectedClipId ? (
             <span>
-              <strong className="text-zinc-300">Space</strong> Play/Pause ·{' '}
-              <strong className="text-zinc-300">S</strong> Split ·{' '}
-              <strong className="text-zinc-300">Z</strong> Zoom ·{' '}
-              <strong className="text-zinc-300">F</strong> Freeze ·{' '}
-              <strong className="text-zinc-300">M</strong> Chapter ·{' '}
-              <strong className="text-zinc-300">Ctrl+K</strong> Commands
+              <strong className="font-medium text-[var(--text-primary)]">Space</strong> Play/Pause ·{' '}
+              <strong className="font-medium text-[var(--text-primary)]">S</strong> Split ·{' '}
+              <strong className="font-medium text-[var(--text-primary)]">Z</strong> Zoom ·{' '}
+              <strong className="font-medium text-[var(--text-primary)]">F</strong> Freeze ·{' '}
+              <strong className="font-medium text-[var(--text-primary)]">M</strong> Chapter ·{' '}
+              <strong className="font-medium text-[var(--text-primary)]">Ctrl+K</strong> Commands
             </span>
           ) : (
-            <span>Click canvas to set zoom target · Press ? for all shortcuts</span>
+            <span>Click preview canvas to target zoom · Press ? for shortcuts</span>
           )}
         </div>
-        <div className="hidden sm:flex items-center gap-3 text-zinc-500 shrink-0 font-mono">
+        <div className="hidden sm:flex items-center gap-3 text-[var(--text-secondary)] shrink-0 font-mono tabular-nums">
           <span>
-            {project.media.width}x{project.media.height}
+            {project.media.width}×{project.media.height}
           </span>
           <span>{project.canvasStyle.aspectRatio}</span>
-          <span>{project.clips.length} clips</span>
+          <span>
+            {project.clips.length} {project.clips.length === 1 ? 'clip' : 'clips'}
+          </span>
         </div>
       </footer>
       {exportModalSlot}

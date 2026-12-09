@@ -508,23 +508,23 @@ export function ExportModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
-        className="w-full max-w-lg max-h-[90vh] rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-lg max-h-[90vh] rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#27272A] flex items-center justify-between shrink-0">
+        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-indigo-400" />
-            <h2 id="export-modal-title" className="text-sm font-semibold text-zinc-100">
+            <Download className="w-4 h-4 text-[var(--text-accent)]" />
+            <h2 id="export-modal-title" className="text-sm font-medium text-[var(--text-primary)]">
               {results.length > 0
                 ? 'Export Complete'
                 : isExporting
                 ? 'Rendering Locally'
-                : 'Pro Export Suite'}
+                : 'Export Video'}
             </h2>
           </div>
           <button
@@ -602,15 +602,16 @@ export function ExportModal() {
                   <div className="space-y-3 text-xs">
                     <div className="space-y-1.5">
                       <label className="text-zinc-400 block">Resolution</label>
-                      <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                         {(['720p', '1080p', '4k'] as ExportResolution[]).map((res) => (
                           <button
                             key={res}
+                            type="button"
                             onClick={() => setResolution(res)}
-                            className={`py-2 rounded-xl border font-medium uppercase cursor-pointer ${
+                            className={`py-2 rounded-[var(--radius-sm)] border font-medium uppercase cursor-pointer transition-colors ${
                               resolution === res
-                                ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                                ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                             }`}
                           >
                             {res}
@@ -619,7 +620,7 @@ export function ExportModal() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-3">
                       <div className="space-y-1.5">
                         <label className="text-zinc-400 block">Frame Rate</label>
                         <div className="grid grid-cols-2 gap-2">
@@ -641,7 +642,7 @@ export function ExportModal() {
 
                       <div className="space-y-1.5">
                         <label className="text-zinc-400 block">Bitrate Quality</label>
-                        <div className="grid grid-cols-4 gap-1">
+                        <div className="grid grid-cols-4 gap-2">
                           {(
                             [
                               { id: 'draft', label: 'Draft' },
@@ -659,7 +660,7 @@ export function ExportModal() {
                                   setFps(30);
                                 }
                               }}
-                              className={`py-2 px-1 rounded-xl border text-[11px] font-medium cursor-pointer truncate ${
+                              className={`py-2 px-2 rounded-xl border text-xs font-medium cursor-pointer ${
                                 quality === q.id
                                   ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
                                   : 'bg-zinc-900 border-zinc-800 text-zinc-400'
@@ -672,19 +673,19 @@ export function ExportModal() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800/80 text-[11px] text-zinc-400">
-                      <span>Estimated MP4 File Size</span>
-                      <span className="font-mono text-zinc-200">
-                        ~
-                        {formatBytes(
-                          estimateExportBytes(
-                            getEditedDurationMs(project.clips),
-                            { resolution, fps, quality },
-                            project.media.hasAudio && !project.audioConfig.muted
-                          )
-                        )}
-                      </span>
-                    </div>
+                      <div className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+                        <span>Estimated output size (approximate)</span>
+                        <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                          ~
+                          {formatBytes(
+                            estimateExportBytes(
+                              getEditedDurationMs(project.clips),
+                              { resolution, fps, quality },
+                              project.media.hasAudio && !project.audioConfig.muted
+                            )
+                          )}
+                        </span>
+                      </div>
 
                     <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/50 border border-zinc-800/70 text-[11px] text-zinc-300 cursor-pointer">
                       <span>Stream Directly to Disk (Zero-RAM for 4K / Long Clips)</span>
@@ -932,15 +933,16 @@ export function ExportModal() {
                 {results.map((item) => (
                   <div
                     key={item.filename}
-                    className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-3"
+                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--status-success)]/10 border border-[var(--status-success)]/35 flex items-center gap-3"
                   >
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)] shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-emerald-200 truncate">
+                      <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                         {item.filename}
                       </p>
-                      <p className="text-[11px] text-emerald-300/80">
-                        {formatBytes(item.blob.size)} • {(item.elapsedMs / 1000).toFixed(1)}s
+                      <p className="text-xs text-[var(--status-success-text)] tabular-nums">
+                        Measured output: {formatBytes(item.blob.size)} · rendered in{' '}
+                        {(item.elapsedMs / 1000).toFixed(1)}s
                       </p>
                     </div>
                     {item.url && (

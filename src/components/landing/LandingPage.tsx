@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   ArrowRight,
   ChevronDown,
+  Upload,
 } from 'lucide-react';
 import type { Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
@@ -523,6 +524,18 @@ export function LandingPage() {
             >
               Explore the demo
             </button>
+            {supportsDisplayCapture && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setView('recording-setup');
+                }}
+                className="w-full text-left py-2.5 text-[15px] font-medium text-[var(--text-accent)] cursor-pointer"
+              >
+                Start recording
+              </button>
+            )}
             <a
               href={`${SUPPORT_CONFIG.githubRepoUrl}#readme`}
               target="_blank"
@@ -592,6 +605,38 @@ export function LandingPage() {
           aria-labelledby="hero-heading"
           className="max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 pt-6 sm:pt-10 pb-10 sm:pb-20 space-y-6 sm:space-y-8"
         >
+          {!isLoading && projects.length > 0 && (
+            <div
+              data-testid="returning-user-bar"
+              className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <FolderOpen className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
+                <span className="text-[var(--text-muted)] shrink-0">Recent project:</span>
+                <span className="font-medium text-[var(--text-primary)] truncate">
+                  {projects[0].title}
+                </span>
+                <span className="hidden sm:inline text-[var(--text-muted)] tabular-nums">
+                  {formatDuration(getEditedDurationMs(projects[0].clips))}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <a
+                  href="#local-projects"
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4"
+                >
+                  All projects ({projects.length})
+                </a>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleOpenProject(projects[0])}
+                >
+                  Resume latest
+                </Button>
+              </div>
+            </div>
+          )}
           {(showCompatBanner || stagedSharedPreset || orphanedSessions.length > 0) && (
             <div className="space-y-3">
               {showCompatBanner && (
@@ -714,6 +759,23 @@ export function LandingPage() {
                     </Button>
                     <button
                       type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="h-10 px-3 rounded-[var(--radius-md)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      <span>Import clip</span>
+                    </button>
+                    {supportsDisplayCapture && (
+                      <button
+                        type="button"
+                        onClick={() => setView('recording-setup')}
+                        className="h-10 px-3 rounded-[var(--radius-md)] text-[var(--text-accent)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer"
+                      >
+                        <span>Start recording</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
                       onClick={handleShareDesktopLink}
                       aria-label="Share desktop studio link"
                       className="h-10 px-3 rounded-[var(--radius-md)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer"
@@ -724,8 +786,8 @@ export function LandingPage() {
                   </div>
                   <p className="text-[13px] text-[var(--text-muted)]">
                     {supportsDisplayCapture
-                      ? 'Screen capture and existing clip imports are available in this browser.'
-                      : 'Record on desktop with Chrome, Edge or Brave.'}
+                      ? 'Screen capture, demo exploration, and clip imports are available in this browser.'
+                      : 'Demo exploration and clip imports work here; screen capture requires desktop Chrome, Edge, or Brave.'}
                   </p>
                 </div>
               ) : (
@@ -803,8 +865,8 @@ export function LandingPage() {
               className="w-full aspect-video object-cover block"
             />
             <figcaption className="px-4 py-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="truncate">Sample capture exported locally from Framely</span>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+                <span>Sample capture exported locally from Framely</span>
                 <span className="hidden md:inline text-[var(--border-control)]">·</span>
                 <span className="hidden md:inline">Drop MP4, WebM, MOV, or .framely anywhere</span>
               </div>
@@ -1095,7 +1157,7 @@ export function LandingPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-4">
-            {isMobileShowcase && !showMobileEditorAnyway ? (
+            {isMobileShowcase && !showMobileEditorAnyway && !supportsDisplayCapture ? (
               <>
                 <Button variant="primary" size="lg" onClick={handleCopyDesktopLink}>
                   Copy desktop link
@@ -1168,7 +1230,12 @@ export function LandingPage() {
                       type="button"
                       onClick={() => setView('recording-setup')}
                       disabled={!supportsDisplayCapture}
-                      className="hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                      title={
+                        supportsDisplayCapture
+                          ? 'Open recording studio'
+                          : 'Screen capture requires a supported desktop browser'
+                      }
+                      className="hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       Studio
                     </button>

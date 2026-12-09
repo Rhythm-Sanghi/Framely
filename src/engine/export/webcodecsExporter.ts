@@ -399,6 +399,7 @@ export async function exportWithWebCodecs(
           video: { codec: 'avc', width, height },
           audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: targetSampleRate } : undefined,
           fastStart: false,
+          firstTimestampBehavior: 'offset',
         });
       }
       if (opfsWritable) {
@@ -418,6 +419,7 @@ export async function exportWithWebCodecs(
           video: { codec: 'avc', width, height },
           audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: targetSampleRate } : undefined,
           fastStart: false,
+          firstTimestampBehavior: 'offset',
         });
       }
       return new Muxer({
@@ -425,6 +427,7 @@ export async function exportWithWebCodecs(
         video: { codec: 'avc', width, height },
         audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: targetSampleRate } : undefined,
         fastStart: 'in-memory',
+        firstTimestampBehavior: 'offset',
       });
     };
 

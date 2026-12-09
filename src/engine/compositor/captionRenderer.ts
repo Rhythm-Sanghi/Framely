@@ -83,22 +83,30 @@ export function drawCaptions(
 
   const isVertical = canvasHeight > canvasWidth;
   const maxContentW = canvasWidth * (isVertical ? 0.8 : 0.84); // 10% inset on 9:16, 8% inset on 16:9
-  const spaceW = ctx.measureText(' ').width * 1.15;
+  const spaceW = ctx.measureText(' ').width * (config.preset === 'creator-pop' ? 1.25 : 1.15);
 
   interface WordMetric {
     word: TranscriptWord;
     width: number;
+    extraPad: number;
     isActive: boolean;
   }
 
-  const wordMetrics: WordMetric[] = activeGroup.words.map((w) => ({
-    word: w,
-    width: ctx.measureText(w.word).width,
-    isActive: sourceTimeMs >= w.startMs && sourceTimeMs <= w.endMs + 80,
-  }));
+  const wordMetrics: WordMetric[] = activeGroup.words.map((w) => {
+    const width = ctx.measureText(w.word).width;
+    const isActive = sourceTimeMs >= w.startMs && sourceTimeMs <= w.endMs + 80;
+    const extraPad = config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.065) : 0;
+    return {
+      word: w,
+      width,
+      extraPad,
+      isActive,
+    };
+  });
 
   const measureLine = (items: WordMetric[]) =>
-    items.reduce((acc, m) => acc + m.width, 0) + spaceW * Math.max(0, items.length - 1);
+    items.reduce((acc, m) => acc + m.width + m.extraPad * 2, 0) +
+    spaceW * Math.max(0, items.length - 1);
 
   const totalTextW = measureLine(wordMetrics);
 
@@ -165,7 +173,8 @@ export function drawCaptions(
     let cursorX = (canvasWidth - line.width) / 2;
 
     for (const item of line.items) {
-      const wordCenterX = cursorX + item.width / 2;
+      const wordX = cursorX + item.extraPad;
+      const wordCenterX = wordX + item.width / 2;
       ctx.save();
 
       if (config.preset === 'highlighter' && item.isActive) {
@@ -174,7 +183,7 @@ export function drawCaptions(
         ctx.fillStyle = config.highlightColor || '#6366f1';
         ctx.beginPath();
         ctx.roundRect(
-          cursorX - hPadX,
+          wordX - hPadX,
           lineY - fontSize / 2 - hPadY,
           item.width + hPadX * 2,
           fontSize + hPadY * 2,
@@ -201,7 +210,7 @@ export function drawCaptions(
           ctx.lineWidth = 4.2 * scaleUnit;
           ctx.lineJoin = 'round';
           ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.strokeText(item.word.word, cursorX, lineY);
+          ctx.strokeText(item.word.word, wordX, lineY);
         }
       }
 
@@ -214,10 +223,10 @@ export function drawCaptions(
       }
 
       ctx.textAlign = 'left';
-      ctx.fillText(item.word.word, cursorX, lineY);
+      ctx.fillText(item.word.word, wordX, lineY);
       ctx.restore();
 
-      cursorX += item.width + spaceW;
+      cursorX += item.width + item.extraPad * 2 + spaceW;
     }
   });
 

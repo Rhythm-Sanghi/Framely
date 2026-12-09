@@ -25,9 +25,9 @@ function attachRuntimeGuards(page: Page) {
 
 async function openDemoInEditor(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', { name: /Try Interactive Demo/i }).click();
+  await page.getByRole('button', { name: /Explore the demo/i }).first().click();
   await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('Loading media from IndexedDB...')).toBeHidden({ timeout: 25_000 });
+  await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 25_000 });
 }
 
 test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
@@ -40,12 +40,11 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.goto('/');
 
     await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /Start Recording/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Try Interactive Demo/i })).toBeVisible();
-    await expect(page.getByText(/Local WebCodecs MP4 Export/i).first()).toBeVisible();
-    await expect(page.getByTestId('bento-feature-grid')).toBeVisible();
-    await expect(page.getByTestId('comparison-table')).toBeVisible();
-    await expect(page.getByRole('heading', { name: /How Framely Compares/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Start Recording/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Explore the demo/i }).first()).toBeVisible();
+    await expect(page.getByTestId('before-after-toggle')).toBeVisible();
+    await expect(page.getByRole('region', { name: /Core studio capabilities/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -147,7 +146,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await openDemoInEditor(page);
 
     await page.getByRole('button', { name: /Export Video/i }).click();
-    await expect(page.getByText('Pro Export Suite')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Export Video' })).toBeVisible();
 
     // 1. PNG Frame Capture
     const pngDownloadPromise = page.waitForEvent('download');
@@ -249,7 +248,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByRole('button', { name: '720p', exact: true }).click();
     await page.getByRole('button', { name: '30 fps', exact: true }).click();
     await page.getByRole('button', { name: 'Standard', exact: true }).click();
-    await expect(page.getByText('Estimated MP4 File Size')).toBeVisible();
+    await expect(page.getByText(/Estimated output size/i)).toBeVisible();
 
     const downloadPromise = page.waitForEvent('download', { timeout: 90_000 });
     await page.getByRole('button', { name: /Export MP4 Video/i }).click();
@@ -372,11 +371,16 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const guards = attachRuntimeGuards(page);
     await page.goto('/');
 
-    const slider = page.getByTestId('before-after-slider');
-    await expect(slider).toBeVisible();
-    await slider.focus();
+    const toggle = page.getByTestId('before-after-toggle');
+    await expect(toggle).toBeVisible();
+    const rawTab = toggle.getByRole('tab', { name: /Raw recording/i });
+    const framelyTab = toggle.getByRole('tab', { name: /Framely output/i });
+    await expect(framelyTab).toHaveAttribute('aria-selected', 'true');
+    await framelyTab.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(rawTab).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('ArrowRight');
-    await expect(slider).toHaveAttribute('aria-valuenow', '57');
+    await expect(framelyTab).toHaveAttribute('aria-selected', 'true');
 
     // Launch Demo and verify 6 Look Recipes
     await openDemoInEditor(page);
@@ -493,14 +497,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     });
 
     await page.goto('/');
-    await page.getByRole('button', { name: /Cursor Extension/i }).click();
+    await page.getByRole('button', { name: /Cursor tracking extension/i }).last().click();
     await page.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
     await page.getByRole('button', { name: /Connect \/ Test Bridge/i }).click();
     await expect(page.getByRole('button', { name: /Connected · 2560x1440/i })).toBeVisible();
     await page.getByLabel('Close cursor companions').click();
 
     // Verify connected bridge pill inside RecordingStudio setup
-    await page.getByRole('button', { name: /Start Recording/i }).click();
+    await page.getByRole('button', { name: /Start Recording/i }).first().click();
     await expect(page.getByText('Desktop Bridge Connected')).toBeVisible();
 
     guards.assertClean();
@@ -559,7 +563,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
 
-    const totalClock = page.locator('div.font-mono.text-xs.text-zinc-300 span.text-zinc-500').first();
+    const totalClock = page.getByTestId('transport-total-time');
     const initialDuration = (await totalClock.textContent())?.trim() ?? '';
 
     // Open Command Palette via Control+K, search "Freeze", press Enter
@@ -649,7 +653,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await openDemoInEditor(page);
     await page.getByRole('button', { name: /Export Video/i }).click();
     await page.getByRole('button', { name: /Draft/i }).first().click();
-    await expect(page.getByRole('button', { name: '720p', exact: true })).toHaveClass(/border-indigo-500/);
+    await expect(page.getByRole('button', { name: '720p', exact: true })).toHaveClass(/border-\[var\(--action-primary\)\]/);
 
     guards.assertClean();
   });
@@ -771,11 +775,11 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth
     );
     expect(mobileOverflow).toBe(false);
-    await expect(page.getByTestId('before-after-slider')).toBeVisible();
+    await expect(page.getByTestId('before-after-toggle')).toBeVisible();
     await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
-    await expect(page.getByTestId('bento-feature-grid')).toBeVisible();
-    await expect(page.getByTestId('comparison-table')).toBeVisible();
-    await expect(page.getByRole('heading', { name: /How Framely Compares/i })).toBeVisible();
+    await expect(page.getByRole('region', { name: /Core studio capabilities/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /A better way to show your work\./i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
     await page.getByTestId('mobile-copy-link-btn').click();
 
     // 2. Social OG image (1200x630), PWA PNG icons, companion ZIPs, and Cloudflare _headers
@@ -830,7 +834,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     // 1. Create a saved project, seed orphaned recording chunks, run Clean Cache & Delete Project -> chunks must remain intact
     await openDemoInEditor(page);
     await page.getByTitle('Back to Projects').click();
-    await expect(page.getByText('Interactive SaaS Demo')).toBeVisible();
+    await expect(page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' })).toBeVisible();
 
     await page.evaluate(async () => {
       await new Promise<void>((resolve, reject) => {
@@ -858,6 +862,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.reload();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 
+    const cacheToggle = page.getByRole('button', { name: /Manage local cache/i });
+    if (await cacheToggle.isVisible()) {
+      await cacheToggle.click();
+    }
     await page.getByRole('button', { name: 'Clean Cache' }).click();
     await expect(page.getByText(/Local IndexedDB storage is already clean|Cleaned \d+ orphaned/i)).toBeVisible();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
@@ -977,7 +985,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByTitle('Back to Projects').click();
     await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
     await page.reload();
-    await page.getByText('Interactive SaaS Demo').first().click();
+    await page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Mask' }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
@@ -991,16 +999,17 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     await page.getByTitle('Back to Projects').click();
     await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
-    await page.getByRole('button', { name: /Try Interactive Demo/i }).click();
+    await page.getByRole('button', { name: /Explore the demo/i }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByTitle('Back to Projects').click();
     await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
-    await expect(page.getByText('Interactive SaaS Demo')).toHaveCount(2);
+    const demoCards = page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' });
+    await expect(demoCards).toHaveCount(2);
 
     await page.reload();
     await page.reload();
-    await expect(page.getByText('Interactive SaaS Demo')).toHaveCount(2);
-    await page.getByText('Interactive SaaS Demo').nth(1).click();
+    await expect(demoCards).toHaveCount(2);
+    await demoCards.nth(1).click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Mask' }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
@@ -1532,7 +1541,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     // Close ExportModal cleanly and return to Landing in the same SPA session so live networkAudit counter persists
     await page.locator('div.fixed.inset-0.z-50 button:has(svg.lucide-x)').first().click();
     await page.getByTitle('Back to Projects').click();
-    await expect(page.getByTestId('upload-audit-badge')).toContainText('0 B Uploaded');
+    await expect(page.getByTestId('upload-audit-badge')).toContainText(/0 B uploaded/i);
 
     guards.assertClean();
   });
@@ -1768,7 +1777,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 4. Extension modal & Diagnostics modal both support role=dialog + Escape
     await page.getByTitle('Back to Projects').click();
-    await page.getByRole('button', { name: /Cursor Extension/i }).click();
+    await page.getByRole('button', { name: /Cursor tracking extension/i }).last().click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
@@ -1802,6 +1811,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await noCapPage.goto(baseURL!);
     await expect(noCapPage.getByText(/Limited Browser Media Support Detected/i)).toBeVisible();
     await expect(noCapPage.getByTestId('mobile-showcase-cta')).toHaveCount(0);
+
+    // 1b. Mobile viewport without getDisplayMedia hides Start recording and shows mobile copy
+    await noCapPage.setViewportSize({ width: 390, height: 844 });
+    await expect(noCapPage.getByTestId('mobile-showcase-cta')).toBeVisible();
+    await expect(noCapPage.getByTestId('mobile-showcase-cta').getByRole('button', { name: /Start recording/i })).toHaveCount(0);
+    await expect(noCapPage.getByText(/Demo exploration and clip imports work here/i)).toBeVisible();
     await noCapCtx.close();
 
     // 2. Non-video file drop gives clear supported-formats error message
@@ -1896,7 +1911,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 2. React mounts cleanly without errors on top of pre-rendered content
     await page.goto('/');
-    await expect(page.getByRole('button', { name: /Try Interactive Demo/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Explore the demo/i }).first()).toBeVisible();
 
     // 3. Version parity across package.json, extension, diagnostics, and error boundary
     const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));
@@ -1980,6 +1995,19 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
         () => document.documentElement.scrollWidth > window.innerWidth + 1
       );
       expect(overflow, `horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      await page.evaluate(async () => {
+        for (const img of Array.from(document.querySelectorAll('img'))) {
+          img.scrollIntoView({ behavior: 'instant' });
+          if (!img.complete) {
+            await new Promise<void>((res) => {
+              img.addEventListener('load', () => res(), { once: true });
+              img.addEventListener('error', () => res(), { once: true });
+              setTimeout(res, 4000);
+            });
+          }
+        }
+        window.scrollTo(0, 0);
+      });
       const brokenImgs = await page.evaluate(() =>
         Array.from(document.querySelectorAll('img')).filter((img) => !img.complete || img.naturalWidth === 0).length
       );

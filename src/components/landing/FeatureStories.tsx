@@ -65,7 +65,7 @@ export function FeatureStories({
               loop
               playsInline
               preload="none"
-              aria-label="Spring auto-zoom and cursor smoothing clip rendered in Framely"
+              aria-label="Spring auto-zoom and cursor smoothing clip on a Northstar CLI developer tutorial rendered in Framely"
               onPlay={() => setZoomPlaying(true)}
               onPause={() => setZoomPlaying(false)}
               className="w-full aspect-video object-cover block"
@@ -167,8 +167,8 @@ export function FeatureStories({
               }
               alt={
                 stylingVariant === 'dark'
-                  ? 'Meridian recording rendered inside Minimal Browser chrome on dark slate backdrop'
-                  : 'Same recording rendered inside macOS Sonoma window chrome on Nordic Ice light backdrop'
+                  ? 'Atelier Form architectural site rendered inside Minimal Browser chrome on dark slate backdrop'
+                  : 'Atelier Form architectural site rendered inside macOS Sonoma window chrome on Nordic Ice light backdrop'
               }
               width={1280}
               height={720}
@@ -194,7 +194,7 @@ export function FeatureStories({
           <figure className="rounded-[var(--radius-media)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] overflow-hidden">
             <img
               src="/media/feature-captions.png"
-              alt="Framely Apple Minimal caption overlay with active word highlighting over sample footage"
+              alt="Acoustics Lesson 03 recording with Framely Apple Minimal caption overlay and active word highlighting"
               width={1280}
               height={720}
               loading="lazy"
@@ -202,7 +202,7 @@ export function FeatureStories({
               className="w-full aspect-video object-cover block"
             />
             <figcaption className="px-4 py-2.5 border-t border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
-              On-screen caption pass with inline word-by-word highlight.
+              On-screen caption pass with inline word-by-word highlight on Acoustics Lesson 03.
             </figcaption>
           </figure>
         </div>

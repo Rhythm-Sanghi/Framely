@@ -78,33 +78,41 @@ export function InspectorSidebar() {
   };
 
   return (
-    <aside className="w-80 border-l border-[#27272A] bg-[#18181B] flex flex-col shrink-0 min-h-0">
-      {/* Tab Strip */}
-      <div className="flex overflow-x-auto border-b border-[#27272A] bg-zinc-950/40 shrink-0">
+    <aside
+      aria-label="Editing Inspector"
+      className="w-80 border-l border-[var(--border-subtle)] bg-[var(--bg-panel)] flex flex-col shrink-0 min-h-0"
+    >
+      {/* Section Switcher */}
+      <nav
+        aria-label="Inspector sections"
+        className="flex overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 shrink-0"
+      >
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
+              type="button"
+              aria-pressed={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`min-w-[54px] flex-1 py-2.5 px-1.5 flex flex-col items-center gap-1 text-[10px] font-medium border-b-2 transition-colors cursor-pointer shrink-0 ${
+              className={`min-w-[52px] flex-1 py-2.5 px-1.5 flex flex-col items-center gap-1 text-[11px] font-medium border-b-2 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] ${
                 active
-                  ? 'border-indigo-500 text-indigo-300 bg-indigo-500/10'
-                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                  ? 'border-[var(--action-primary)] text-[var(--text-primary)] bg-[var(--bg-panel)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className={`w-3.5 h-3.5 ${active ? 'text-[var(--text-accent)]' : ''}`} />
               {tab.label}
             </button>
           );
         })}
-      </div>
+      </nav>
 
-      {/* Quick 1-Click Look Recipes Strip */}
-      <div className="px-3 py-2.5 border-b border-[#27272A] bg-zinc-950/30 shrink-0 space-y-1.5">
-        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-          <span>Looks (1-Click Studio Recipes)</span>
+      {/* Studio Look Presets Strip */}
+      <div className="px-3.5 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] shrink-0 space-y-2">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-medium text-[var(--text-secondary)]">Studio looks</span>
           <button
             type="button"
             onClick={() => {
@@ -118,14 +126,14 @@ export function InspectorSidebar() {
                 addToast('Preset exceeds URL length cap', 'error');
               }
             }}
-            className="inline-flex items-center gap-1 text-[10px] font-medium normal-case text-indigo-300 hover:text-indigo-200 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] cursor-pointer"
             title="Copy shareable preset URL for current look"
           >
-            <Share2 className="w-2.5 h-2.5" />
+            <Share2 className="w-3 h-3" />
             <span>Share</span>
           </button>
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           {LOOK_RECIPES.map((recipe) => (
             <button
               key={recipe.id}
@@ -135,13 +143,13 @@ export function InspectorSidebar() {
                 addToast(`Applied look: ${recipe.name}`, 'success');
               }}
               title={recipe.tagline}
-              className="px-2 py-1.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-indigo-500/50 text-left flex items-center gap-1.5 transition-colors cursor-pointer group"
+              className="px-2 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] hover:border-[var(--border-control)] text-left flex items-center gap-1.5 transition-colors cursor-pointer group"
             >
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25"
                 style={{ backgroundImage: recipe.swatchCss }}
               />
-              <span className="text-[10px] font-medium text-zinc-300 group-hover:text-white truncate">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] truncate">
                 {recipe.shortName}
               </span>
             </button>
@@ -149,19 +157,36 @@ export function InspectorSidebar() {
         </div>
       </div>
 
+      {/* Contextual Active Selection Hint (if zoom selected outside Zoom tab) */}
+      {selectedZoom && activeTab !== 'zoom' && (
+        <div className="px-3.5 py-2 border-b border-[var(--border-subtle)] bg-[var(--action-primary)]/10 flex items-center justify-between gap-2 text-xs">
+          <span className="text-[var(--text-primary)] font-medium truncate">
+            Zoom selected ({selectedZoom.scale.toFixed(1)}×)
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab('zoom')}
+            className="text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-2 shrink-0 cursor-pointer"
+          >
+            Edit zoom
+          </button>
+        </div>
+      )}
+
       {/* Inspector Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
         {activeTab === 'background' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-900 border border-[#27272A]">
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
               {(['gradient', 'solid', 'image'] as const).map((type) => (
                 <button
                   key={type}
+                  type="button"
                   onClick={() => updateCanvasStyle({ backgroundType: type })}
-                  className={`py-1.5 rounded-lg capitalize font-medium transition-colors cursor-pointer ${
+                  className={`py-1.5 rounded-[var(--radius-xs)] capitalize font-medium transition-colors cursor-pointer ${
                     canvasStyle.backgroundType === type
-                      ? 'bg-indigo-500 text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      ? 'bg-[var(--bg-interactive)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {type}
@@ -175,12 +200,14 @@ export function InspectorSidebar() {
                   {GRADIENT_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
+                      type="button"
+                      aria-label={preset.name}
                       onClick={() => updateCanvasStyle({ gradientId: preset.id })}
                       title={preset.name}
-                      className={`h-11 rounded-lg border transition-all cursor-pointer ${
+                      className={`h-10 rounded-[var(--radius-sm)] border transition-all cursor-pointer ${
                         canvasStyle.gradientId === preset.id
-                          ? 'border-white ring-2 ring-indigo-500 scale-105'
-                          : 'border-zinc-700 hover:border-zinc-500'
+                          ? 'border-[var(--brand-porcelain)] ring-2 ring-[var(--action-primary)]'
+                          : 'border-[var(--border-subtle)] hover:border-[var(--border-control)]'
                       }`}
                       style={{ background: preset.css }}
                     />
@@ -433,6 +460,7 @@ export function InspectorSidebar() {
         {activeTab === 'zoom' && (
           <div className="space-y-4">
             <button
+              type="button"
               onClick={() =>
                 addZoomSegment({
                   startTimeMs: currentTimeMs,
@@ -443,27 +471,29 @@ export function InspectorSidebar() {
                   preset: 'snappy',
                 })
               }
-              className="w-full py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="w-full py-2 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Zoom at Playhead
             </button>
 
             {selectedZoom ? (
-              <div className="p-3.5 rounded-xl bg-zinc-900/90 border border-indigo-500/40 space-y-3.5">
+              <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--action-primary)]/45 space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-indigo-300">Selected Zoom Keyframe</span>
+                  <span className="font-medium text-[var(--text-accent)]">Selected Zoom Keyframe</span>
                   <button
+                    type="button"
                     onClick={() => deleteZoomSegment(selectedZoom.id)}
-                    className="p-1 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-zinc-800 cursor-pointer"
+                    aria-label="Delete zoom keyframe"
+                    className="p-1 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--bg-interactive)] cursor-pointer"
                     title="Delete Zoom"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                <p className="text-[11px] text-zinc-400">
-                  Click or drag directly on the video preview to reposition the focal crosshair.
+                <p className="text-xs text-[var(--text-muted)]">
+                  Drag the crosshair on the preview canvas to move the zoom focal point.
                 </p>
 
                 <SliderField
@@ -477,16 +507,17 @@ export function InspectorSidebar() {
                 />
 
                 <div className="space-y-1.5">
-                  <label className="text-zinc-400 block">Spring Physics Preset</label>
+                  <label className="text-[var(--text-secondary)] block">Spring Physics Preset</label>
                   <div className="grid grid-cols-4 gap-1">
                     {(['snappy', 'smooth', 'bouncy', 'custom'] as SpringPreset[]).map((preset) => (
                       <button
                         key={preset}
+                        type="button"
                         onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
-                        className={`py-1.5 rounded-lg capitalize text-[11px] font-medium border transition-colors cursor-pointer ${
+                        className={`py-1.5 rounded-[var(--radius-xs)] capitalize text-xs font-medium border transition-colors cursor-pointer ${
                           selectedZoom.preset === preset
-                            ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                            : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-[var(--action-primary)]/20 border-[var(--action-primary)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         {preset}

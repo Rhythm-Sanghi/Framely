@@ -54,10 +54,14 @@ export async function deleteBrandPreset(id: string): Promise<void> {
   await db.brandPresets.delete(id);
 }
 
+let lastMonotonicProjectTs = 0;
+
 export async function saveProject(project: Project): Promise<void> {
+  const now = Date.now();
+  lastMonotonicProjectTs = Math.max(now, lastMonotonicProjectTs + 1);
   await db.projects.put({
     ...project,
-    updatedAt: Date.now(),
+    updatedAt: lastMonotonicProjectTs,
   });
   notifyDataSync('projects-changed');
 }

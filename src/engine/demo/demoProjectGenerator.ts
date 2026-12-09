@@ -364,58 +364,85 @@ async function tryGenerateWithWebCodecs(
     video: { codec: 'avc', width, height },
     audio: encodeAudio ? { codec: 'aac', numberOfChannels: 2, sampleRate: 48000 } : undefined,
     fastStart: 'in-memory',
+    firstTimestampBehavior: 'offset',
   });
 
+  let encodeError: unknown = null;
   const videoEncoder = new VideoEncoder({
-    output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-    error: () => {},
+    output: (chunk, meta) => {
+      try {
+        muxer.addVideoChunk(chunk, meta);
+      } catch (err) {
+        encodeError = err;
+      }
+    },
+    error: (err) => {
+      encodeError = err;
+    },
   });
-  videoEncoder.configure({
-    codec,
-    width,
-    height,
-    bitrate: 6_000_000,
-    framerate: fps,
-  });
-
-  const canvas =
-    typeof OffscreenCanvas !== 'undefined'
-      ? new OffscreenCanvas(width, height)
-      : Object.assign(document.createElement('canvas'), { width, height });
-  const ctx = canvas.getContext('2d') as
-    | CanvasRenderingContext2D
-    | OffscreenCanvasRenderingContext2D;
-
-  const totalFrames = Math.ceil((durationMs / 1000) * fps);
-  const frameDurationUs = Math.round(1_000_000 / fps);
-
-  for (let i = 0; i < totalFrames; i++) {
-    const tMs = (i / fps) * 1000;
-    drawDemoDashboardFrame(ctx, width, height, tMs);
-
-    while (videoEncoder.encodeQueueSize > 8) {
-      await new Promise((r) => setTimeout(r, 4));
-    }
-
-    const vf = new VideoFrame(canvas as CanvasImageSource, {
-      timestamp: i * frameDurationUs,
-      duration: frameDurationUs,
+  try {
+    videoEncoder.configure({
+      codec,
+      width,
+      height,
+      bitrate: 6_000_000,
+      framerate: fps,
     });
-    try {
-      // Dense 10-frame keyframe interval keeps random-access export/scrub seeking instant
-      videoEncoder.encode(vf, { keyFrame: i % 10 === 0 });
-    } finally {
-      vf.close();
-    }
-  }
 
-  await videoEncoder.flush();
+    const canvas =
+      typeof OffscreenCanvas !== 'undefined'
+        ? new OffscreenCanvas(width, height)
+        : Object.assign(document.createElement('canvas'), { width, height });
+    const ctx = canvas.getContext('2d') as
+      | CanvasRenderingContext2D
+      | OffscreenCanvasRenderingContext2D;
+
+    const totalFrames = Math.ceil((durationMs / 1000) * fps);
+    const frameDurationUs = Math.round(1_000_000 / fps);
+
+    for (let i = 0; i < totalFrames; i++) {
+      if (encodeError) throw encodeError;
+      const tMs = (i / fps) * 1000;
+      drawDemoDashboardFrame(ctx, width, height, tMs);
+
+      while (videoEncoder.encodeQueueSize > 8) {
+        await new Promise((r) => setTimeout(r, 4));
+      }
+
+      const vf = new VideoFrame(canvas as CanvasImageSource, {
+        timestamp: i * frameDurationUs,
+        duration: frameDurationUs,
+      });
+      try {
+        // Dense 10-frame keyframe interval keeps random-access export/scrub seeking instant
+        videoEncoder.encode(vf, { keyFrame: i % 10 === 0 });
+      } finally {
+        vf.close();
+      }
+    }
+
+    await videoEncoder.flush();
+    if (encodeError) throw encodeError;
+  } catch {
+    try {
+      videoEncoder.close();
+    } catch {}
+    return null;
+  }
   videoEncoder.close();
 
   if (encodeAudio) {
     const audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-      error: () => {},
+      output: (chunk, meta) => {
+        try {
+          muxer.addAudioChunk(chunk, meta);
+        } catch (err) {
+          encodeError = err;
+        }
+      },
+      error: (err) => {
+        encodeError = err;
+      },
     });
     audioEncoder.configure({
       codec: 'mp4a.40.2',
@@ -460,6 +487,11 @@ async function generateFallbackWebm(
   height: number,
   durationMs: number
 ): Promise<Blob> {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error(
+      'Media encoding (WebCodecs and MediaRecorder) is unavailable in this browser. Open Framely in desktop Chrome, Edge, or Brave to generate the interactive demo.'
+    );
+  }
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;

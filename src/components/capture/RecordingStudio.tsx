@@ -540,18 +540,22 @@ export function RecordingStudio() {
 
   if (view === 'recording') {
     return (
-      <div className="min-h-screen bg-[#09090B] flex flex-col items-center justify-center p-6 gap-6">
-        <div className="w-full max-w-3xl rounded-2xl bg-[#18181B] border border-[#27272A] overflow-hidden shadow-2xl">
-          <div className="px-4 py-2.5 border-b border-[#27272A] flex items-center justify-between text-xs text-zinc-400">
-            <span className="inline-flex items-center gap-2">
+      <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col items-center justify-center p-4 sm:p-6 gap-5">
+        <div className="w-full max-w-3xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
               <span
-                className={`w-2.5 h-2.5 rounded-full ${
-                  isPaused ? 'bg-amber-400' : 'bg-rose-500 animate-pulse'
+                className={`w-2 h-2 rounded-full ${
+                  isPaused ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-recording)] animate-pulse'
                 }`}
               />
-              {isPaused ? 'Paused' : 'Recording Live Screen + Separate Webcam'}
+              {isPaused
+                ? 'Recording paused'
+                : captureWebcam
+                ? 'Recording screen + separate camera track'
+                : 'Recording screen'}
             </span>
-            <span className="font-mono text-zinc-200">{formatClock(elapsedMs)}</span>
+            <span className="font-mono tabular-nums text-[var(--text-primary)]">{formatClock(elapsedMs)}</span>
           </div>
           <div className="relative aspect-video bg-black flex items-center justify-center">
             <video
@@ -567,64 +571,70 @@ export function RecordingStudio() {
                 autoPlay
                 muted
                 playsInline
-                className="absolute bottom-4 right-4 w-32 h-32 rounded-full object-cover border-2 border-white/30 shadow-xl -scale-x-100"
+                className="absolute bottom-4 right-4 w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover border border-white/40 -scale-x-100"
               />
             )}
           </div>
         </div>
 
-        {/* Floating Recording HUD Pill */}
-        <div className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#18181B] border border-[#27272A] shadow-2xl">
-          <div className="flex items-center gap-2 px-2.5">
+        {/* Compact Recording Control Bar */}
+        <div className="flex flex-wrap items-center justify-center gap-2 px-3.5 py-2 rounded-[var(--radius-md)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
+          <div className="flex items-center gap-2 px-2">
             <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                isPaused ? 'bg-amber-400' : 'bg-rose-500 animate-pulse'
+              className={`w-2 h-2 rounded-full ${
+                isPaused ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-recording)] animate-pulse'
               }`}
             />
-            <span className="font-mono text-sm font-medium text-zinc-100 min-w-[48px]">
+            <span className="font-mono text-sm font-medium tabular-nums text-[var(--text-primary)] min-w-[48px]">
               {formatClock(elapsedMs)}
             </span>
           </div>
 
-          <div className="h-5 w-px bg-zinc-800" />
+          <div className="h-5 w-px bg-[var(--divider-subtle)]" />
 
           <button
+            type="button"
             onClick={handleTogglePause}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-zinc-800 text-zinc-200 text-xs font-medium transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--radius-xs)] hover:bg-[var(--bg-interactive)] text-[var(--text-primary)] text-xs font-medium transition-colors cursor-pointer"
           >
             {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-            {isPaused ? 'Resume' : 'Pause'}
+            <span>{isPaused ? 'Resume' : 'Pause'}</span>
           </button>
 
           <button
+            type="button"
             onClick={() => void handleRestartRecording()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-zinc-800 text-zinc-300 text-xs font-medium transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--radius-xs)] hover:bg-[var(--bg-interactive)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Restart
+            <span>Restart</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setShowTeleprompter((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-              showTeleprompter ? 'bg-indigo-500/25 text-indigo-200' : 'hover:bg-zinc-800 text-zinc-300'
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--radius-xs)] text-xs font-medium transition-colors cursor-pointer ${
+              showTeleprompter
+                ? 'bg-[var(--action-primary)]/20 text-[var(--text-primary)] border border-[var(--action-primary)]/45'
+                : 'hover:bg-[var(--bg-interactive)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <ScrollText className="w-3.5 h-3.5" />
-            Script
+            <span>Script</span>
           </button>
 
           <button
+            type="button"
             onClick={() => void handleStopRecording()}
             disabled={isFinalizing}
-            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 h-8 px-4 rounded-[var(--radius-xs)] bg-[var(--status-recording)] hover:bg-[#BE123C] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
           >
             {isFinalizing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Square className="w-3.5 h-3.5 fill-current" />
             )}
-            {isFinalizing ? 'Saving...' : 'Stop & Edit'}
+            <span>{isFinalizing ? 'Saving...' : 'Stop & Edit'}</span>
           </button>
         </div>
         <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
@@ -634,46 +644,54 @@ export function RecordingStudio() {
 
   // Setup View
   return (
-    <div className="min-h-screen bg-[#09090B] flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-2xl rounded-2xl bg-[#18181B] border border-[#27272A] shadow-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#27272A] flex items-center justify-between">
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-2xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <button
+            type="button"
             onClick={() => {
               captureAbortRef.current = true;
               setView('landing');
             }}
-            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back
+            <span>Back</span>
           </button>
-          <h2 className="text-sm font-semibold text-zinc-100">Studio Capture Setup</h2>
+          <h2 className="text-sm font-medium text-[var(--text-primary)]">Studio Capture Setup</h2>
           <button
+            type="button"
             onClick={() => setShowTeleprompter((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-xs)] border text-xs font-medium transition-colors cursor-pointer ${
               showTeleprompter
-                ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:text-white'
+                ? 'bg-[var(--action-primary)]/20 border-[var(--action-primary)] text-[var(--text-primary)]'
+                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             <ScrollText className="w-3.5 h-3.5" />
-            Teleprompter
+            <span>Teleprompter</span>
           </button>
         </div>
         <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
 
-        <div className="p-6 space-y-6">
+        <div className="p-5 sm:p-6 space-y-5">
           <LowStorageBanner active={view === 'recording-setup'} />
+
+          <div className="rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+            Browser capture lets you select a display screen, application window, or individual tab
+            when you start recording. Camera and microphone remain editable as separate tracks.
+          </div>
+
           {deviceWarning && (
             <div
               role="status"
-              className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200"
+              className="rounded-[var(--radius-sm)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/40 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--status-warning-text)]"
             >
               <span>{deviceWarning}</span>
               <button
                 type="button"
                 onClick={() => setDeviceWarning(null)}
-                className="text-amber-300 hover:text-white underline text-[11px] shrink-0 cursor-pointer"
+                className="text-[var(--text-primary)] underline text-xs shrink-0 cursor-pointer"
               >
                 Dismiss
               </button>
@@ -778,12 +796,12 @@ export function RecordingStudio() {
                 )}
                 {/* Live Audio VU Meter + Peak Hold + Clipping Warning */}
                 <div className="space-y-1">
-                  <div className="relative h-2 rounded-full bg-zinc-900 border border-zinc-800 overflow-hidden">
+                  <div className="relative h-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
                     <div
                       className={`h-full transition-all duration-75 ${
                         micClipping
-                          ? 'bg-gradient-to-r from-amber-500 via-rose-500 to-red-500'
-                          : 'bg-gradient-to-r from-emerald-500 via-indigo-500 to-violet-500'
+                          ? 'bg-[var(--status-error)]'
+                          : 'bg-[var(--status-success)]'
                       }`}
                       style={{ width: `${Math.round(micLevel * 100)}%` }}
                     />
@@ -861,16 +879,17 @@ export function RecordingStudio() {
               )}
             </div>
             <button
+              type="button"
               onClick={() => void handleBeginCapture()}
               disabled={isPreparing || countdown !== null}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] disabled:opacity-60 text-white text-sm font-medium shadow-lg shadow-[#596FC9]/20 transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer shrink-0"
             >
               {isPreparing ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Monitor className="w-4 h-4" />
               )}
-              {isPreparing ? 'Preparing...' : 'Select Screen & Record'}
+              <span>{isPreparing ? 'Preparing...' : 'Select Screen & Record'}</span>
             </button>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { projectSourcePointToCanvas } from '../../engine/compositor/cursorRenderer';
 import { computeScreenFrameRect } from '../../engine/compositor/renderFrame';
 import { solveCameraTransform } from '../../engine/compositor/springMath';
@@ -34,6 +34,13 @@ export function CanvasOverlayController({
   const setIsCroppingSource = useProjectStore((s) => s.setIsCroppingSource);
 
   const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+    };
+  }, []);
 
   if (!project || isPlaying || !stageElement) return null;
 
@@ -75,37 +82,69 @@ export function CanvasOverlayController({
     const startX = e.clientX;
     const startY = e.clientY;
     let moved = false;
+    let finished = false;
 
     const revertToInitial = captureInitial();
     useProjectStore.temporal.getState().pause();
 
+    const cleanupListeners = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      activeDragCleanupRef.current = null;
+    };
+
     const onMove = (ev: PointerEvent) => {
+      if (finished) return;
       const dx = (ev.clientX - startX) / rect.width;
       const dy = (ev.clientY - startY) / rect.height;
       if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) moved = true;
       onMoveStep(dx, dy, ev);
     };
 
+    const finishCancel = () => {
+      if (finished) return;
+      finished = true;
+      cleanupListeners();
+      setSnapGuides({ x: false, y: false });
+      try {
+        revertToInitial();
+      } finally {
+        useProjectStore.temporal.getState().resume();
+      }
+    };
+
+    const onCancel = () => finishCancel();
+
     const onUp = (ev: PointerEvent) => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      if (finished) return;
+      finished = true;
+      cleanupListeners();
       setSnapGuides({ x: false, y: false });
 
       if (!moved) {
-        revertToInitial();
-        useProjectStore.temporal.getState().resume();
+        try {
+          revertToInitial();
+        } finally {
+          useProjectStore.temporal.getState().resume();
+        }
         return;
       }
 
       const dx = (ev.clientX - startX) / rect.width;
       const dy = (ev.clientY - startY) / rect.height;
-      revertToInitial();
-      useProjectStore.temporal.getState().resume();
+      try {
+        revertToInitial();
+      } finally {
+        useProjectStore.temporal.getState().resume();
+      }
       commitFinal(dx, dy, ev);
     };
 
+    activeDragCleanupRef.current = finishCancel;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
   };
 
   const computeAnnNext = (

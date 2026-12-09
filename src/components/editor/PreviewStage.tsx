@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -6,7 +6,10 @@ import {
   SkipForward,
   ZoomIn,
   Crosshair,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
+import { Button, IconButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
 import { buildVoiceProcessingGraph } from '../../engine/audio/audioProcessor';
 import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
@@ -112,6 +115,7 @@ export function PreviewStage({
 
   const [mediaReady, setMediaReady] = useState(false);
   const [isDraggingTarget, setIsDraggingTarget] = useState(false);
+  const [canvasViewMode, setCanvasViewMode] = useState<'fit' | 'actual'>('fit');
 
   // Load screen & webcam blobs from IndexedDB into hidden <video> elements
   useEffect(() => {
@@ -340,6 +344,25 @@ export function PreviewStage({
       requestCoalescedSeek(wv, targetSec);
     }
   }, [project, currentTimeMs, isPlaying, mediaReady, requestCoalescedSeek]);
+
+  // Keep canvas intrinsic pixel dimensions synchronized immediately on mount and aspect-ratio changes
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !project) return;
+    const baseDims = getCanvasDimensions(
+      project.canvasStyle.aspectRatio,
+      project.media.width,
+      project.media.height,
+      '720p'
+    );
+    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+    const renderW = Math.max(2, Math.floor((baseDims.width * dpr) / 2) * 2);
+    const renderH = Math.max(2, Math.floor((baseDims.height * dpr) / 2) * 2);
+    if (canvas.width !== renderW || canvas.height !== renderH) {
+      canvas.width = renderW;
+      canvas.height = renderH;
+    }
+  }, [project?.id, project?.canvasStyle.aspectRatio, project?.media.width, project?.media.height]);
 
   // Playback loop + continuous Canvas rendering
   useEffect(() => {
@@ -579,6 +602,12 @@ export function PreviewStage({
   const selectedAnnotation =
     (project?.annotations ?? []).find((a) => a.id === selectedAnnotationId) ?? null;
 
+  const dragOriginRef = useRef<
+    | { type: 'zoom'; id: string; targetX: number; targetY: number; lastX: number; lastY: number }
+    | { type: 'ann'; id: string; x: number; y: number; lastX: number; lastY: number }
+    | null
+  >(null);
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!project) return;
     const coords = pointerToVideoCoords(e.clientX, e.clientY);
@@ -586,13 +615,36 @@ export function PreviewStage({
 
     if (selectedZoom) {
       setIsDraggingTarget(true);
+      dragOriginRef.current = {
+        type: 'zoom',
+        id: selectedZoom.id,
+        targetX: selectedZoom.targetX,
+        targetY: selectedZoom.targetY,
+        lastX: coords.x,
+        lastY: coords.y,
+      };
+      useProjectStore.temporal.getState().pause();
       updateZoomSegment(selectedZoom.id, { targetX: coords.x, targetY: coords.y });
     } else if (selectedAnnotation) {
+      const nextX = Math.max(
+        0,
+        Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)
+      );
+      const nextY = Math.max(
+        0,
+        Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)
+      );
       setIsDraggingTarget(true);
-      updateAnnotation(selectedAnnotation.id, {
-        x: Math.max(0, Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)),
-        y: Math.max(0, Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)),
-      });
+      dragOriginRef.current = {
+        type: 'ann',
+        id: selectedAnnotation.id,
+        x: selectedAnnotation.x,
+        y: selectedAnnotation.y,
+        lastX: nextX,
+        lastY: nextY,
+      };
+      useProjectStore.temporal.getState().pause();
+      updateAnnotation(selectedAnnotation.id, { x: nextX, y: nextY });
     }
   };
 
@@ -601,18 +653,61 @@ export function PreviewStage({
     const coords = pointerToVideoCoords(e.clientX, e.clientY);
     if (!coords) return;
     if (selectedZoom) {
+      if (dragOriginRef.current?.type === 'zoom') {
+        dragOriginRef.current.lastX = coords.x;
+        dragOriginRef.current.lastY = coords.y;
+      }
       updateZoomSegment(selectedZoom.id, { targetX: coords.x, targetY: coords.y });
     } else if (selectedAnnotation) {
-      updateAnnotation(selectedAnnotation.id, {
-        x: Math.max(0, Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)),
-        y: Math.max(0, Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)),
-      });
+      const nextX = Math.max(
+        0,
+        Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)
+      );
+      const nextY = Math.max(
+        0,
+        Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)
+      );
+      if (dragOriginRef.current?.type === 'ann') {
+        dragOriginRef.current.lastX = nextX;
+        dragOriginRef.current.lastY = nextY;
+      }
+      updateAnnotation(selectedAnnotation.id, { x: nextX, y: nextY });
     }
   };
 
   const handleCanvasPointerUp = () => {
+    const origin = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (isDraggingTarget && origin) {
+      if (origin.type === 'zoom') {
+        try {
+          updateZoomSegment(origin.id, { targetX: origin.targetX, targetY: origin.targetY });
+        } finally {
+          useProjectStore.temporal.getState().resume();
+        }
+        updateZoomSegment(origin.id, { targetX: origin.lastX, targetY: origin.lastY });
+      } else {
+        try {
+          updateAnnotation(origin.id, { x: origin.x, y: origin.y });
+        } finally {
+          useProjectStore.temporal.getState().resume();
+        }
+        updateAnnotation(origin.id, { x: origin.lastX, y: origin.lastY });
+      }
+    } else {
+      useProjectStore.temporal.getState().resume();
+    }
     setIsDraggingTarget(false);
   };
+
+  useEffect(() => {
+    return () => {
+      if (dragOriginRef.current) {
+        dragOriginRef.current = null;
+        useProjectStore.temporal.getState().resume();
+      }
+    };
+  }, []);
 
   if (!project) return null;
   const totalDurationMs = getEditedDurationMs(project.clips);
@@ -642,19 +737,29 @@ export function PreviewStage({
   }
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-4 min-h-0 bg-[#09090B] relative overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
       {/* Canvas Stage */}
-      <div className="relative flex-1 w-full flex items-center justify-center min-h-0 overflow-hidden">
-        <div className="relative max-w-full max-h-full flex items-center justify-center">
+      <div
+        className={`relative flex-1 w-full min-h-0 p-4 sm:p-5 flex items-center justify-center ${
+          canvasViewMode === 'actual' ? 'overflow-auto' : 'overflow-hidden'
+        }`}
+      >
+        <div
+          className={`relative flex items-center justify-center ${
+            canvasViewMode === 'fit' ? 'max-w-full max-h-full' : ''
+          }`}
+        >
           <canvas
             ref={canvasRef}
+            data-media-ready={mediaReady ? 'true' : 'false'}
             onPointerDown={handleCanvasPointerDown}
             onPointerMove={handleCanvasPointerMove}
             onPointerUp={handleCanvasPointerUp}
+            onPointerCancel={handleCanvasPointerUp}
             onPointerLeave={handleCanvasPointerUp}
-            className={`max-w-full max-h-full w-auto h-auto rounded-xl shadow-2xl border border-zinc-800/70 ${
-              selectedZoom ? 'cursor-crosshair' : ''
-            }`}
+            className={`rounded-[var(--radius-md)] border border-[var(--border-subtle)] ${
+              canvasViewMode === 'fit' ? 'max-w-full max-h-full w-auto h-auto' : 'w-auto h-auto'
+            } ${selectedZoom ? 'cursor-crosshair' : ''}`}
           />
 
           <CanvasOverlayController stageElement={canvasRef.current} isPlaying={isPlaying} />
@@ -665,76 +770,105 @@ export function PreviewStage({
               className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-10"
               style={crosshairStyle}
             >
-              <div className="w-9 h-9 rounded-full border-2 border-indigo-400 bg-indigo-500/20 shadow-[0_0_20px_rgba(99,102,241,0.6)] flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full border-2 border-[var(--text-accent)] bg-[var(--action-primary)]/20 flex items-center justify-center">
                 <Crosshair className="w-4 h-4 text-white" />
               </div>
-              <span className="block mt-1 text-[10px] font-mono text-center px-1.5 py-0.5 rounded bg-black/80 text-indigo-200 whitespace-nowrap">
-                {selectedZoom.scale.toFixed(1)}x Target
+              <span className="block mt-1 text-[11px] font-mono text-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-nowrap">
+                {selectedZoom.scale.toFixed(1)}× Target
               </span>
             </div>
           )}
 
           {!mediaReady && (
-            <div className="absolute inset-0 flex items-center justify-center bg-zinc-950/70 rounded-xl backdrop-blur-sm text-xs text-zinc-400">
-              Loading media from IndexedDB...
+            <div
+              data-testid="preview-loading-overlay"
+              className="absolute inset-0 flex items-center justify-center bg-[var(--bg-canvas)]/80 rounded-[var(--radius-md)] text-xs text-[var(--text-secondary)]"
+            >
+              Loading local media...
             </div>
           )}
         </div>
       </div>
 
-      {/* Floating Playback Controls */}
-      <div className="mt-3 flex items-center gap-3 px-4 py-2 rounded-full bg-[#18181B] border border-[#27272A] shadow-xl">
-        <button
-          onClick={() => setCurrentTimeMs(0)}
-          className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
-          title="Jump to start"
-        >
-          <SkipBack className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          onClick={togglePlay}
-          className="w-8 h-8 rounded-full bg-indigo-500 hover:bg-indigo-400 text-white flex items-center justify-center shadow-md shadow-indigo-500/25 transition-colors cursor-pointer"
-          title="Play / Pause (Space)"
-        >
-          {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-        </button>
-
-        <button
-          onClick={() => setCurrentTimeMs(totalDurationMs)}
-          className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
-          title="Jump to end"
-        >
-          <SkipForward className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="h-4 w-px bg-zinc-800" />
-
-        <div className="font-mono text-xs text-zinc-300 tabular-nums">
-          <span>{formatTimecode(currentTimeMs)}</span>
-          <span className="text-zinc-600 mx-1">/</span>
-          <span className="text-zinc-500">{formatTimecode(totalDurationMs)}</span>
+      {/* Integrated Flush Playback & Canvas View Transport Bar */}
+      <div className="h-11 shrink-0 w-full border-t border-[var(--border-subtle)] bg-[#111114] px-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="font-mono text-xs text-[var(--text-primary)] tabular-nums">
+            <span>{formatTimecode(currentTimeMs)}</span>
+            <span className="text-[var(--text-muted)] mx-1">/</span>
+            <span data-testid="transport-total-time" className="text-[var(--text-secondary)]">
+              {formatTimecode(totalDurationMs)}
+            </span>
+          </div>
         </div>
 
-        <div className="h-4 w-px bg-zinc-800" />
+        <div className="flex items-center gap-1.5">
+          <IconButton
+            variant="ghost"
+            size="sm"
+            onClick={() => setCurrentTimeMs(0)}
+            aria-label="Jump to start"
+            title="Jump to start"
+          >
+            <SkipBack className="w-3.5 h-3.5" />
+          </IconButton>
 
-        <button
-          onClick={() =>
-            addZoomSegment({
-              startTimeMs: currentTimeMs,
-              endTimeMs: currentTimeMs + 2200,
-              scale: 1.8,
-              targetX: 0.5,
-              targetY: 0.5,
-              preset: 'snappy',
-            })
-          }
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-medium transition-colors cursor-pointer"
-          title="Add Zoom Keyframe at playhead (Z)"
-        >
-          <ZoomIn className="w-3.5 h-3.5" />
-          Add Zoom
-        </button>
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            title="Play / Pause (Space)"
+            className="w-8 h-8 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+          </button>
+
+          <IconButton
+            variant="ghost"
+            size="sm"
+            onClick={() => setCurrentTimeMs(totalDurationMs)}
+            aria-label="Jump to end"
+            title="Jump to end"
+          >
+            <SkipForward className="w-3.5 h-3.5" />
+          </IconButton>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCanvasViewMode((m) => (m === 'fit' ? 'actual' : 'fit'))}
+            aria-pressed={canvasViewMode === 'actual'}
+            title={canvasViewMode === 'fit' ? 'Switch to 100% actual canvas pixels' : 'Fit canvas to workspace'}
+            className="hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-interactive)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+          >
+            {canvasViewMode === 'fit' ? (
+              <Maximize2 className="w-3 h-3" />
+            ) : (
+              <Minimize2 className="w-3 h-3" />
+            )}
+            <span>{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
+          </button>
+
+          <Button
+            variant="subtle"
+            size="sm"
+            onClick={() =>
+              addZoomSegment({
+                startTimeMs: currentTimeMs,
+                endTimeMs: currentTimeMs + 2200,
+                scale: 1.8,
+                targetX: 0.5,
+                targetY: 0.5,
+                preset: 'snappy',
+              })
+            }
+            iconLeft={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" />}
+            title="Add Zoom Keyframe at playhead (Z)"
+          >
+            Add Zoom
+          </Button>
+        </div>
       </div>
     </div>
   );
