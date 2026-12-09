@@ -29,7 +29,7 @@ import {
 import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
-import { SUPPORT_CONFIG } from '../../config/support';
+import { buildUpiPayUri, SUPPORT_CONFIG } from '../../config/support';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { LowStorageBanner } from '../common/LowStorageBanner';
 import { AdvancedSection } from '../editor/InspectorControls';
@@ -68,6 +68,7 @@ export function ExportModal() {
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const setOpen = useProjectStore((s) => s.setExportModalOpen);
   const setThumbnailModalOpen = useProjectStore((s) => s.setThumbnailModalOpen);
+  const setSupportModalOpen = useProjectStore((s) => s.setSupportModalOpen);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
   const addToast = useProjectStore((s) => s.addToast);
 
@@ -175,6 +176,7 @@ export function ExportModal() {
       sv = document.createElement('video');
       sv.muted = true;
       sv.playsInline = true;
+      sv.preload = 'auto';
       sv.src = screenUrl;
       await new Promise<void>((resolve, reject) => {
         sv!.onloadeddata = () => resolve();
@@ -187,12 +189,14 @@ export function ExportModal() {
           Number.isFinite(sv.duration) && sv.duration > 0.05
             ? Math.max(0, sv.duration - 0.03)
             : mapping.sourceTimeMs / 1000;
-        const targetSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, maxSec));
-        if (Math.abs(sv.currentTime - targetSec) > 0.01) {
-          sv.currentTime = targetSec;
+        const rawSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, maxSec));
+        // Nudge 0s -> 5ms so Chromium always completes a frame decode before one-shot drawImage
+        const targetSec = rawSec < 0.005 && maxSec >= 0.005 ? 0.005 : rawSec;
+        if (Math.abs(sv.currentTime - targetSec) > 0.001) {
           await new Promise<void>((r) => {
             sv!.onseeked = () => r();
-            setTimeout(r, 350);
+            setTimeout(r, 400);
+            sv!.currentTime = targetSec;
           });
         }
       }
@@ -205,6 +209,7 @@ export function ExportModal() {
           wv = document.createElement('video');
           wv.muted = true;
           wv.playsInline = true;
+          wv.preload = 'auto';
           wv.src = camUrl;
           await new Promise<void>((r) => {
             wv!.onloadeddata = () => r();
@@ -215,12 +220,13 @@ export function ExportModal() {
               Number.isFinite(wv.duration) && wv.duration > 0.05
                 ? Math.max(0, wv.duration - 0.03)
                 : mapping.sourceTimeMs / 1000;
-            const camTargetSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, camMaxSec));
-            if (Math.abs(wv.currentTime - camTargetSec) > 0.01) {
-              wv.currentTime = camTargetSec;
+            const rawCamSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, camMaxSec));
+            const camTargetSec = rawCamSec < 0.005 && camMaxSec >= 0.005 ? 0.005 : rawCamSec;
+            if (Math.abs(wv.currentTime - camTargetSec) > 0.001) {
               await new Promise<void>((r) => {
                 wv!.onseeked = () => r();
-                setTimeout(r, 350);
+                setTimeout(r, 400);
+                wv!.currentTime = camTargetSec;
               });
             }
           }
@@ -866,7 +872,7 @@ export function ExportModal() {
           )}
 
           {isExporting && (
-            <div className="space-y-4 py-2">
+            <div className="space-y-4 py-2" role="status" aria-live="polite">
               {batchStatus && (
                 <div className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs font-medium text-indigo-200">
                   {batchStatus}
@@ -928,7 +934,7 @@ export function ExportModal() {
           )}
 
           {results.length > 0 && (
-            <div className="space-y-4">
+            <div className="space-y-4" role="status" aria-live="polite">
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {results.map((item) => (
                   <div
@@ -978,7 +984,10 @@ export function ExportModal() {
               </div>
 
               {!supportDismissed && (
-                <div className="relative p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-3">
+                <div
+                  data-testid="export-support-card"
+                  className="relative p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-3"
+                >
                   <button
                     onClick={() => setSupportDismissed(true)}
                     className="absolute top-2.5 right-2.5 p-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
@@ -989,7 +998,7 @@ export function ExportModal() {
                   <p className="text-xs text-zinc-300 leading-relaxed pr-5">
                     {SUPPORT_CONFIG.headline}
                   </p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <a
                       href={SUPPORT_CONFIG.buyMeACoffeeUrl}
                       target="_blank"
@@ -1000,19 +1009,29 @@ export function ExportModal() {
                       Buy Me a Coffee
                     </a>
                     <a
-                      href={`upi://pay?pa=${encodeURIComponent(SUPPORT_CONFIG.upiId)}&pn=${encodeURIComponent(SUPPORT_CONFIG.upiDisplayName)}&tn=${encodeURIComponent(SUPPORT_CONFIG.upiNote)}`}
-                      onClick={(e) => {
-                        e.preventDefault();
+                      href={buildUpiPayUri()}
+                      onClick={() => {
                         if (navigator.clipboard?.writeText) {
                           void navigator.clipboard.writeText(SUPPORT_CONFIG.upiId).catch(() => {});
                         }
-                        addToast(`Copied UPI ID: ${SUPPORT_CONFIG.upiId}`, 'info');
+                        addToast(
+                          `UPI ID ${SUPPORT_CONFIG.upiId} copied — open Support for QR code on desktop.`,
+                          'info'
+                        );
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-medium transition-colors"
                     >
                       <Heart className="w-3.5 h-3.5" />
                       UPI / Chai ({SUPPORT_CONFIG.upiId})
                     </a>
+                    <button
+                      type="button"
+                      data-testid="export-open-support-modal"
+                      onClick={() => setSupportModalOpen(true)}
+                      className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-4 px-1 py-1 cursor-pointer"
+                    >
+                      Show UPI QR
+                    </button>
                   </div>
                 </div>
               )}

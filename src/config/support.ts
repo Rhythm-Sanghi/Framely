@@ -1,18 +1,39 @@
 import { APP_LABEL } from './appVersion';
 
 /**
- * Centralized support & donation links shown on the Export Complete card.
- * Update these values in one place before deploying to Cloudflare Pages.
+ * Centralized voluntary support, donation, and community links for Framely.
+ * Single source of truth used across Homepage nav/footer, Editor Help, Support modal,
+ * and the Export Complete screen.
  */
 export const SUPPORT_CONFIG = {
+  supportHeadline: 'Good tools should be accessible to everyone.',
+  supportDescription:
+    'Framely is free to use. No subscriptions, no watermarks. If it makes your work a little better, consider supporting its development.',
+  voluntaryNote:
+    'Support is 100% voluntary. Core recording, editing, and MP4/GIF/PNG export work locally with zero paywalls.',
   headline:
-    '100% free, zero servers, zero watermarks. If Framely saved you time, consider supporting development.',
+    'Framely is free to use. No subscriptions, no watermarks. If it makes your work a little better, consider supporting development.',
   buyMeACoffeeUrl: 'https://buymeacoffee.com/framely',
   upiId: 'rhythmsanghi06@pingpay',
-  upiDisplayName: 'Framely',
-  upiNote: 'Chai for Framely',
+  upiRecipientName: 'RHYTHM SANGHI',
+  upiDisplayName: 'RHYTHM SANGHI',
+  upiNote: 'Support Framely',
+  upiQrImagePath: '/upi-qr.png',
   githubRepoUrl: 'https://github.com/framely-studio/framely',
 } as const;
+
+/**
+ * Builds an NPCI-standard UPI payment URI aligned with the verified local QR payload
+ * (`upi://pay?pa=rhythmsanghi06@pingpay&pn=RHYTHM+SANGHI`).
+ */
+export function buildUpiPayUri(): string {
+  const params = new URLSearchParams({
+    pa: SUPPORT_CONFIG.upiId,
+    pn: SUPPORT_CONFIG.upiRecipientName,
+    tn: SUPPORT_CONFIG.upiNote,
+  });
+  return `upi://pay?${params.toString()}`;
+}
 
 export function buildGitHubIssueUrl(
   kind: 'bug' | 'feature',

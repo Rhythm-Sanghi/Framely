@@ -102,6 +102,7 @@ export class StudioRecorderSession {
   private isStopping = false;
   private onEndedExternally?: () => void;
   private onTrackLost?: (kind: 'webcam' | 'mic') => void;
+  private onChunkError?: (err: Error) => void;
 
   getScreenStream(): MediaStream | null {
     return this.screenStream;
@@ -122,10 +123,12 @@ export class StudioRecorderSession {
     callbacks?: {
       onExternalStop?: () => void;
       onTrackLost?: (kind: 'webcam' | 'mic') => void;
+      onChunkError?: (err: Error) => void;
     }
   ): Promise<{ webcamError?: string; micError?: string }> {
     this.onEndedExternally = callbacks?.onExternalStop;
     this.onTrackLost = callbacks?.onTrackLost;
+    this.onChunkError = callbacks?.onChunkError;
     this.isStopping = false;
 
     let webcamError: string | undefined;
@@ -262,6 +265,7 @@ export class StudioRecorderSession {
         if (!this.chunkWriteError) {
           this.chunkWriteError =
             err instanceof Error ? err : new Error('Failed to write recording chunk to IndexedDB');
+          this.onChunkError?.(this.chunkWriteError);
         }
       })
       .finally(() => {

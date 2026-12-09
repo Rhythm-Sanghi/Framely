@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   Loader2,
@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import { loadMediaBlob } from '../../db/database';
 import { decodeAudioFromBlob } from '../../engine/analysis/audioAnalyzer';
+import {
+  clearAiModelCache,
+  getAiModelCacheSummary,
+  type AiModelCacheSummary,
+} from '../../engine/storage/aiModelCache';
 import {
   exportTranscriptToSrt,
   exportTranscriptToVtt,
@@ -63,8 +68,28 @@ export function TranscriptPanel() {
   const [statusText, setStatusText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
+  const [aiCache, setAiCache] = useState<AiModelCacheSummary | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const workerRef = useRef<Worker | null>(null);
   const srtInputRef = useRef<HTMLInputElement>(null);
+
+  const refreshAiCache = async () => {
+    const summary = await getAiModelCacheSummary();
+    setAiCache(summary);
+  };
+
+  useEffect(() => {
+    void refreshAiCache();
+    const syncOnline = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, []);
 
   if (!project) return null;
   const transcript = project.transcript ?? [];
@@ -113,6 +138,7 @@ export function TranscriptPanel() {
       });
 
       setTranscript(words);
+      void refreshAiCache();
       addToast(`Transcribed ${words.length} words locally!`, 'success');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Transcription failed';
@@ -220,6 +246,35 @@ export function TranscriptPanel() {
             <option value="de">German</option>
           </select>
         )}
+
+        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+          <span data-testid="whisper-cache-status">
+            {aiCache?.whisperCached
+              ? `Cached locally (${aiCache.entryCount} file${aiCache.entryCount === 1 ? '' : 's'}) · Ready offline`
+              : isOnline
+              ? 'First run downloads weights once (~40–75 MB)'
+              : 'Offline · Connect once or import .SRT/.VTT'}
+          </span>
+          {aiCache && aiCache.entryCount > 0 && (
+            <button
+              type="button"
+              data-testid="clear-ai-cache-btn"
+              onClick={async () => {
+                const removed = await clearAiModelCache();
+                await refreshAiCache();
+                addToast(
+                  removed > 0
+                    ? `Cleared ${removed} cached AI model file(s). Recordings are untouched.`
+                    : 'No cached AI model files to clear.',
+                  'info'
+                );
+              }}
+              className="text-zinc-400 hover:text-zinc-200 underline underline-offset-2 cursor-pointer"
+            >
+              Clear AI cache
+            </button>
+          )}
+        </div>
 
         <button
           onClick={() => void handleTranscribe()}

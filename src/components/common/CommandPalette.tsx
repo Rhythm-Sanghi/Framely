@@ -19,6 +19,7 @@ import {
   Monitor,
   Snowflake,
   Image as ImageIcon,
+  Heart,
 } from 'lucide-react';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { applyLookRecipe, LOOK_RECIPES } from '../../engine/presets/lookRecipes';
@@ -320,6 +321,28 @@ export function CommandPalette() {
         icon: Monitor,
         run: () => {
           useProjectStore.getState().setExtensionModalOpen(true);
+        },
+      },
+      {
+        id: 'act-support',
+        category: 'Action',
+        label: 'Support Framely',
+        description: 'Voluntary contribution via Buy Me a Coffee or UPI QR',
+        keywords: 'donate support buy me a coffee upi qr sponsor',
+        icon: Heart,
+        run: () => {
+          useProjectStore.getState().setSupportModalOpen(true);
+        },
+      },
+      {
+        id: 'act-walkthrough',
+        category: 'Action',
+        label: 'Quick Studio Tour',
+        description: 'Open optional 4-step interactive editor walkthrough',
+        keywords: 'tour help guide onboarding walkthrough',
+        icon: Keyboard,
+        run: () => {
+          useProjectStore.getState().setWalkthroughOpen(true);
         },
       },
     ];

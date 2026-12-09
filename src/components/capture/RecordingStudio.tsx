@@ -405,6 +405,12 @@ export function RecordingStudio() {
               'error'
             );
           },
+          onChunkError: (err) => {
+            addToast(
+              `Local recording storage issue (${err.message}). Stop now to save captured data before quota fills.`,
+              'error'
+            );
+          },
         }
       );
 
@@ -638,6 +644,13 @@ export function RecordingStudio() {
           </button>
         </div>
         <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
+        <div role="status" aria-live="polite" className="sr-only">
+          {isFinalizing
+            ? 'Finalizing and saving local recording.'
+            : isPaused
+            ? 'Recording paused.'
+            : 'Recording active.'}
+        </div>
       </div>
     );
   }

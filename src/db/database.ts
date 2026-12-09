@@ -174,6 +174,86 @@ export async function getFreeStorageStatus(): Promise<{
   };
 }
 
+export interface ProjectStorageBreakdownItem {
+  projectId: string;
+  title: string;
+  bytes: number;
+  blobCount: number;
+}
+
+export interface StorageBreakdownReport {
+  projects: ProjectStorageBreakdownItem[];
+  orphanedBytes: number;
+  orphanedCount: number;
+  chunkBytes: number;
+}
+
+export async function getProjectStorageBreakdown(): Promise<StorageBreakdownReport> {
+  const [projects, blobs, chunks] = await Promise.all([
+    db.projects.orderBy('updatedAt').reverse().toArray(),
+    db.mediaBlobs.toArray(),
+    db.recordingChunks.toArray(),
+  ]);
+
+  const blobSizeById = new Map<string, number>();
+  for (const b of blobs) {
+    blobSizeById.set(b.id, b.blob.size);
+  }
+
+  const allReferenced = new Set<string>();
+  const projectItems: ProjectStorageBreakdownItem[] = [];
+
+  for (const p of projects) {
+    const ids = new Set<string>();
+    if (p.media.screenBlobId) ids.add(p.media.screenBlobId);
+    if (p.media.webcamBlobId) ids.add(p.media.webcamBlobId);
+    if (p.canvasStyle.customImageId) ids.add(p.canvasStyle.customImageId);
+    if (p.musicTrack?.blobId) ids.add(p.musicTrack.blobId);
+    if (p.brandWatermark?.logoBlobId) ids.add(p.brandWatermark.logoBlobId);
+    p.clips?.forEach((c) => c.sourceBlobId && ids.add(c.sourceBlobId));
+    p.voiceoverClips?.forEach((v) => v.blobId && ids.add(v.blobId));
+    p.titleCards?.forEach((t) => t.logoBlobId && ids.add(t.logoBlobId));
+
+    let bytes = 0;
+    let blobCount = 0;
+    for (const id of ids) {
+      allReferenced.add(id);
+      const size = blobSizeById.get(id);
+      if (typeof size === 'number') {
+        bytes += size;
+        blobCount += 1;
+      }
+    }
+    projectItems.push({
+      projectId: p.id,
+      title: p.title || 'Untitled Project',
+      bytes,
+      blobCount,
+    });
+  }
+
+  let orphanedBytes = 0;
+  let orphanedCount = 0;
+  for (const b of blobs) {
+    if (!allReferenced.has(b.id)) {
+      orphanedBytes += b.blob.size;
+      orphanedCount += 1;
+    }
+  }
+
+  let chunkBytes = 0;
+  for (const c of chunks) {
+    chunkBytes += c.blob.size;
+  }
+
+  return {
+    projects: projectItems,
+    orphanedBytes,
+    orphanedCount,
+    chunkBytes,
+  };
+}
+
 export async function saveMediaBlob(id: string, blob: Blob, mimeType: string): Promise<void> {
   await db.mediaBlobs.put({
     id,

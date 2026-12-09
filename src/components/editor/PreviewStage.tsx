@@ -43,8 +43,10 @@ export function PreviewStage({
   const isPlaying = useProjectStore((s) => s.isPlaying);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
+  const previewQuality = useProjectStore((s) => s.previewQuality);
   const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
+  const setPreviewQuality = useProjectStore((s) => s.setPreviewQuality);
   const togglePlay = useProjectStore((s) => s.togglePlay);
   const addZoomSegment = useProjectStore((s) => s.addZoomSegment);
   const updateZoomSegment = useProjectStore((s) => s.updateZoomSegment);
@@ -345,7 +347,7 @@ export function PreviewStage({
     }
   }, [project, currentTimeMs, isPlaying, mediaReady, requestCoalescedSeek]);
 
-  // Keep canvas intrinsic pixel dimensions synchronized immediately on mount and aspect-ratio changes
+  // Keep canvas intrinsic pixel dimensions synchronized immediately on mount, aspect-ratio, and preview-quality changes
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !project) return;
@@ -355,14 +357,24 @@ export function PreviewStage({
       project.media.height,
       '720p'
     );
-    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-    const renderW = Math.max(2, Math.floor((baseDims.width * dpr) / 2) * 2);
-    const renderH = Math.max(2, Math.floor((baseDims.height * dpr) / 2) * 2);
+    const qualityScale = previewQuality === '480p' ? 480 / 720 : 1;
+    const dpr =
+      previewQuality === 'auto'
+        ? Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
+        : 1;
+    const renderW = Math.max(2, Math.floor((baseDims.width * qualityScale * dpr) / 2) * 2);
+    const renderH = Math.max(2, Math.floor((baseDims.height * qualityScale * dpr) / 2) * 2);
     if (canvas.width !== renderW || canvas.height !== renderH) {
       canvas.width = renderW;
       canvas.height = renderH;
     }
-  }, [project?.id, project?.canvasStyle.aspectRatio, project?.media.width, project?.media.height]);
+  }, [
+    project?.id,
+    project?.canvasStyle.aspectRatio,
+    project?.media.width,
+    project?.media.height,
+    previewQuality,
+  ]);
 
   // Playback loop + continuous Canvas rendering
   useEffect(() => {
@@ -381,9 +393,13 @@ export function PreviewStage({
       initialProject.media.height,
       '720p'
     );
-    const dpr = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-    const renderW = Math.max(2, Math.floor((baseDims.width * dpr) / 2) * 2);
-    const renderH = Math.max(2, Math.floor((baseDims.height * dpr) / 2) * 2);
+    const qualityScale = previewQuality === '480p' ? 480 / 720 : 1;
+    const dpr =
+      previewQuality === 'auto'
+        ? Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
+        : 1;
+    const renderW = Math.max(2, Math.floor((baseDims.width * qualityScale * dpr) / 2) * 2);
+    const renderH = Math.max(2, Math.floor((baseDims.height * qualityScale * dpr) / 2) * 2);
     if (canvas.width !== renderW || canvas.height !== renderH) {
       canvas.width = renderW;
       canvas.height = renderH;
@@ -568,7 +584,15 @@ export function PreviewStage({
       sv.pause();
       webcamVideoRef.current?.pause();
     };
-  }, [mediaReady, isPlaying, project?.id, project?.canvasStyle.aspectRatio, setCurrentTimeMs, setIsPlaying]);
+  }, [
+    mediaReady,
+    isPlaying,
+    project?.id,
+    project?.canvasStyle.aspectRatio,
+    previewQuality,
+    setCurrentTimeMs,
+    setIsPlaying,
+  ]);
 
   // Convert pointer event on preview canvas into normalized (0..1) video target coordinates
   const pointerToVideoCoords = useCallback(
@@ -835,6 +859,23 @@ export function PreviewStage({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="preview-quality-toggle"
+            onClick={() =>
+              setPreviewQuality(
+                previewQuality === 'auto' ? '720p' : previewQuality === '720p' ? '480p' : 'auto'
+              )
+            }
+            title="Live preview canvas resolution (does not affect exported video quality)"
+            aria-label={`Live preview quality: ${previewQuality}. Click to cycle`}
+            className="hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-interactive)] text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+          >
+            <span>
+              {previewQuality === 'auto' ? 'Auto' : previewQuality === '720p' ? '720p' : 'Fast 480p'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setCanvasViewMode((m) => (m === 'fit' ? 'actual' : 'fit'))}

@@ -9,6 +9,7 @@ import { ToastContainer } from './components/common/ToastContainer';
 import { PwaUpdateToast } from './components/common/PwaUpdateToast';
 import { ShortcutsModal } from './components/common/ShortcutsModal';
 import { ExtensionModal } from './components/common/ExtensionModal';
+import { SupportModal } from './components/common/SupportModal';
 import { LandingPage } from './components/landing/LandingPage';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
@@ -113,6 +114,7 @@ export function App() {
       </Suspense>
       <ShortcutsModal />
       <ExtensionModal />
+      <SupportModal />
       {view === 'editor' && isCommandPaletteOpen && (
         <Suspense fallback={null}>
           <CommandPalette />

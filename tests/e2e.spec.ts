@@ -2016,4 +2016,223 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     guards.assertClean();
   });
+
+  test('Test 34: Support Framely modal, verified UPI QR/URI, BMaC, and Help/Tour work across entry points', async ({
+    page,
+    context,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+
+    // 1. Homepage header Navigation -> Support modal
+    await page.getByTestId('nav-support-btn').click();
+    const supportDialog = page.getByRole('dialog', { name: /Support Framely/i });
+    await expect(supportDialog).toBeVisible();
+    await expect(supportDialog.getByText('Good tools should be accessible to everyone.')).toBeVisible();
+    await expect(supportDialog.getByTestId('support-bmac-link')).toHaveAttribute(
+      'href',
+      'https://buymeacoffee.com/framely'
+    );
+    await expect(supportDialog.getByText('RHYTHM SANGHI', { exact: true })).toBeVisible();
+    await expect(supportDialog.getByTestId('support-upi-id')).toHaveText('rhythmsanghi06@pingpay');
+
+    const upiHref = await supportDialog.getByTestId('open-upi-app-link').getAttribute('href');
+    expect(upiHref).toContain('upi://pay?');
+    expect(upiHref).toContain('pa=rhythmsanghi06%40pingpay');
+    expect(upiHref).toContain('pn=RHYTHM+SANGHI');
+
+    // Verify local UPI QR image loads cleanly without broken dimensions
+    const qrImgOk = await supportDialog.locator('img').evaluate((img) => {
+      const el = img as HTMLImageElement;
+      return el.complete && el.naturalWidth > 100 && el.naturalHeight > 100;
+    });
+    expect(qrImgOk).toBe(true);
+
+    // Copy UPI ID gives accessible live confirmation
+    await supportDialog.getByTestId('copy-upi-btn').click();
+    await expect(supportDialog.getByTestId('copy-upi-btn')).toContainText('Copied');
+    await expect(
+      supportDialog.getByText('UPI ID rhythmsanghi06@pingpay copied to clipboard.')
+    ).toBeVisible();
+
+    // Dialog Tab focus trap stays inside modal & Escape closes cleanly
+    await page.keyboard.press('Tab');
+    const activeInsideDialog = await page.evaluate(() => {
+      const dlg = document.querySelector('[role="dialog"]');
+      return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
+    });
+    expect(activeInsideDialog).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(supportDialog).toHaveCount(0);
+
+    // 2. Homepage Footer -> Support modal
+    await page.getByTestId('footer-support-btn').click();
+    await expect(supportDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // 3. Editor Help menu -> Quick Studio Tour + Support Framely
+    await openDemoInEditor(page);
+    await page.getByTestId('editor-help-menu-trigger').click();
+    await page.getByRole('menuitem', { name: /Quick Studio Tour/i }).click();
+    const tourDialog = page.getByRole('dialog', { name: /Quick Studio Tour/i });
+    await expect(tourDialog).toBeVisible();
+    await tourDialog.getByRole('button', { name: /Next step/i }).click();
+    await expect(tourDialog.getByText(/2\. Target Spring Zooms/i)).toBeVisible();
+    await tourDialog.getByRole('button', { name: /Open Zoom Controls/i }).click();
+    await expect(tourDialog).toHaveCount(0);
+
+    await page.getByTestId('editor-help-menu-trigger').click();
+    await page.getByRole('menuitem', { name: /Support Framely/i }).click();
+    await expect(supportDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    guards.assertClean();
+  });
+
+  test('Test 35: Storage breakdown, eviction caveat, preview quality toggle, AI cache clear, and legacy hydration', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Create demo project and inject a simulated cached Whisper model cache entry
+    await openDemoInEditor(page);
+
+    // Verify adaptive preview quality cycles cleanly while keeping canvas valid
+    const canvas = page.locator('canvas').first();
+    const autoDims = await canvas.evaluate((c) => ({
+      w: (c as HTMLCanvasElement).width,
+      h: (c as HTMLCanvasElement).height,
+    }));
+    await page.getByTestId('preview-quality-toggle').click();
+    await expect(page.getByTestId('preview-quality-toggle')).toHaveText('720p');
+    await page.getByTestId('preview-quality-toggle').click();
+    await expect(page.getByTestId('preview-quality-toggle')).toHaveText('Fast 480p');
+    const fastDims = await canvas.evaluate((c) => ({
+      w: (c as HTMLCanvasElement).width,
+      h: (c as HTMLCanvasElement).height,
+    }));
+    expect(fastDims.w).toBeLessThanOrEqual(autoDims.w);
+    expect(fastDims.h).toBeLessThan(autoDims.h);
+    await page.getByTestId('preview-quality-toggle').click();
+
+    // Verify Inspector slider ARIA label accessibility (Frame tab exposes Padding slider)
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    const paddingSlider = page.getByRole('slider', { name: /Padding/i });
+    await expect(paddingSlider).toBeVisible();
+
+    // Verify AI Cache status and safe AI cache clear without touching user recordings
+    await page.evaluate(async () => {
+      const cache = await caches.open('transformers-cache');
+      await cache.put(
+        'https://huggingface.co/onnx-community/whisper-tiny.en/resolve/main/config.json',
+        new Response('{"model_type":"whisper"}', {
+          headers: { 'content-type': 'application/json', 'content-length': '24' },
+        })
+      );
+    });
+    await page.getByRole('button', { name: 'Script', exact: true }).click();
+    await expect(page.getByTestId('whisper-cache-status')).toContainText(/Ready offline/i);
+    await page.getByTestId('clear-ai-cache-btn').click();
+    await expect(page.getByTestId('whisper-cache-status')).not.toContainText(/Ready offline/i);
+
+    // Seed a legacy pre-redesign project stripped of V2 optional fields and open it cleanly
+    await page.evaluate(async () => {
+      const dbReq = indexedDB.open('ScreenStudioWebDB');
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        dbReq.onsuccess = () => resolve(dbReq.result);
+        dbReq.onerror = () => reject(dbReq.error);
+      });
+      const tx = db.transaction(['projects'], 'readwrite');
+      const store = tx.objectStore('projects');
+      const all = await new Promise<Array<Record<string, unknown>>>((resolve) => {
+        const req = store.getAll();
+        req.onsuccess = () => resolve(req.result as Array<Record<string, unknown>>);
+      });
+      const base = all[0];
+      const legacyProject: Record<string, unknown> = {
+        id: 'proj_legacy_v1_fixture',
+        title: 'Legacy Pre-Redesign Project',
+        createdAt: Date.now() - 86400000,
+        updatedAt: Date.now() - 3600000,
+        media: base.media,
+        clips: base.clips,
+        zoomSegments: base.zoomSegments,
+        canvasStyle: {
+          aspectRatio: '16:9',
+          backgroundType: 'gradient',
+          gradientId: 'obsidian-night',
+          solidColor: '#0C0C0E',
+          customImageBlur: 0,
+          noiseEnabled: false,
+          paddingPercent: 8,
+          borderRadius: 16,
+          shadowIntensity: 0.7,
+          insetBorder: false,
+          macWindowChrome: true,
+        },
+        webcamConfig: { enabled: false },
+        audioConfig: { muted: false, volume: 1 },
+      };
+      store.put(legacyProject);
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    });
+
+    await page.goto('/');
+    await expect(page.getByTestId('project-card-proj_legacy_v1_fixture')).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // Verify Storage Breakdown panel & honest eviction warning
+    await page.getByRole('button', { name: /Manage local cache/i }).click();
+    const storagePanel = page.getByTestId('storage-management-panel');
+    await expect(storagePanel).toBeVisible();
+    await expect(storagePanel).toContainText('Legacy Pre-Redesign Project');
+    await expect(storagePanel).toContainText(/evicted by your browser/i);
+
+    // Reopen legacy fixture into Editor without hydration errors
+    await page.getByTestId('project-card-proj_legacy_v1_fixture').click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({
+      timeout: 20_000,
+    });
+
+    guards.assertClean();
+  });
+
+  test('Test 36: Public SEO endpoints (robots.txt, sitemap.xml, canonical) & Export Support flow', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const robotsRes = await page.request.get('/robots.txt');
+    expect(robotsRes.status()).toBe(200);
+    expect(await robotsRes.text()).toContain('Sitemap: https://framely.works/sitemap.xml');
+
+    const sitemapRes = await page.request.get('/sitemap.xml');
+    expect(sitemapRes.status()).toBe(200);
+    expect(await sitemapRes.text()).toContain('https://framely.works/');
+
+    await openDemoInEditor(page);
+    const canonicalHref = await page.locator('link[rel="canonical"]').getAttribute('href');
+    expect(canonicalHref).toBe('https://framely.works/');
+
+    // Fast animated GIF export shows results + understated Support card opening SupportModal
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByRole('button', { name: /^GIF$/i }).click();
+    await page.getByRole('button', { name: /Export Animated GIF/i }).click();
+    await expect(page.getByTestId('export-support-card')).toBeVisible({ timeout: 45_000 });
+    await page.getByTestId('export-open-support-modal').click();
+    await expect(page.getByRole('dialog', { name: /Support Framely/i })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    guards.assertClean();
+  });
 });

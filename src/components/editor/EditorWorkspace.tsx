@@ -11,8 +11,10 @@ import {
   PanelRightOpen,
   Check,
   Search,
+  HelpCircle,
 } from 'lucide-react';
 import { useStore } from 'zustand';
+import { APP_LABEL } from '../../config/appVersion';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
 import { disposeClickAudioContext } from '../../engine/audio/clickSoundSynthesizer';
@@ -22,9 +24,10 @@ import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
 import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
 import type { AspectRatio } from '../../types/project';
 import { BrandIcon } from '../brand';
-import { Button, IconButton } from '../ui';
+import { Button, DropdownMenu, IconButton } from '../ui';
 import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
+import { QuickTourModal } from './QuickTourModal';
 
 const ASPECT_RATIOS: { value: AspectRatio; label: string }[] = [
   { value: '16:9', label: '16:9' },
@@ -50,6 +53,8 @@ export function EditorWorkspace({
   const setExportModalOpen = useProjectStore((s) => s.setExportModalOpen);
   const setShortcutsModalOpen = useProjectStore((s) => s.setShortcutsModalOpen);
   const setCommandPaletteOpen = useProjectStore((s) => s.setCommandPaletteOpen);
+  const setSupportModalOpen = useProjectStore((s) => s.setSupportModalOpen);
+  const setWalkthroughOpen = useProjectStore((s) => s.setWalkthroughOpen);
   const replaceProjectAtomic = useProjectStore((s) => s.replaceProjectAtomic);
   const flushPendingSave = useProjectStore((s) => s.flushPendingSave);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
@@ -347,6 +352,54 @@ export function EditorWorkspace({
             <Keyboard className="w-4 h-4" />
           </IconButton>
 
+          <DropdownMenu
+            items={[
+              {
+                id: 'help-walkthrough',
+                label: 'Quick Studio Tour',
+                onSelect: () => setWalkthroughOpen(true),
+              },
+              {
+                id: 'help-shortcuts',
+                label: 'Keyboard Shortcuts (?)',
+                onSelect: () => setShortcutsModalOpen(true),
+              },
+              {
+                id: 'help-commands',
+                label: 'Command Palette (Ctrl+K)',
+                onSelect: () => setCommandPaletteOpen(true),
+              },
+              {
+                id: 'help-support',
+                label: 'Support Framely (Buy Me a Coffee / UPI)',
+                onSelect: () => setSupportModalOpen(true),
+              },
+              {
+                id: 'help-about',
+                label: `About ${APP_LABEL} (MIT · Local-First)`,
+                onSelect: () =>
+                  addToast(
+                    `${APP_LABEL} — Local-first browser studio. No subscriptions or watermarks.`,
+                    'info'
+                  ),
+              },
+            ]}
+            trigger={({ open, toggle }) => (
+              <IconButton
+                variant="ghost"
+                size="sm"
+                data-testid="editor-help-menu-trigger"
+                onClick={toggle}
+                aria-label="Help and About"
+                aria-expanded={open}
+                aria-haspopup="menu"
+                title="Help, Quick Tour & Support Framely"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </IconButton>
+            )}
+          />
+
           <Button
             variant="primary"
             size="md"
@@ -421,6 +474,7 @@ export function EditorWorkspace({
         </div>
       </footer>
       {exportModalSlot}
+      <QuickTourModal />
     </div>
   );
 }

@@ -27,11 +27,13 @@ import {
   cleanupOrphanedStorage,
   clearSessionChunks,
   deleteProjectAndMedia,
+  getProjectStorageBreakdown,
   getStorageEstimate,
   listOrphanedRecordingSessions,
   listProjects,
   saveProject,
   type OrphanedRecordingSession,
+  type StorageBreakdownReport,
 } from '../../db/database';
 import { subscribeDataSync } from '../../db/recordingSessionLocks';
 import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
@@ -75,6 +77,7 @@ export function LandingPage() {
     usageBytes: number;
     quotaBytes: number | null;
   } | null>(null);
+  const [storageBreakdown, setStorageBreakdown] = useState<StorageBreakdownReport | null>(null);
   const [compatDismissed, setCompatDismissed] = useState(false);
   const [orphanedSessions, setOrphanedSessions] = useState<OrphanedRecordingSession[]>([]);
   const [isRecovering, setIsRecovering] = useState(false);
@@ -97,6 +100,7 @@ export function LandingPage() {
   const setProject = useProjectStore((s) => s.setProject);
   const setView = useProjectStore((s) => s.setView);
   const setExtensionModalOpen = useProjectStore((s) => s.setExtensionModalOpen);
+  const setSupportModalOpen = useProjectStore((s) => s.setSupportModalOpen);
   const addToast = useProjectStore((s) => s.addToast);
   const stagedSharedPreset = usePresetsStore((s) => s.stagedSharedPreset);
   const setStagedSharedPreset = usePresetsStore((s) => s.setStagedSharedPreset);
@@ -156,14 +160,16 @@ export function LandingPage() {
 
   const refreshProjectsAndStorage = async () => {
     try {
-      const [list, est, orphaned] = await Promise.all([
+      const [list, est, orphaned, breakdown] = await Promise.all([
         listProjects(),
         getStorageEstimate(),
         listOrphanedRecordingSessions(),
+        getProjectStorageBreakdown(),
       ]);
       setProjects(list);
       setStorageInfo(est);
       setOrphanedSessions(orphaned);
+      setStorageBreakdown(breakdown);
     } finally {
       setIsLoading(false);
     }
@@ -343,6 +349,11 @@ export function LandingPage() {
       label: `Engine diagnostics · ${formatAuditBytes(networkAudit.uploadedBytes)} uploaded`,
       onSelect: () => setDiagnosticsOpen(true),
     },
+    {
+      id: 'support-framely',
+      label: 'Support Framely',
+      onSelect: () => setSupportModalOpen(true),
+    },
   ];
 
   const toggleHeroVideo = () => {
@@ -399,17 +410,17 @@ export function LandingPage() {
 
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7 text-[13px] font-medium text-[var(--text-secondary)]"
+            className="hidden md:flex items-center gap-4 lg:gap-7 text-[13px] font-medium text-[var(--text-secondary)]"
           >
             <a
               href="#before-after"
-              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
+              className="hidden lg:inline hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
             >
               Overview
             </a>
             <a
               href="#studio"
-              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
+              className="hidden lg:inline hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
             >
               Studio
             </a>
@@ -436,6 +447,14 @@ export function LandingPage() {
             >
               GitHub
             </a>
+            <button
+              type="button"
+              data-testid="nav-support-btn"
+              onClick={() => setSupportModalOpen(true)}
+              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)] cursor-pointer"
+            >
+              Support
+            </button>
             {!isLoading && projects.length > 0 && (
               <a
                 href="#local-projects"
@@ -593,6 +612,16 @@ export function LandingPage() {
                 className="w-full text-left py-2 text-[14px] text-[var(--text-secondary)] cursor-pointer"
               >
                 Privacy architecture
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setSupportModalOpen(true);
+                }}
+                className="w-full text-left py-2 text-[14px] text-[var(--text-accent)] cursor-pointer"
+              >
+                Support Framely
               </button>
             </div>
           </nav>
@@ -1025,6 +1054,47 @@ export function LandingPage() {
               </div>
             </div>
 
+            {showStorageTools && storageBreakdown && (
+              <div
+                data-testid="storage-management-panel"
+                className="rounded-[var(--radius-md)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-4 space-y-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Local IndexedDB Storage Breakdown
+                  </div>
+                  <div className="font-mono text-[var(--text-secondary)] tabular-nums">
+                    {storageInfo ? formatStorageSize(storageInfo.usageBytes) : '0 KB'} used
+                    {storageInfo?.quotaBytes
+                      ? ` / ${formatStorageSize(storageInfo.quotaBytes)} browser quota`
+                      : ''}
+                    {storageBreakdown.orphanedCount > 0
+                      ? ` · ${storageBreakdown.orphanedCount} orphaned (${formatStorageSize(storageBreakdown.orphanedBytes)})`
+                      : ''}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {storageBreakdown.projects.map((item) => (
+                    <div
+                      key={item.projectId}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
+                    >
+                      <span className="truncate text-[var(--text-secondary)]">{item.title}</span>
+                      <span className="font-mono text-[var(--text-primary)] shrink-0 tabular-nums">
+                        {formatStorageSize(item.bytes)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  Browser-local storage is private to this device but can be evicted by your browser
+                  or OS under disk pressure. Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {projects.map((proj) => {
                 const editedMs = getEditedDurationMs(proj.clips);
@@ -1313,6 +1383,16 @@ export function LandingPage() {
                     >
                       MIT Licence
                     </a>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      data-testid="footer-support-btn"
+                      onClick={() => setSupportModalOpen(true)}
+                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
+                    >
+                      Support Framely
+                    </button>
                   </li>
                 </ul>
               </div>

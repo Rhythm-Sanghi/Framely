@@ -67,6 +67,9 @@ interface UIAndPlaybackState {
   isExtensionModalOpen: boolean;
   isCommandPaletteOpen: boolean;
   isThumbnailModalOpen: boolean;
+  isSupportModalOpen: boolean;
+  isWalkthroughOpen: boolean;
+  previewQuality: 'auto' | '720p' | '480p';
   isCroppingSource: boolean;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt: number | null;
@@ -107,6 +110,9 @@ interface ProjectActions {
   setExtensionModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setThumbnailModalOpen: (open: boolean) => void;
+  setSupportModalOpen: (open: boolean) => void;
+  setWalkthroughOpen: (open: boolean) => void;
+  setPreviewQuality: (quality: 'auto' | '720p' | '480p') => void;
   setIsCroppingSource: (active: boolean) => void;
   addToast: (message: string, type?: ToastMessage['type']) => void;
   removeToast: (id: string) => void;
@@ -326,6 +332,9 @@ export const useProjectStore = create<ProjectStore>()(
       isExtensionModalOpen: false,
       isCommandPaletteOpen: false,
       isThumbnailModalOpen: false,
+      isSupportModalOpen: false,
+      isWalkthroughOpen: false,
+      previewQuality: 'auto',
       isCroppingSource: false,
       saveStatus: 'saved',
       lastSavedAt: null,
@@ -602,6 +611,9 @@ export const useProjectStore = create<ProjectStore>()(
       setExtensionModalOpen: (isExtensionModalOpen) => set({ isExtensionModalOpen }),
       setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
       setThumbnailModalOpen: (isThumbnailModalOpen) => set({ isThumbnailModalOpen }),
+      setSupportModalOpen: (isSupportModalOpen) => set({ isSupportModalOpen }),
+      setWalkthroughOpen: (isWalkthroughOpen) => set({ isWalkthroughOpen }),
+      setPreviewQuality: (previewQuality) => set({ previewQuality }),
       setIsCroppingSource: (isCroppingSource) => set({ isCroppingSource }),
 
       addToast: (message, type = 'info') => {
