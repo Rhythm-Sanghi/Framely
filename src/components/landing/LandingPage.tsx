@@ -1257,11 +1257,10 @@ export function LandingPage() {
                 <Button
                   variant="primary"
                   size="lg"
-                  aria-label="Start recording — Open Studio Recorder"
                   onClick={() => setView('recording-setup')}
                   disabled={!supportsDisplayCapture}
                 >
-                  Start recording
+                  Open studio recorder
                 </Button>
                 <button
                   type="button"
