@@ -192,6 +192,7 @@ export function AudioTab() {
         {music.enabled && (
           <>
             <select
+              aria-label="Background music track preset"
               value={music.sourceType === 'upload' ? 'upload' : music.synthPreset}
               onChange={(e) => {
                 const val = e.target.value;

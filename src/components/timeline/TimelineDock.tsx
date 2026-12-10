@@ -690,7 +690,7 @@ export function TimelineDock() {
                 <div
                   key={sec}
                   style={{ left: `${sec * timelineZoom}px` }}
-                  className="absolute top-0 bottom-0 border-l border-zinc-800 pl-1 text-[10px] font-mono text-zinc-500 flex items-center pointer-events-none"
+                  className="absolute top-0 bottom-0 border-l border-[var(--border-subtle)] pl-1 text-[10px] font-mono tabular-nums text-[var(--text-secondary)] flex items-center pointer-events-none"
                 >
                   {sec}s
                 </div>

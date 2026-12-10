@@ -75,7 +75,11 @@ export function FeatureStories({
               <button
                 type="button"
                 onClick={toggleZoomVideo}
-                aria-label={zoomPlaying ? 'Pause zoom demonstration' : 'Play zoom demonstration'}
+                aria-label={
+                  zoomPlaying
+                    ? 'Pause — pause zoom demonstration'
+                    : 'Play clip — play zoom demonstration'
+                }
                 className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] rounded-[var(--radius-xs)] px-1.5 py-0.5"
               >
                 {zoomPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}

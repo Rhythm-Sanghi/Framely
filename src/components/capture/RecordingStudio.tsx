@@ -765,6 +765,7 @@ export function RecordingStudio() {
                 </div>
                 {captureWebcam && cameras.length > 0 && (
                   <select
+                    aria-label="Webcam device"
                     value={webcamDeviceId}
                     onChange={(e) => setWebcamDeviceId(e.target.value)}
                     className="w-full rounded-lg bg-zinc-900 border border-[#27272A] px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
@@ -803,6 +804,7 @@ export function RecordingStudio() {
                 </div>
                 {captureMic && microphones.length > 0 && (
                   <select
+                    aria-label="Microphone device"
                     value={micDeviceId}
                     onChange={(e) => setMicDeviceId(e.target.value)}
                     className="w-full rounded-lg bg-zinc-900 border border-[#27272A] px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"

@@ -311,6 +311,7 @@ export function InspectorSidebar() {
             <div className="space-y-1.5">
               <label className="text-zinc-400 block">Device Frame Mockup</label>
               <select
+                aria-label="Device Frame Mockup"
                 value={canvasStyle.deviceFrame ?? 'macos-sonoma'}
                 onChange={(e) => {
                   const df = e.target.value as DeviceFrameType;

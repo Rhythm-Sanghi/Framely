@@ -1257,7 +1257,7 @@ export function LandingPage() {
                 <Button
                   variant="primary"
                   size="lg"
-                  aria-label="Open Studio Recorder"
+                  aria-label="Start recording — Open Studio Recorder"
                   onClick={() => setView('recording-setup')}
                   disabled={!supportsDisplayCapture}
                 >
@@ -1293,7 +1293,11 @@ export function LandingPage() {
                 data-testid="upload-audit-badge"
                 onClick={() => setDiagnosticsOpen(true)}
                 title="Runtime audit of fetch, XMLHttpRequest, and sendBeacon payloads in this session — click for diagnostics"
-                aria-label="Engine Status"
+                aria-label={
+                  networkAudit.uploadedBytes > 0
+                    ? `Local processing (${isOnline ? 'online' : 'offline'}) · ${networkAudit.uploadedBytes} B request payload logged — Engine Status`
+                    : `Local processing (${isOnline ? 'online' : 'offline'}) · No video uploads — Engine Status`
+                }
                 className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
               >
                 Local processing ({isOnline ? 'online' : 'offline'}) ·{' '}

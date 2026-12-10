@@ -638,6 +638,36 @@ export function ExportModal() {
                   </div>
                 )}
 
+              {format === 'mp4' &&
+                webCodecsReady === true &&
+                mp4AudioSupport &&
+                mp4AudioSupport !== 'checking' &&
+                mp4AudioSupport.muxerCodec === 'opus' &&
+                projectExpectsAudio(project) && (
+                  <div
+                    role="status"
+                    data-testid="export-opus-audio-notice"
+                    className="rounded-[var(--radius-md)] bg-[var(--action-primary)]/10 border border-[var(--action-primary)]/35 p-3 space-y-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <p className="font-medium text-[var(--text-accent)]">
+                      Using Opus audio inside MP4 (AAC unavailable in this browser)
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                      Audio will be preserved using open-source Opus at 48 kHz. Modern Chrome,
+                      Edge, Firefox, and VLC play Opus-in-MP4 cleanly; older players that require
+                      AAC may play video only. Switch to WebM if preferred.
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="opus-switch-webm-btn"
+                      onClick={() => setFormat('webm')}
+                      className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Switch to WebM
+                    </button>
+                  </div>
+                )}
+
               {/* Format Switcher */}
               <div
                 role="group"

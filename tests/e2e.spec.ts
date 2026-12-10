@@ -2437,6 +2437,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     await openDemoInEditor(page);
     await page.getByRole('button', { name: /Export Video/i }).click();
+    await expect(page.getByTestId('export-opus-audio-notice')).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
     await page.getByRole('button', { name: '720p', exact: true }).click();
     await page.getByRole('button', { name: '30 fps', exact: true }).click();

@@ -220,6 +220,7 @@ export function TranscriptPanel() {
         </div>
 
         <select
+          aria-label="Whisper transcription model"
           value={modelId}
           onChange={(e) =>
             setModelId(
@@ -235,6 +236,7 @@ export function TranscriptPanel() {
 
         {modelId === 'onnx-community/whisper-base' && (
           <select
+            aria-label="Transcription language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
             className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"

@@ -187,12 +187,14 @@ export function PreviewStage({
       onScreenVideoReady?.(null);
       if (screenVideoRef.current) {
         screenVideoRef.current.pause();
-        screenVideoRef.current.src = '';
+        screenVideoRef.current.removeAttribute('src');
+        screenVideoRef.current.load();
         screenVideoRef.current = null;
       }
       if (webcamVideoRef.current) {
         webcamVideoRef.current.pause();
-        webcamVideoRef.current.src = '';
+        webcamVideoRef.current.removeAttribute('src');
+        webcamVideoRef.current.load();
         webcamVideoRef.current = null;
       }
       extraVideosRef.current.forEach((v) => {

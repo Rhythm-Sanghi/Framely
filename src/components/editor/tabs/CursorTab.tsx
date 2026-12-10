@@ -85,45 +85,50 @@ export function CursorTab() {
   return (
     <div className="space-y-4">
       {/* Telemetry Status & Actions */}
-      <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-            <MousePointer2 className="w-3.5 h-3.5 text-indigo-400" />
+      <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+            <MousePointer2 className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
             Cursor Telemetry
           </span>
-          <span className="text-[11px] font-mono text-zinc-400">
-            {telemetry ? `${telemetry.cursorEvents.length} pts • ${clickCount} clicks` : 'None'}
+          <span className="text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+            {telemetry ? `${telemetry.cursorEvents.length} pts · ${clickCount} clicks` : 'None'}
           </span>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5">
           <button
+            type="button"
             onClick={handleAutoZoomFromClicks}
-            className="py-1.5 px-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium flex items-center justify-center gap-1 cursor-pointer"
+            className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
           >
-            <Wand2 className="w-3 h-3" />
-            Auto-Zoom Clicks
+            <Wand2 className="w-3 h-3 shrink-0" />
+            <span>Auto-Zoom</span>
           </button>
           <button
+            type="button"
             onClick={handleSimulate}
-            className="py-1.5 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-medium flex items-center justify-center gap-1 cursor-pointer"
+            className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
           >
-            <Sparkles className="w-3 h-3 text-indigo-300" />
-            Demo Simulator
+            <Sparkles className="w-3 h-3 text-[var(--text-accent)] shrink-0" />
+            <span>Demo Path</span>
           </button>
         </div>
 
         <div className="flex gap-1.5">
           <button
+            type="button"
             onClick={() => fileRef.current?.click()}
-            className="flex-1 py-1.5 px-2 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 flex items-center justify-center gap-1 cursor-pointer"
+            className="flex-1 h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
           >
-            <Upload className="w-3 h-3" />
+            <Upload className="w-3 h-3 shrink-0" />
             Import .telemetry.json
           </button>
           <button
+            type="button"
+            aria-label="Chrome Extension Setup"
             onClick={() => setExtensionModalOpen(true)}
-            className="py-1.5 px-2.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-indigo-300 flex items-center justify-center gap-1 cursor-pointer"
+            className="h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-accent)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
             title="Chrome Extension Setup"
           >
             <Puzzle className="w-3 h-3" />

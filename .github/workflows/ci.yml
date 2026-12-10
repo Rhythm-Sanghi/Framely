@@ -2,9 +2,10 @@ name: Framely CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'refine/**']
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
