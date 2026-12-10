@@ -37,12 +37,12 @@ function drawDemoDashboardFrame(
   ctx.fillStyle = '#27272a';
   ctx.fillRect(sideW, 0, 1, h);
 
-  // Brand pill in sidebar
-  ctx.fillStyle = '#6366f1';
+  // Brand pill in sidebar (B03 Periwinkle accent)
+  ctx.fillStyle = '#596FC9';
   ctx.beginPath();
   ctx.roundRect(28 * s, 32 * s, 36 * s, 36 * s, 10 * s);
   ctx.fill();
-  ctx.fillStyle = '#f4f4f5';
+  ctx.fillStyle = '#f7f7f5';
   ctx.font = `700 ${Math.round(24 * s)}px Inter, -apple-system, sans-serif`;
   ctx.fillText('Acme Cloud', 78 * s, 58 * s);
 
@@ -51,12 +51,12 @@ function drawDemoDashboardFrame(
     const ny = 120 * s + idx * 58 * s;
     const isActive = (tMs < 2400 && idx === 0) || (tMs >= 2400 && idx === 1);
     if (isActive) {
-      ctx.fillStyle = 'rgba(99, 102, 241, 0.16)';
+      ctx.fillStyle = 'rgba(89, 111, 201, 0.18)';
       ctx.beginPath();
       ctx.roundRect(18 * s, ny - 26 * s, sideW - 36 * s, 44 * s, 10 * s);
       ctx.fill();
     }
-    ctx.fillStyle = isActive ? '#a5b4fc' : '#a1a1aa';
+    ctx.fillStyle = isActive ? '#8fa2f2' : '#a8a8b3';
     ctx.font = `500 ${Math.round(20 * s)}px Inter, -apple-system, sans-serif`;
     ctx.fillText(label, 34 * s, ny + 2 * s);
   });
@@ -64,7 +64,7 @@ function drawDemoDashboardFrame(
   // Main Header
   const mainX = sideW + 48 * s;
   const mainW = w - mainX - 48 * s;
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#f7f7f5';
   ctx.font = `700 ${Math.round(34 * s)}px Inter, -apple-system, sans-serif`;
   ctx.fillText('Production Telemetry', mainX, 74 * s);
 
@@ -74,7 +74,7 @@ function drawDemoDashboardFrame(
   const btnX = w - 48 * s - btnW;
   const btnY = 40 * s;
   const btnHovered = tMs > 1800 && tMs < 2800;
-  ctx.fillStyle = btnHovered ? '#818cf8' : '#6366f1';
+  ctx.fillStyle = btnHovered ? '#6e84db' : '#596FC9';
   ctx.beginPath();
   ctx.roundRect(btnX, btnY, btnW, btnH, 12 * s);
   ctx.fill();
@@ -139,8 +139,8 @@ function drawDemoDashboardFrame(
     const bx = mainX + 32 * s + i * barStep;
     const by = chartY + chartH - 42 * s - bh;
     const grad = ctx.createLinearGradient(bx, by, bx, by + bh);
-    grad.addColorStop(0, '#818cf8');
-    grad.addColorStop(1, '#4f46e5');
+    grad.addColorStop(0, '#8FA2F2');
+    grad.addColorStop(1, '#596FC9');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.roundRect(bx, by, barStep * 0.62, bh, 8 * s);
@@ -157,8 +157,8 @@ function drawDemoDashboardFrame(
     const mx = (w - mw) / 2;
     const my = (h - mh) / 2;
 
-    ctx.fillStyle = '#18181b';
-    ctx.strokeStyle = '#6366f1';
+    ctx.fillStyle = '#151519';
+    ctx.strokeStyle = '#596FC9';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(mx, my, mw, mh, 20 * s);
@@ -178,7 +178,7 @@ function drawDemoDashboardFrame(
     const cBtnH = 50 * s;
     const cBtnX = mx + mw - cBtnW - 36 * s;
     const cBtnY = my + mh - cBtnH - 32 * s;
-    ctx.fillStyle = tMs > 4600 ? '#10b981' : '#6366f1';
+    ctx.fillStyle = tMs > 4600 ? '#10b981' : '#596FC9';
     ctx.beginPath();
     ctx.roundRect(cBtnX, cBtnY, cBtnW, cBtnH, 12 * s);
     ctx.fill();

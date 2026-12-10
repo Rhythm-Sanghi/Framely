@@ -148,10 +148,10 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(f
   const toneClass = active
     ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
     : tone === 'accent'
-      ? 'bg-[var(--action-primary)]/15 hover:bg-[var(--action-primary)]/25 border-[var(--action-primary)]/40 text-[var(--text-accent)]'
+      ? 'bg-[var(--action-primary)]/14 hover:bg-[var(--action-primary)]/24 border-transparent hover:border-[var(--action-primary)]/35 text-[var(--text-accent)] hover:text-[var(--text-primary)]'
       : tone === 'danger'
-        ? 'bg-[var(--status-error)]/14 hover:bg-[var(--status-error)]/24 border-[var(--status-error)]/40 text-[var(--status-error-text)]'
-        : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border-[var(--border-subtle)] hover:border-[var(--border-default)] text-[var(--text-primary)]';
+        ? 'bg-transparent hover:bg-[var(--status-error)]/16 border-transparent hover:border-[var(--status-error)]/35 text-[var(--status-error-text)]'
+        : 'bg-transparent hover:bg-[var(--bg-elevated)] border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]';
 
   return (
     <button

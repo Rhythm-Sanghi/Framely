@@ -157,7 +157,7 @@ export function EditorToolbar({
               type="button"
               onClick={() => setIsEditingTitle(true)}
               data-testid="editor-project-title"
-              className="text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate min-w-0 max-w-[160px] lg:max-w-[240px] 2xl:max-w-[300px] cursor-text rounded-[var(--radius-xs)] px-1.5 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className="text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate min-w-[84px] sm:min-w-[116px] max-w-[190px] lg:max-w-[240px] 2xl:max-w-[300px] cursor-text rounded-[var(--radius-xs)] px-1.5 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
               title={`${project.title} — Click to rename`}
             >
               {project.title}
@@ -272,24 +272,24 @@ export function EditorToolbar({
           type="button"
           data-testid="command-palette-trigger"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:inline-flex items-center gap-1.5 h-7 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] whitespace-nowrap"
+          className="hidden md:inline-flex items-center gap-1.5 h-7 px-2 rounded-[var(--radius-sm)] bg-transparent hover:bg-[var(--bg-elevated)] border border-transparent hover:border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] whitespace-nowrap"
           title="Open Command Palette (Ctrl/Cmd+K)"
           aria-label="Open Command Palette"
         >
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
           <span className="hidden 2xl:inline">Commands</span>
-          <kbd className="px-1 rounded-[3px] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">
+          <kbd className="hidden xl:inline px-1 rounded-[3px] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">
             Ctrl+K
           </kbd>
         </button>
 
         <Button
-          variant="secondary"
+          variant="subtle"
           size="sm"
           loading={isPolishing}
           onClick={onMagicPolish}
           iconLeft={!isPolishing ? <Wand2 className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} /> : undefined}
-          className="whitespace-nowrap"
+          className="whitespace-nowrap border-transparent"
           title="Auto-trim silences, add smart zooms & apply studio styling (Ctrl+Z to undo)"
         >
           {isPolishing ? 'Polishing...' : 'Magic Polish'}
@@ -297,7 +297,7 @@ export function EditorToolbar({
 
         <div className="hidden xl:flex shrink-0">
           <Button
-            variant="subtle"
+            variant="ghost"
             size="sm"
             loading={isArchiving}
             onClick={onExportArchive}
@@ -380,11 +380,13 @@ export function EditorToolbar({
         <Button
           variant="primary"
           size="sm"
-          className="h-7 px-3 whitespace-nowrap shrink-0"
+          aria-label="Export Video"
+          className="h-7 px-2.5 lg:px-3 whitespace-nowrap shrink-0"
           onClick={() => setExportModalOpen(true)}
           iconLeft={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
         >
-          Export Video
+          <span>Export</span>
+          <span className="hidden lg:inline"> Video</span>
         </Button>
       </div>
     </header>

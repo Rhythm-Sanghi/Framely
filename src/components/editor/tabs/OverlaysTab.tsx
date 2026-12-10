@@ -178,6 +178,7 @@ export function OverlaysTab() {
                 loading={isScanning}
                 iconLeft={!isScanning ? <ShieldAlert className="w-3.5 h-3.5 text-[var(--status-warning-text)]" strokeWidth={1.75} /> : undefined}
                 onClick={() => void handleScanSensitive()}
+                aria-label={isScanning ? 'Scanning Frame (OCR)' : 'Auto-Scan Frame for Emails / Keys'}
                 title="Scan current frame for emails, keys, or tokens via local OCR"
               >
                 {isScanning ? 'Scanning...' : 'Auto-Scan'}

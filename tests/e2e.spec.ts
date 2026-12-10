@@ -2112,7 +2112,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByTestId('preview-quality-toggle').click();
     await expect(page.getByTestId('preview-quality-toggle')).toHaveText('720p');
     await page.getByTestId('preview-quality-toggle').click();
-    await expect(page.getByTestId('preview-quality-toggle')).toHaveText('Fast 480p');
+    await expect(page.getByTestId('preview-quality-toggle')).toHaveText('480p');
     const fastDims = await canvas.evaluate((c) => ({
       w: (c as HTMLCanvasElement).width,
       h: (c as HTMLCanvasElement).height,

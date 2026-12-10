@@ -30,7 +30,7 @@
   /* ── Text Hierarchy (WCAG 2.2 AA/AAA Calibrated) ─────────────────────── */
   --text-primary: #F7F7F5;      /* 18.22:1 on canvas, 17.0:1 on panel */
   --text-secondary: #A8A8B3;    /*  8.30:1 on canvas,  7.7:1 on panel */
-  --text-muted: #848494;        /*  5.05:1 on panel,   4.55:1 on interactive */
+  --text-muted: #8E8E9E;        /*  5.85:1 on canvas,  5.4:1 on panel */
   --text-disabled: #646470;
   --text-accent: #8FA2F2;       /*  8.02:1 on canvas,  7.5:1 on panel */
   --text-on-brand: #FFFFFF;     /*  4.62:1 on #596FC9 */

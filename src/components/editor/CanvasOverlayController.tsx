@@ -268,13 +268,13 @@ export function CanvasOverlayController({
     currentTimeMs <= lt.startTimeMs + lt.durationMs;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-xl">
+    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[var(--radius-md)]">
       {/* Magnetic Center Alignment Guides */}
       {snapGuides.x && (
-        <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-indigo-400/90 shadow-[0_0_8px_rgba(129,140,248,0.85)]" />
+        <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[var(--brand-periwinkle)] shadow-[0_0_6px_rgba(89,111,201,0.75)]" />
       )}
       {snapGuides.y && (
-        <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-indigo-400/90 shadow-[0_0_8px_rgba(129,140,248,0.85)]" />
+        <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[var(--brand-periwinkle)] shadow-[0_0_6px_rgba(89,111,201,0.75)]" />
       )}
 
       {/* Annotation Overlay Bounding Boxes & Corner Handles */}
@@ -325,10 +325,10 @@ export function CanvasOverlayController({
               width: `${widthPct}%`,
               height: `${heightPct}%`,
             }}
-            className={`pointer-events-auto absolute cursor-move rounded transition-colors ${
+            className={`pointer-events-auto absolute cursor-move rounded-[var(--radius-xs)] transition-colors ${
               isSelected
-                ? 'border-2 border-indigo-400 bg-indigo-500/10 shadow-[0_0_0_1px_rgba(255,255,255,0.25)]'
-                : 'border border-indigo-300/45 hover:border-indigo-400'
+                ? 'border-2 border-[var(--brand-periwinkle)] bg-[var(--action-primary)]/10 shadow-[0_0_0_1px_rgba(255,255,255,0.22)]'
+                : 'border border-[var(--brand-periwinkle)]/45 hover:border-[var(--brand-periwinkle)]'
             }`}
             title={`Drag to move ${ann.type.replace('-', ' ')}`}
           >
@@ -357,7 +357,7 @@ export function CanvasOverlayController({
                       }
                     );
                   }}
-                  className={`absolute w-2.5 h-2.5 rounded-sm bg-white border border-indigo-600 shadow ${
+                  className={`absolute w-2.5 h-2.5 rounded-[2px] bg-[var(--brand-porcelain)] border border-[var(--brand-periwinkle)] shadow ${
                     corner === 'nw'
                       ? '-top-1.5 -left-1.5 cursor-nwse-resize'
                       : corner === 'ne'
@@ -422,7 +422,7 @@ export function CanvasOverlayController({
             width: `${webcamBoxPct.width}%`,
             height: `${webcamBoxPct.height}%`,
           }}
-          className="pointer-events-auto absolute border border-indigo-400/55 hover:border-indigo-400 rounded-xl cursor-move group"
+          className="pointer-events-auto absolute border border-[var(--brand-periwinkle)]/55 hover:border-[var(--brand-periwinkle)] rounded-[var(--radius-md)] cursor-move group"
           title="Drag Webcam PiP position or resize corner"
         >
           <div
@@ -441,7 +441,7 @@ export function CanvasOverlayController({
                 }
               );
             }}
-            className="opacity-0 group-hover:opacity-100 absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-sm bg-white border border-indigo-600 shadow cursor-nwse-resize transition-opacity"
+            className="opacity-0 group-hover:opacity-100 absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-[2px] bg-[var(--brand-porcelain)] border border-[var(--brand-periwinkle)] shadow cursor-nwse-resize transition-opacity"
           />
         </div>
       )}
@@ -469,7 +469,7 @@ export function CanvasOverlayController({
             );
           }}
           style={{ top: `${captionCfg.verticalPosition}%` }}
-          className="pointer-events-auto absolute left-1/2 -translate-x-1/2 -translate-y-1/2 px-6 py-3 rounded-lg border border-dashed border-indigo-400/50 hover:border-indigo-400 hover:bg-indigo-500/10 cursor-ns-resize transition-colors"
+          className="pointer-events-auto absolute left-1/2 -translate-x-1/2 -translate-y-1/2 px-6 py-3 rounded-[var(--radius-sm)] border border-dashed border-[var(--brand-periwinkle)]/50 hover:border-[var(--brand-periwinkle)] hover:bg-[var(--action-primary)]/10 cursor-ns-resize transition-colors"
           title="Drag vertically to reposition captions"
         />
       )}
@@ -494,7 +494,7 @@ export function CanvasOverlayController({
               (_dx, _dy, ev) => updateLowerThird({ position: mapClientToPos(ev) })
             );
           }}
-          className={`pointer-events-auto absolute w-40 h-14 border border-dashed border-emerald-400/60 hover:border-emerald-300 rounded-lg cursor-move ${
+          className={`pointer-events-auto absolute w-40 h-14 border border-dashed border-[var(--status-success)]/60 hover:border-[var(--status-success)] rounded-[var(--radius-sm)] cursor-move ${
             lt.position === 'top-left'
               ? 'top-3 left-3'
               : lt.position === 'bottom-right'
@@ -513,7 +513,7 @@ export function CanvasOverlayController({
             width: `${(frameRect.width / baseDims.width) * 100}%`,
             height: `${(frameRect.videoHeight / baseDims.height) * 100}%`,
           }}
-          className="pointer-events-auto absolute border-2 border-amber-400/90 bg-amber-500/5"
+          className="pointer-events-auto absolute border-2 border-[var(--status-warning)]/90 bg-[var(--status-warning)]/5"
         >
           {(['top', 'bottom', 'left', 'right'] as const).map((edge) => (
             <div
@@ -536,7 +536,7 @@ export function CanvasOverlayController({
                   (dx, dy) => updateCanvasStyle({ sourceCrop: computeNext(dx, dy) })
                 );
               }}
-              className={`absolute bg-amber-400 shadow ${
+              className={`absolute bg-[var(--status-warning)] shadow ${
                 edge === 'top'
                   ? 'top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-2 rounded-full cursor-ns-resize'
                   : edge === 'bottom'
@@ -554,7 +554,7 @@ export function CanvasOverlayController({
               e.stopPropagation();
               setIsCroppingSource(false);
             }}
-            className="absolute top-2 right-2 px-2 py-0.5 rounded bg-amber-500 text-zinc-950 text-[10px] font-semibold shadow cursor-pointer"
+            className="absolute top-2 right-2 px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--status-warning)] text-[#0C0C0E] text-xs font-semibold shadow cursor-pointer"
           >
             Done Cropping
           </button>
