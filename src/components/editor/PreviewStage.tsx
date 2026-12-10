@@ -9,7 +9,7 @@ import {
   Maximize2,
   Minimize2,
 } from 'lucide-react';
-import { Button, IconButton } from '../ui';
+import { IconButton, ToolbarButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
 import { buildVoiceProcessingGraph } from '../../engine/audio/audioProcessor';
 import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
@@ -24,6 +24,7 @@ import {
 } from '../../engine/compositor/timelineMath';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { CanvasOverlayController } from './CanvasOverlayController';
+import { StageViewport } from './StageViewport';
 
 function formatTimecode(ms: number): string {
   const totalSec = Math.max(0, ms / 1000);
@@ -775,71 +776,66 @@ export function PreviewStage({
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-stage)] relative overflow-hidden">
       {/* Canvas Stage */}
-      <div
-        className={`relative flex-1 w-full min-h-0 p-4 sm:p-5 flex items-center justify-center ${
-          canvasViewMode === 'actual' ? 'overflow-auto' : 'overflow-hidden'
-        }`}
-      >
-        <div
-          className={`relative flex items-center justify-center ${
-            canvasViewMode === 'fit' ? 'max-w-full max-h-full' : ''
-          }`}
-        >
-          <canvas
-            ref={canvasRef}
-            data-media-ready={mediaReady ? 'true' : 'false'}
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onPointerCancel={handleCanvasPointerUp}
-            onPointerLeave={handleCanvasPointerUp}
-            className={`rounded-[var(--radius-md)] border border-[var(--border-subtle)] ${
-              canvasViewMode === 'fit' ? 'max-w-full max-h-full w-auto h-auto' : 'w-auto h-auto'
-            } ${selectedZoom ? 'cursor-crosshair' : ''}`}
-          />
+      <StageViewport canvasRef={canvasRef} viewMode={canvasViewMode}>
+        {() => (
+          <>
+            <canvas
+              ref={canvasRef}
+              data-media-ready={mediaReady ? 'true' : 'false'}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onPointerLeave={handleCanvasPointerUp}
+              className={`block w-full h-full rounded-[var(--radius-md)] ${
+                selectedZoom ? 'cursor-crosshair' : ''
+              }`}
+            />
 
-          <CanvasOverlayController stageElement={canvasRef.current} isPlaying={isPlaying} />
+            <CanvasOverlayController stageElement={canvasRef.current} isPlaying={isPlaying} />
 
-          {/* Interactive Zoom Target Crosshair */}
-          {selectedZoom && crosshairStyle && (
-            <div
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-10"
-              style={crosshairStyle}
-            >
-              <div className="w-8 h-8 rounded-full border-2 border-[var(--text-accent)] bg-[var(--action-primary)]/20 flex items-center justify-center">
-                <Crosshair className="w-4 h-4 text-white" />
-              </div>
-              <span className="block mt-1 text-[11px] font-mono text-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-nowrap">
-                {selectedZoom.scale.toFixed(1)}× Target
-              </span>
-            </div>
-          )}
-
-          {mediaError ? (
-            <div
-              role="alert"
-              data-testid="preview-error-overlay"
-              className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--bg-canvas)]/90 rounded-[var(--radius-md)] p-6 text-center text-xs text-[var(--status-error-text)]"
-            >
-              <span>{mediaError}</span>
-            </div>
-          ) : (
-            !mediaReady && (
+            {/* Signature Framely Zoom Target Reticle */}
+            {selectedZoom && crosshairStyle && (
               <div
-                data-testid="preview-loading-overlay"
-                className="absolute inset-0 flex items-center justify-center bg-[var(--bg-canvas)]/80 rounded-[var(--radius-md)] text-xs text-[var(--text-secondary)]"
+                data-testid="zoom-target-reticle"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-10"
+                style={crosshairStyle}
               >
-                Loading local media...
+                <div className="relative w-9 h-9 rounded-full border border-[var(--brand-periwinkle)] ring-2 ring-[var(--brand-periwinkle)]/30 bg-[var(--action-primary)]/15 flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
+                  <Crosshair className="w-4 h-4 text-[var(--brand-porcelain)]" strokeWidth={1.75} />
+                </div>
+                <span className="block mt-1 text-[11px] font-mono tabular-nums text-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/92 border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-nowrap shadow">
+                  {selectedZoom.scale.toFixed(1)}× · {Math.round(selectedZoom.targetX * 100)}%,{Math.round(selectedZoom.targetY * 100)}%
+                </span>
               </div>
-            )
-          )}
-        </div>
-      </div>
+            )}
 
-      {/* Integrated Flush Playback & Canvas View Transport Bar */}
-      <div className="h-11 shrink-0 w-full border-t border-[var(--border-subtle)] bg-[#111114] px-4 flex items-center justify-between gap-3">
+            {mediaError ? (
+              <div
+                role="alert"
+                data-testid="preview-error-overlay"
+                className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--bg-canvas)]/90 rounded-[var(--radius-md)] p-6 text-center text-xs text-[var(--status-error-text)]"
+              >
+                <span>{mediaError}</span>
+              </div>
+            ) : (
+              !mediaReady && (
+                <div
+                  data-testid="preview-loading-overlay"
+                  className="absolute inset-0 flex items-center justify-center bg-[var(--bg-canvas)]/80 rounded-[var(--radius-md)] text-xs text-[var(--text-secondary)]"
+                >
+                  Loading local media...
+                </div>
+              )
+            )}
+          </>
+        )}
+      </StageViewport>
+
+      {/* Integrated Studio Transport Bar */}
+      <div className="h-10 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-3.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="font-mono text-xs text-[var(--text-primary)] tabular-nums">
             <span>{formatTimecode(currentTimeMs)}</span>
@@ -858,7 +854,7 @@ export function PreviewStage({
             aria-label="Jump to start"
             title="Jump to start"
           >
-            <SkipBack className="w-3.5 h-3.5" />
+            <SkipBack className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
 
           <button
@@ -866,9 +862,9 @@ export function PreviewStage({
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             title="Play / Pause (Space)"
-            className="w-8 h-8 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
-            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+            {isPlaying ? <Pause className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Play className="w-3.5 h-3.5 ml-0.5" strokeWidth={1.75} />}
           </button>
 
           <IconButton
@@ -878,11 +874,11 @@ export function PreviewStage({
             aria-label="Jump to end"
             title="Jump to end"
           >
-            <SkipForward className="w-3.5 h-3.5" />
+            <SkipForward className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             data-testid="preview-quality-toggle"
@@ -893,10 +889,10 @@ export function PreviewStage({
             }
             title="Live preview canvas resolution (does not affect exported video quality)"
             aria-label={`Live preview quality: ${previewQuality}. Click to cycle`}
-            className="hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-interactive)] text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <span>
-              {previewQuality === 'auto' ? 'Auto' : previewQuality === '720p' ? '720p' : 'Fast 480p'}
+              {previewQuality === 'auto' ? 'Auto' : previewQuality === '720p' ? '720p' : '480p'}
             </span>
           </button>
 
@@ -905,19 +901,17 @@ export function PreviewStage({
             onClick={() => setCanvasViewMode((m) => (m === 'fit' ? 'actual' : 'fit'))}
             aria-pressed={canvasViewMode === 'actual'}
             title={canvasViewMode === 'fit' ? 'Switch to 100% actual canvas pixels' : 'Fit canvas to workspace'}
-            className="hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-interactive)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            className="hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
           >
             {canvasViewMode === 'fit' ? (
-              <Maximize2 className="w-3 h-3" />
+              <Maximize2 className="w-3 h-3" strokeWidth={1.75} />
             ) : (
-              <Minimize2 className="w-3 h-3" />
+              <Minimize2 className="w-3 h-3" strokeWidth={1.75} />
             )}
             <span>{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
           </button>
 
-          <Button
-            variant="subtle"
-            size="sm"
+          <ToolbarButton
             onClick={() =>
               addZoomSegment({
                 startTimeMs: currentTimeMs,
@@ -928,11 +922,11 @@ export function PreviewStage({
                 preset: 'snappy',
               })
             }
-            iconLeft={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" />}
+            icon={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
             title="Add Zoom Keyframe at playhead (Z)"
           >
             Add Zoom
-          </Button>
+          </ToolbarButton>
         </div>
       </div>
     </div>

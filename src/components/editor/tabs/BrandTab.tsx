@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bookmark,
-  Download,
-  Upload,
-  Trash2,
   Check,
-  Image as ImageIcon,
-  Plus,
+  Copy,
+  Download,
+  Palette,
+  Save,
   Share2,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import { saveMediaBlob } from '../../../db/database';
 import { buildShareablePresetUrl } from '../../../engine/presets/presetUrlCodec';
 import { usePresetsStore } from '../../../store/usePresetsStore';
 import { useProjectStore } from '../../../store/useProjectStore';
 import { DEFAULT_BRAND_WATERMARK, type BrandPreset } from '../../../types/project';
+import { Button, IconButton, InspectorSection, TextInput } from '../../ui';
 import { SliderField, ToggleField } from '../InspectorControls';
 
 export function BrandTab() {
@@ -90,59 +91,60 @@ export function BrandTab() {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Save Current Style as Brand Kit */}
-      <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-          <Bookmark className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-          <span>Save Current Brand Kit</span>
-        </div>
-        <div className="flex gap-1.5">
-          <input
-            type="text"
-            value={presetName}
-            onChange={(e) => setPresetName(e.target.value)}
-            placeholder="e.g. Acme Dark SaaS"
-            className="flex-1 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
-          />
-          <button
-            type="button"
-            onClick={() => void handleSaveKit()}
-            className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-medium flex items-center gap-1 cursor-pointer transition-colors"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Save
-          </button>
-        </div>
+    <div>
+      {/* Shareable Look URL */}
+      <InspectorSection title="Share Look" noBorder>
+        <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+          Copy a portable URL capturing your current backdrop, corner radius, typography, and cursor styling.
+        </p>
 
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full"
           onClick={handleCopyShareUrl}
-          className="w-full py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)]/18 hover:bg-[var(--action-primary)]/28 border border-[var(--action-primary)]/40 text-[var(--text-primary)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          iconLeft={<Share2 className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
         >
-          <Share2 className="w-3.5 h-3.5 text-[var(--text-accent)]" />
           Copy Shareable Preset Link
-        </button>
+        </Button>
 
         {lastShareUrl && (
-          <input
-            type="text"
-            readOnly
-            value={lastShareUrl}
-            aria-label="Shareable preset URL"
-            onClick={(e) => e.currentTarget.select()}
-            className="w-full px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-secondary)]"
-          />
+          <div className="flex items-center gap-1.5">
+            <TextInput
+              readOnly
+              value={lastShareUrl}
+              aria-label="Shareable preset URL"
+              onClick={(e) => e.currentTarget.select()}
+              className="font-mono text-[11px]"
+            />
+            <IconButton
+              variant="subtle"
+              size="sm"
+              aria-label="Copy URL"
+              title="Copy URL"
+              onClick={handleCopyShareUrl}
+            >
+              <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
         )}
+      </InspectorSection>
 
-        <button
-          type="button"
-          onClick={() => jsonInputRef.current?.click()}
-          className="w-full py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-        >
-          <Upload className="w-3 h-3" />
-          Import Team Preset (.json)
-        </button>
+      {/* Saved Local Brand Kits */}
+      <InspectorSection
+        title={`Brand Kits${presets.length > 0 ? ` (${presets.length})` : ''}`}
+        action={
+          <Button
+            variant="subtle"
+            size="sm"
+            iconLeft={<Upload className="w-3 h-3" strokeWidth={1.75} />}
+            onClick={() => jsonInputRef.current?.click()}
+            title="Import team preset JSON"
+          >
+            Import
+          </Button>
+        }
+      >
         <input
           ref={jsonInputRef}
           type="file"
@@ -160,72 +162,100 @@ export function BrandTab() {
             e.target.value = '';
           }}
         />
-      </div>
 
-      {/* Saved Brand Kits */}
-      {presets.length > 0 && (
-        <div className="space-y-1.5">
-          <label className="text-[var(--text-secondary)] block">Saved Brand Kits ({presets.length})</label>
-          <div className="space-y-1.5 max-h-44 overflow-y-auto">
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 min-w-0">
+            <TextInput
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              placeholder="Kit name (e.g. Acme Dark)"
+              aria-label="Brand kit name"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleSaveKit();
+              }}
+            />
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            iconLeft={<Save className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => void handleSaveKit()}
+          >
+            Save
+          </Button>
+        </div>
+
+        {!loaded ? (
+          <p className="text-xs text-[var(--text-muted)]">Loading saved kits...</p>
+        ) : presets.length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">
+            Save your current frame, colors, and typography locally to reuse across projects.
+          </p>
+        ) : (
+          <div className="space-y-1.5 max-h-44 overflow-y-auto pt-1">
             {presets.map((p) => (
               <div
                 key={p.id}
                 className="px-2.5 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
               >
-                <span className="truncate text-[var(--text-primary)] font-medium">{p.name}</span>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Palette className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />
+                  <span className="truncate text-xs text-[var(--text-primary)] font-medium">{p.name}</span>
+                </span>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
                     onClick={() => handleApplyKit(p)}
-                    className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--action-primary)]/20 text-[var(--text-accent)] cursor-pointer"
+                    aria-label={`Apply ${p.name}`}
                     title="Apply Brand Kit"
                   >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
+                    <Check className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
                     onClick={() => handleExportJson(p)}
-                    className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label={`Export ${p.name} JSON`}
                     title="Export JSON"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
+                    <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
                     onClick={() => void removePreset(p.id)}
-                    className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
+                    aria-label={`Delete ${p.name}`}
                     title="Delete Kit"
+                    className="hover:text-[var(--status-error-text)]"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
                 </div>
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </InspectorSection>
 
-      {/* Corner Logo / Watermark */}
-      <div className="pt-3 border-t border-[var(--divider-subtle)] space-y-3">
-        <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-          <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-          <span>Corner Brand Logo</span>
-        </div>
-
+      {/* Corner Watermark */}
+      <InspectorSection title="Corner Brand Logo">
         <ToggleField
           label="Show Brand Logo"
           checked={watermark.enabled}
           onChange={(v) => updateBrandWatermark({ enabled: v })}
         />
 
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full"
+          iconLeft={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
           onClick={() => logoInputRef.current?.click()}
-          className="w-full py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         >
-          <Upload className="w-3 h-3" />
-          Upload PNG / SVG Logo
-        </button>
+          {watermark.logoBlobId ? 'Replace Logo Image' : 'Upload PNG / SVG Logo'}
+        </Button>
+
         <input
           ref={logoInputRef}
           type="file"
@@ -239,22 +269,29 @@ export function BrandTab() {
         />
 
         {watermark.enabled && (
-          <>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => updateBrandWatermark({ corner: c })}
-                  className={`py-1.5 rounded-[var(--radius-sm)] border text-[11px] capitalize cursor-pointer transition-colors ${
-                    watermark.corner === c
-                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {c.replace('-', ' ')}
-                </button>
-              ))}
+          <div className="space-y-3 pt-1">
+            <div>
+              <span className="block text-xs text-[var(--text-secondary)] mb-1.5">Corner</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const).map((c) => {
+                  const active = watermark.corner === c;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateBrandWatermark({ corner: c })}
+                      className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium capitalize transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {c.replace('-', ' ')}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <SliderField
               label="Logo Size"
@@ -272,9 +309,9 @@ export function BrandTab() {
               unit="%"
               onChange={(v) => updateBrandWatermark({ opacity: v / 100 })}
             />
-          </>
+          </div>
         )}
-      </div>
+      </InspectorSection>
     </div>
   );
 }

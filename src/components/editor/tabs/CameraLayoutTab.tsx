@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { Sparkles, LayoutTemplate, Plus, Trash2, Loader2 } from 'lucide-react';
+import { Camera, Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { preloadCameraSegmenter } from '../../../engine/vision/cameraSegmenter';
 import { useProjectStore } from '../../../store/useProjectStore';
-import type {
-  SceneLayoutMode,
-  WebcamBgMode,
-  WebcamCorner,
-  WebcamShape,
+import {
+  DEFAULT_WEBCAM_CONFIG,
+  type SceneLayoutMode,
+  type WebcamBgMode,
+  type WebcamCorner,
+  type WebcamShape,
 } from '../../../types/project';
+import { ColorSwatchPicker, EmptyState, IconButton, InspectorSection } from '../../ui';
 import { SliderField, ToggleField } from '../InspectorControls';
 
 const BG_MODES: { id: WebcamBgMode; label: string }[] = [
@@ -23,6 +25,8 @@ const LAYOUT_MODES: { id: SceneLayoutMode; label: string }[] = [
   { id: 'camera-focus', label: 'Cam Focus' },
   { id: 'screen-only', label: 'Screen Only' },
 ];
+
+const BACKDROP_SWATCHES = ['#0C0C0E', '#18181D', '#242429', '#596FC9', '#F7F7F5'];
 
 export function CameraLayoutTab() {
   const project = useProjectStore((s) => s.project);
@@ -51,198 +55,230 @@ export function CameraLayoutTab() {
       const ok = await preloadCameraSegmenter();
       setIsLoadingModel(false);
       if (!ok) {
-        addToast('MediaPipe segmentation could not load (offline/blocked). Falling back to original.', 'error');
+        addToast(
+          'MediaPipe segmentation could not load (offline/blocked). Falling back to original.',
+          'error'
+        );
       }
     }
   };
 
   return (
-    <div className="space-y-4">
-      {!project.media.webcamBlobId ? (
-        <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-center">
-          No separate webcam track in this project. Record with Webcam enabled to style PiP and AI cutout here.
-        </div>
-      ) : (
-        <>
-          <ToggleField
-            label="Show Webcam Layer"
-            checked={webcamConfig.enabled}
-            onChange={(v) => updateWebcamConfig({ enabled: v })}
-          />
-
-          {/* AI Background Cutout / Blur */}
-          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-                AI Camera Background
-              </span>
-              {isLoadingModel && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-accent)]" />}
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              {BG_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => void handleSelectBgMode(m.id)}
-                  className={`py-1.5 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
-                    webcamConfig.bgMode === m.id
-                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            {webcamConfig.bgMode === 'blur' && (
-              <SliderField
-                label="Bokeh Blur"
-                value={webcamConfig.bgBlurStrength}
-                min={4}
-                max={24}
-                unit="px"
-                onChange={(v) => updateWebcamConfig({ bgBlurStrength: v })}
-              />
-            )}
-
-            {webcamConfig.bgMode === 'backdrop' && (
-              <label className="flex items-center justify-between pt-1">
-                <span className="text-[var(--text-secondary)]">Backdrop Color</span>
-                <input
-                  type="color"
-                  value={webcamConfig.bgBackdropColor}
-                  onChange={(e) => updateWebcamConfig({ bgBackdropColor: e.target.value })}
-                  className="w-8 h-6 bg-transparent cursor-pointer"
-                />
-              </label>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[var(--text-secondary)] block">PiP Position</label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  ['top-left', 'Top Left'],
-                  ['top-right', 'Top Right'],
-                  ['bottom-left', 'Bottom Left'],
-                  ['bottom-right', 'Bottom Right'],
-                ] as [WebcamCorner, string][]
-              ).map(([corner, label]) => (
-                <button
-                  key={corner}
-                  type="button"
-                  onClick={() => updateWebcamConfig({ corner })}
-                  className={`py-1.5 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
-                    webcamConfig.corner === corner
-                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => updateWebcamConfig({ corner: 'custom' })}
-              className={`w-full py-1.5 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
-                webcamConfig.corner === 'custom'
-                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+    <div>
+      <InspectorSection
+        title="Camera Overlay"
+        noBorder
+        action={
+          project.media.webcamBlobId ? (
+            <IconButton
+              variant="ghost"
+              size="sm"
+              aria-label="Reset camera defaults"
+              title="Reset camera defaults"
+              onClick={() => updateWebcamConfig(DEFAULT_WEBCAM_CONFIG)}
             >
-              Custom Coordinates
-            </button>
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          ) : undefined
+        }
+      >
+        {!project.media.webcamBlobId ? (
+          <EmptyState
+            icon={<Camera className="w-4 h-4" strokeWidth={1.75} />}
+            title="No Camera Track"
+            description="Record with Webcam enabled to style Picture-in-Picture and AI portrait backgrounds."
+          />
+        ) : (
+          <div className="space-y-3">
+            <ToggleField
+              label="Show Webcam Layer"
+              checked={webcamConfig.enabled}
+              onChange={(v) => updateWebcamConfig({ enabled: v })}
+            />
+
+            {webcamConfig.enabled && (
+              <>
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+                    <span>AI Camera Background</span>
+                    {isLoadingModel && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-accent)]" />
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {BG_MODES.map((m) => {
+                      const active = webcamConfig.bgMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => void handleSelectBgMode(m.id)}
+                          className={`h-8 rounded-[var(--radius-sm)] border text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {webcamConfig.bgMode === 'blur' && (
+                    <SliderField
+                      label="Bokeh Blur"
+                      value={webcamConfig.bgBlurStrength}
+                      min={4}
+                      max={24}
+                      unit="px"
+                      onChange={(v) => updateWebcamConfig({ bgBlurStrength: v })}
+                    />
+                  )}
+
+                  {webcamConfig.bgMode === 'backdrop' && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <span className="block text-xs text-[var(--text-secondary)]">
+                        Backdrop Color
+                      </span>
+                      <ColorSwatchPicker
+                        label="Camera backdrop color"
+                        value={webcamConfig.bgBackdropColor}
+                        presets={BACKDROP_SWATCHES}
+                        onChange={(c) => updateWebcamConfig({ bgBackdropColor: c })}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-[var(--divider-subtle)]">
+                  <span className="block text-xs text-[var(--text-secondary)]">PiP Position</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        ['top-left', 'Top Left'],
+                        ['top-right', 'Top Right'],
+                        ['bottom-left', 'Bottom Left'],
+                        ['bottom-right', 'Bottom Right'],
+                      ] as [WebcamCorner, string][]
+                    ).map(([corner, label]) => {
+                      const active = webcamConfig.corner === corner;
+                      return (
+                        <button
+                          key={corner}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => updateWebcamConfig({ corner })}
+                          className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={webcamConfig.corner === 'custom'}
+                    onClick={() => updateWebcamConfig({ corner: 'custom' })}
+                    className={`w-full h-7 rounded-[var(--radius-xs)] border text-xs font-medium transition-colors cursor-pointer ${
+                      webcamConfig.corner === 'custom'
+                        ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Custom Coordinates
+                  </button>
+                </div>
+
+                {webcamConfig.corner === 'custom' && (
+                  <div className="space-y-2.5">
+                    <SliderField
+                      label="Custom X"
+                      value={Math.round(webcamConfig.customX * 100)}
+                      min={5}
+                      max={95}
+                      unit="%"
+                      onChange={(v) => updateWebcamConfig({ customX: v / 100 })}
+                    />
+                    <SliderField
+                      label="Custom Y"
+                      value={Math.round(webcamConfig.customY * 100)}
+                      min={5}
+                      max={95}
+                      unit="%"
+                      onChange={(v) => updateWebcamConfig({ customY: v / 100 })}
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <span className="block text-xs text-[var(--text-secondary)]">Shape</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['circle', 'rounded', 'vertical'] as WebcamShape[]).map((shape) => {
+                      const active = webcamConfig.shape === shape;
+                      return (
+                        <button
+                          key={shape}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => updateWebcamConfig({ shape })}
+                          className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium capitalize transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {shape}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <SliderField
+                  label="PiP Size"
+                  value={webcamConfig.sizePercent}
+                  min={10}
+                  max={35}
+                  unit="%"
+                  onChange={(v) => updateWebcamConfig({ sizePercent: v })}
+                />
+                <SliderField
+                  label="Border Width"
+                  value={webcamConfig.borderWidth}
+                  min={0}
+                  max={8}
+                  unit="px"
+                  onChange={(v) => updateWebcamConfig({ borderWidth: v })}
+                />
+                <ToggleField
+                  label="Mirror Horizontally"
+                  checked={webcamConfig.mirrored}
+                  onChange={(v) => updateWebcamConfig({ mirrored: v })}
+                />
+                <ToggleField
+                  label="Drop Shadow"
+                  checked={webcamConfig.shadowEnabled}
+                  onChange={(v) => updateWebcamConfig({ shadowEnabled: v })}
+                />
+                <ToggleField
+                  label="Auto-Shrink During Zoom"
+                  checked={webcamConfig.autoShrinkOnZoom}
+                  onChange={(v) => updateWebcamConfig({ autoShrinkOnZoom: v })}
+                />
+              </>
+            )}
           </div>
+        )}
+      </InspectorSection>
 
-          {webcamConfig.corner === 'custom' && (
-            <div className="space-y-3">
-              <SliderField
-                label="Custom X"
-                value={Math.round(webcamConfig.customX * 100)}
-                min={5}
-                max={95}
-                unit="%"
-                onChange={(v) => updateWebcamConfig({ customX: v / 100 })}
-              />
-              <SliderField
-                label="Custom Y"
-                value={Math.round(webcamConfig.customY * 100)}
-                min={5}
-                max={95}
-                unit="%"
-                onChange={(v) => updateWebcamConfig({ customY: v / 100 })}
-              />
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <label className="text-[var(--text-secondary)] block">Shape</label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['circle', 'rounded', 'vertical'] as WebcamShape[]).map((shape) => (
-                <button
-                  key={shape}
-                  type="button"
-                  onClick={() => updateWebcamConfig({ shape })}
-                  className={`py-1.5 rounded-[var(--radius-sm)] border capitalize cursor-pointer transition-colors ${
-                    webcamConfig.shape === shape
-                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {shape}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <SliderField
-            label="PiP Size"
-            value={webcamConfig.sizePercent}
-            min={10}
-            max={35}
-            unit="%"
-            onChange={(v) => updateWebcamConfig({ sizePercent: v })}
-          />
-          <SliderField
-            label="Border Width"
-            value={webcamConfig.borderWidth}
-            min={0}
-            max={8}
-            unit="px"
-            onChange={(v) => updateWebcamConfig({ borderWidth: v })}
-          />
-          <ToggleField
-            label="Mirror Horizontally"
-            checked={webcamConfig.mirrored}
-            onChange={(v) => updateWebcamConfig({ mirrored: v })}
-          />
-          <ToggleField
-            label="Drop Shadow"
-            checked={webcamConfig.shadowEnabled}
-            onChange={(v) => updateWebcamConfig({ shadowEnabled: v })}
-          />
-          <ToggleField
-            label="Auto-Shrink During Zoom"
-            checked={webcamConfig.autoShrinkOnZoom}
-            onChange={(v) => updateWebcamConfig({ autoShrinkOnZoom: v })}
-          />
-        </>
-      )}
-
-      {/* Scene Layout Track */}
-      <div className="pt-3 border-t border-[var(--divider-subtle)] space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
-            <LayoutTemplate className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-            Scene Layouts
-          </span>
-        </div>
-
+      {/* Scene Layout Keyframes */}
+      <InspectorSection title="Scene Layouts">
         <div className="grid grid-cols-2 gap-1.5">
           {LAYOUT_MODES.map((m) => (
             <button
@@ -255,62 +291,69 @@ export function CameraLayoutTab() {
                   layout: m.id,
                 })
               }
-              className="py-1.5 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
             >
-              <Plus className="w-3 h-3 text-[var(--text-accent)]" />
-              {m.label}
+              <Plus className="w-3 h-3 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />
+              <span>{m.label}</span>
             </button>
           ))}
         </div>
 
         {selectedLayout && (
-          <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--action-primary)]/40 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-accent)] font-medium capitalize">
-                Selected: {selectedLayout.layout}
+          <div className="pt-2 space-y-2 border-t border-[var(--divider-subtle)]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[var(--status-success-text)] font-medium capitalize">
+                Selected: {selectedLayout.layout.replace('-', ' ')}
               </span>
-              <button
-                type="button"
+              <IconButton
+                variant="ghost"
+                size="sm"
                 aria-label="Delete scene layout"
+                title="Delete scene layout"
                 onClick={() => deleteLayoutSegment(selectedLayout.id)}
-                className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
+                className="hover:text-[var(--status-error-text)]"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
-              {LAYOUT_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => updateLayoutSegment(selectedLayout.id, { layout: m.id })}
-                  className={`py-1 rounded-[var(--radius-xs)] border text-[11px] cursor-pointer transition-colors ${
-                    selectedLayout.layout === m.id
-                      ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+              {LAYOUT_MODES.map((m) => {
+                const active = selectedLayout.layout === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateLayoutSegment(selectedLayout.id, { layout: m.id })}
+                    className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[var(--track-layout-selected)] border-[var(--status-success)] text-white'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
 
         {layoutSegments.length > 0 && (
-          <div className="space-y-1 max-h-32 overflow-y-auto">
+          <div className="space-y-1.5 max-h-36 overflow-y-auto pt-1">
             {layoutSegments.map((seg) => (
               <button
                 key={seg.id}
                 type="button"
+                aria-pressed={seg.id === selectedLayoutId}
                 onClick={() => setSelectedLayoutId(seg.id)}
-                className={`w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-left flex items-center justify-between cursor-pointer transition-colors ${
+                className={`w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-left text-xs flex items-center justify-between cursor-pointer transition-colors ${
                   seg.id === selectedLayoutId
-                    ? 'bg-[var(--action-primary)]/15 border-[var(--action-primary)]/50 text-[var(--text-primary)]'
+                    ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
                     : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <span className="capitalize">{seg.layout}</span>
+                <span className="capitalize font-medium">{seg.layout.replace('-', ' ')}</span>
                 <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
                   {(seg.startTimeMs / 1000).toFixed(1)}s–{(seg.endTimeMs / 1000).toFixed(1)}s
                 </span>
@@ -318,7 +361,7 @@ export function CameraLayoutTab() {
             ))}
           </div>
         )}
-      </div>
+      </InspectorSection>
     </div>
   );
 }

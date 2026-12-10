@@ -1,11 +1,11 @@
 import { useRef } from 'react';
 import {
   MousePointer2,
+  Puzzle,
+  RotateCcw,
   Sparkles,
   Upload,
   Wand2,
-  Puzzle,
-  Keyboard,
 } from 'lucide-react';
 import {
   generateAutoZoomsFromClicks,
@@ -19,6 +19,7 @@ import {
   type SyntheticCursorTheme,
   type TelemetryTrack,
 } from '../../../types/telemetry';
+import { Button, IconButton, InspectorSection } from '../../ui';
 import { AdvancedSection, SliderField, ToggleField } from '../InspectorControls';
 
 export function CursorTab() {
@@ -61,7 +62,10 @@ export function CursorTab() {
       return;
     }
     setZoomSegments([...project.zoomSegments, ...generated]);
-    addToast(`Created ${generated.length} zoom segment${generated.length === 1 ? '' : 's'} from clicks.`, 'success');
+    addToast(
+      `Created ${generated.length} zoom segment${generated.length === 1 ? '' : 's'} from clicks.`,
+      'success'
+    );
   };
 
   const handleImportJson = async (file: File) => {
@@ -82,57 +86,60 @@ export function CursorTab() {
     }
   };
 
+  const cal = cursorConfig.calibration ?? DEFAULT_CURSOR_CALIBRATION;
+  const isCalTuned =
+    cal.offsetX !== 0 || cal.offsetY !== 0 || cal.scaleX !== 1 || cal.scaleY !== 1;
+
   return (
-    <div className="space-y-4">
-      {/* Telemetry Status & Actions */}
-      <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
-            <MousePointer2 className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
-            Cursor Telemetry
-          </span>
-          <span className="text-[11px] font-mono tabular-nums text-[var(--text-secondary)] shrink-0">
+    <div>
+      {/* Telemetry Source & Actions */}
+      <InspectorSection
+        title="Cursor Telemetry"
+        noBorder
+        action={
+          <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
             {telemetry ? `${telemetry.cursorEvents.length} pts · ${clickCount} clicks` : 'None'}
           </span>
-        </div>
-
+        }
+      >
         <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="sm"
             onClick={handleAutoZoomFromClicks}
-            className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+            iconLeft={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
           >
-            <Wand2 className="w-3 h-3 shrink-0" />
-            <span>Auto-Zoom</span>
-          </button>
-          <button
-            type="button"
+            Auto-Zoom
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={handleSimulate}
-            className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+            iconLeft={<Sparkles className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
           >
-            <Sparkles className="w-3 h-3 text-[var(--text-accent)] shrink-0" />
-            <span>Demo Path</span>
-          </button>
+            Demo Path
+          </Button>
         </div>
 
-        <div className="flex gap-1.5">
-          <button
-            type="button"
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="subtle"
+            size="sm"
+            className="flex-1"
+            iconLeft={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => fileRef.current?.click()}
-            className="flex-1 h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
           >
-            <Upload className="w-3 h-3 shrink-0" />
             Import .telemetry.json
-          </button>
-          <button
-            type="button"
+          </Button>
+          <IconButton
+            variant="subtle"
+            size="sm"
             aria-label="Chrome Extension Setup"
+            title="Chrome Extension & Desktop Companion Setup"
             onClick={() => setExtensionModalOpen(true)}
-            className="h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-accent)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
-            title="Chrome Extension Setup"
           >
-            <Puzzle className="w-3 h-3" />
-          </button>
+            <Puzzle className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />
+          </IconButton>
           <input
             ref={fileRef}
             type="file"
@@ -145,221 +152,250 @@ export function CursorTab() {
             }}
           />
         </div>
-      </div>
+      </InspectorSection>
 
-      <ToggleField
-        label="Render Synthetic Cursor"
-        checked={cursorConfig.enabled}
-        onChange={(v) => updateCursorConfig({ enabled: v })}
-      />
+      {/* Synthetic Cursor Styling & Physics */}
+      <InspectorSection
+        title="Synthetic Cursor"
+        action={
+          <IconButton
+            variant="ghost"
+            size="sm"
+            aria-label="Reset cursor defaults"
+            title="Reset cursor defaults"
+            onClick={() => updateCursorConfig(DEFAULT_CURSOR_CONFIG)}
+          >
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+        }
+      >
+        <ToggleField
+          label="Render Synthetic Cursor"
+          description="Draw crisp scalable vector pointer over telemetry path."
+          checked={cursorConfig.enabled}
+          onChange={(v) => updateCursorConfig({ enabled: v })}
+        />
 
-      {cursorConfig.enabled && (
-        <>
-          <div className="space-y-1.5">
-            <label className="text-zinc-400 block">Cursor Style</label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  ['macos', 'macOS Pointer'],
-                  ['dot', 'Minimal Dot'],
-                  ['spotlight', 'Spotlight Ring'],
-                  ['hidden', 'Hidden'],
-                ] as [SyntheticCursorTheme, string][]
-              ).map(([theme, label]) => (
-                <button
-                  key={theme}
-                  onClick={() => updateCursorConfig({ theme })}
-                  className={`py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
-                    cursorConfig.theme === theme
-                      ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                      : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <SliderField
-            label="Cursor Scale"
-            value={cursorConfig.scale}
-            min={1.0}
-            max={3.0}
-            step={0.1}
-            unit="x"
-            onChange={(v) => updateCursorConfig({ scale: v })}
-          />
-
-          <SliderField
-            label="Spring Smoothing"
-            value={Math.round(cursorConfig.smoothing * 100)}
-            min={0}
-            max={100}
-            unit="%"
-            onChange={(v) => updateCursorConfig({ smoothing: v / 100 })}
-          />
-
-          <ToggleField
-            label="Hide Cursor When Idle (>2s)"
-            checked={cursorConfig.hideWhenIdle}
-            onChange={(v) => updateCursorConfig({ hideWhenIdle: v })}
-          />
-
-          <ToggleField
-            label="Click Ripple Rings"
-            checked={cursorConfig.clickRipples}
-            onChange={(v) => updateCursorConfig({ clickRipples: v })}
-          />
-
-          <ToggleField
-            label="Cursor Motion-Blur Trail"
-            checked={cursorConfig.motionBlur ?? true}
-            onChange={(v) => updateCursorConfig({ motionBlur: v })}
-          />
-
-          <ToggleField
-            label="Tactile Click Sound (Live & Export)"
-            checked={cursorConfig.clickSoundEnabled}
-            onChange={(v) => updateCursorConfig({ clickSoundEnabled: v })}
-          />
-
-          {cursorConfig.clickSoundEnabled && (
-            <div className="p-2.5 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
-              <div className="grid grid-cols-3 gap-1">
+        {cursorConfig.enabled && (
+          <div className="space-y-3 pt-1">
+            <div>
+              <span className="block text-xs text-[var(--text-secondary)] mb-1.5">
+                Cursor Style
+              </span>
+              <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Cursor visual style">
                 {(
                   [
-                    ['macos-trackpad', 'macOS'],
-                    ['mechanical-soft', 'Mechanical'],
-                    ['glass-pop', 'Glass Pop'],
-                  ] as const
-                ).map(([styleId, label]) => (
-                  <button
-                    key={styleId}
-                    onClick={() => updateCursorConfig({ clickSoundStyle: styleId })}
-                    className={`py-1 rounded border text-[10px] font-medium cursor-pointer ${
-                      (cursorConfig.clickSoundStyle ?? 'macos-trackpad') === styleId
-                        ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                    ['macos', 'macOS Pointer'],
+                    ['dot', 'Minimal Dot'],
+                    ['spotlight', 'Spotlight Ring'],
+                    ['hidden', 'Hidden'],
+                  ] as [SyntheticCursorTheme, string][]
+                ).map(([theme, label]) => {
+                  const active = cursorConfig.theme === theme;
+                  return (
+                    <button
+                      key={theme}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateCursorConfig({ theme })}
+                      className={`h-8 px-2 rounded-[var(--radius-sm)] border text-xs font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
-              <SliderField
-                label="Click Volume"
-                value={Math.round((cursorConfig.clickSoundVolume ?? 0.45) * 100)}
-                min={10}
-                max={100}
-                unit="%"
-                onChange={(v) => updateCursorConfig({ clickSoundVolume: v / 100 })}
-              />
             </div>
-          )}
-        </>
-      )}
+
+            <SliderField
+              label="Cursor Scale"
+              value={cursorConfig.scale}
+              min={1.0}
+              max={3.0}
+              step={0.1}
+              unit="×"
+              onChange={(v) => updateCursorConfig({ scale: v })}
+            />
+
+            <SliderField
+              label="Spring Smoothing"
+              value={Math.round(cursorConfig.smoothing * 100)}
+              min={0}
+              max={100}
+              unit="%"
+              onChange={(v) => updateCursorConfig({ smoothing: v / 100 })}
+            />
+
+            <ToggleField
+              label="Hide Cursor When Idle (>2s)"
+              checked={cursorConfig.hideWhenIdle}
+              onChange={(v) => updateCursorConfig({ hideWhenIdle: v })}
+            />
+
+            <ToggleField
+              label="Click Ripple Rings"
+              checked={cursorConfig.clickRipples}
+              onChange={(v) => updateCursorConfig({ clickRipples: v })}
+            />
+
+            <ToggleField
+              label="Cursor Motion-Blur Trail"
+              checked={cursorConfig.motionBlur ?? true}
+              onChange={(v) => updateCursorConfig({ motionBlur: v })}
+            />
+
+            <ToggleField
+              label="Tactile Click Sound (Live & Export)"
+              checked={cursorConfig.clickSoundEnabled}
+              onChange={(v) => updateCursorConfig({ clickSoundEnabled: v })}
+            />
+
+            {cursorConfig.clickSoundEnabled && (
+              <div className="space-y-2.5 pt-1 pl-2 border-l border-[var(--divider-subtle)]">
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['macos-trackpad', 'macOS'],
+                      ['mechanical-soft', 'Mechanical'],
+                      ['glass-pop', 'Glass Pop'],
+                    ] as const
+                  ).map(([styleId, label]) => {
+                    const active = (cursorConfig.clickSoundStyle ?? 'macos-trackpad') === styleId;
+                    return (
+                      <button
+                        key={styleId}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateCursorConfig({ clickSoundStyle: styleId })}
+                        className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <SliderField
+                  label="Click Volume"
+                  value={Math.round((cursorConfig.clickSoundVolume ?? 0.45) * 100)}
+                  min={10}
+                  max={100}
+                  unit="%"
+                  onChange={(v) => updateCursorConfig({ clickSoundVolume: v / 100 })}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </InspectorSection>
 
       {/* Multi-Monitor Calibration */}
       {cursorConfig.enabled && (
         <AdvancedSection
           title={
-            cursorConfig.calibration &&
-            (cursorConfig.calibration.offsetX !== 0 ||
-              cursorConfig.calibration.offsetY !== 0 ||
-              cursorConfig.calibration.scaleX !== 1 ||
-              cursorConfig.calibration.scaleY !== 1)
+            isCalTuned
               ? 'Multi-Monitor Calibration (Tuned)'
               : 'Multi-Monitor Calibration'
           }
         >
-          {(() => {
-            const cal = cursorConfig.calibration ?? DEFAULT_CURSOR_CALIBRATION;
-            return (
-              <div className="space-y-2.5">
-                <SliderField
-                  label="Horizontal Offset"
-                  value={Math.round(cal.offsetX * 100)}
-                  min={-40}
-                  max={40}
-                  unit="%"
-                  onChange={(v) =>
-                    updateCursorConfig({ calibration: { ...cal, offsetX: v / 100 } })
-                  }
-                />
-                <SliderField
-                  label="Vertical Offset"
-                  value={Math.round(cal.offsetY * 100)}
-                  min={-40}
-                  max={40}
-                  unit="%"
-                  onChange={(v) =>
-                    updateCursorConfig({ calibration: { ...cal, offsetY: v / 100 } })
-                  }
-                />
-                <SliderField
-                  label="Horizontal Scale"
-                  value={Math.round(cal.scaleX * 100)}
-                  min={50}
-                  max={180}
-                  unit="%"
-                  onChange={(v) =>
-                    updateCursorConfig({ calibration: { ...cal, scaleX: v / 100 } })
-                  }
-                />
-                <SliderField
-                  label="Vertical Scale"
-                  value={Math.round(cal.scaleY * 100)}
-                  min={50}
-                  max={180}
-                  unit="%"
-                  onChange={(v) =>
-                    updateCursorConfig({ calibration: { ...cal, scaleY: v / 100 } })
-                  }
-                />
-                <div className="flex gap-1.5">
-                  <button
-                    onClick={() => updateCursorConfig({ calibration: { ...DEFAULT_CURSOR_CALIBRATION } })}
-                    className="flex-1 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
-                  >
-                    Reset Calibration
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
+          <SliderField
+            label="Horizontal Offset"
+            value={Math.round(cal.offsetX * 100)}
+            min={-40}
+            max={40}
+            unit="%"
+            onChange={(v) =>
+              updateCursorConfig({ calibration: { ...cal, offsetX: v / 100 } })
+            }
+          />
+          <SliderField
+            label="Vertical Offset"
+            value={Math.round(cal.offsetY * 100)}
+            min={-40}
+            max={40}
+            unit="%"
+            onChange={(v) =>
+              updateCursorConfig({ calibration: { ...cal, offsetY: v / 100 } })
+            }
+          />
+          <SliderField
+            label="Horizontal Scale"
+            value={Math.round(cal.scaleX * 100)}
+            min={50}
+            max={180}
+            unit="%"
+            onChange={(v) =>
+              updateCursorConfig({ calibration: { ...cal, scaleX: v / 100 } })
+            }
+          />
+          <SliderField
+            label="Vertical Scale"
+            value={Math.round(cal.scaleY * 100)}
+            min={50}
+            max={180}
+            unit="%"
+            onChange={(v) =>
+              updateCursorConfig({ calibration: { ...cal, scaleY: v / 100 } })
+            }
+          />
+          <Button
+            variant="subtle"
+            size="sm"
+            className="w-full"
+            onClick={() =>
+              updateCursorConfig({ calibration: { ...DEFAULT_CURSOR_CALIBRATION } })
+            }
+          >
+            Reset Calibration
+          </Button>
         </AdvancedSection>
       )}
 
       {/* Keystroke HUD */}
-      <div className="pt-3 border-t border-zinc-800 space-y-3">
-        <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
-          <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Keystroke HUD</span>
-        </div>
+      <InspectorSection title="Keystroke HUD">
         <ToggleField
           label="Show Shortcut Keycaps"
           checked={keyHudConfig.enabled}
           onChange={(v) => updateKeystrokeHudConfig({ enabled: v })}
         />
         {keyHudConfig.enabled && (
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['bottom-left', 'bottom-center', 'bottom-right'] as const).map((pos) => (
-              <button
-                key={pos}
-                onClick={() => updateKeystrokeHudConfig({ position: pos })}
-                className={`py-1.5 rounded-lg border text-[11px] capitalize cursor-pointer ${
-                  keyHudConfig.position === pos
-                    ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                    : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                }`}
-              >
-                {pos.replace('bottom-', '')}
-              </button>
-            ))}
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Keystroke HUD position">
+            {(['bottom-left', 'bottom-center', 'bottom-right'] as const).map((pos) => {
+              const active = keyHudConfig.position === pos;
+              return (
+                <button
+                  key={pos}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateKeystrokeHudConfig({ position: pos })}
+                  className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {pos.replace('bottom-', '')}
+                </button>
+              );
+            })}
           </div>
         )}
-      </div>
+      </InspectorSection>
+
+      {/* Mouse click indicator note without redundant chrome */}
+      {!cursorConfig.enabled && (
+        <div className="px-4 py-2 text-xs text-[var(--text-muted)] flex items-center gap-1.5">
+          <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+          <span>Enable Synthetic Cursor to customize pointer visuals.</span>
+        </div>
+      )}
     </div>
   );
 }

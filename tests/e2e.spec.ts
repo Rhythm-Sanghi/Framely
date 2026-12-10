@@ -112,7 +112,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText(/Magic Polish:/i)).toBeVisible({ timeout: 25_000 });
 
     // Scrub to ~1.5s on the ruler so Split has valid interior position
-    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const ruler = page.getByTestId('timeline-ruler');
     const box = await ruler.boundingBox();
     expect(box).not.toBeNull();
     if (box) {
@@ -125,7 +125,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText('Clip 2', { exact: true })).toBeVisible();
 
     // Toggle Retention Progress Bar inside Mask -> Retention & Chapters
-    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     const progressCheckbox = page.getByLabel('Show Progress Bar');
     await progressCheckbox.check();
@@ -219,7 +219,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
 
-    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const ruler = page.getByTestId('timeline-ruler');
     const box = await ruler.boundingBox();
     expect(box).not.toBeNull();
 
@@ -269,7 +269,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await openDemoInEditor(page);
 
     // Add a Privacy Blur overlay at current playhead (t=0)
-    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: /Privacy Blur/i }).click();
 
     const overlayHandle = page.locator('[data-testid^="canvas-annotation-"]').first();
@@ -358,7 +358,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     // Re-import the .framely archive via hidden file input & confirm chapters + canvas restore
     await page.locator('input[type="file"]').setInputFiles(archivePath);
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     await expect(page.locator('input[value="Section 1"]')).toBeVisible();
 
@@ -538,7 +538,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByRole('button', { name: 'Done Cropping', exact: true }).first().click();
 
     // Bg tab -> Enable Animate Background and confirm canvas renders cleanly across timestamps
-    await page.getByRole('button', { name: 'Bg', exact: true }).click();
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
     await page.getByLabel('Animate Background').click();
     await page.waitForTimeout(120);
     const frame0 = await sampleCanvasChecksum();
@@ -591,7 +591,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await openDemoInEditor(page);
 
     // Switch to Script tab and import synthetic .srt captions
-    await page.getByRole('button', { name: 'Script', exact: true }).click();
+    await page.getByRole('button', { name: 'Captions', exact: true }).click();
     const srtPath = testInfo.outputPath('sample-captions.srt');
     await fs.writeFile(
       srtPath,
@@ -689,7 +689,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(cornerSlider).toHaveValue(initialVal);
 
     // Select a Privacy Blur overlay on canvas, Shift+ArrowRight nudge it, then Delete it
-    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: /Privacy Blur/i }).click();
     const overlayHandle = page.locator('[data-testid^="canvas-annotation-"]').first();
     await expect(overlayHandle).toBeVisible();
@@ -721,7 +721,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(firstThumb).toHaveAttribute('src', /^data:image\/jpeg/);
 
     // Scrub near ~220ms (~18px @ 80px/s zoom) and split to create a micro-clip, then speed up to 1.5x (~145ms)
-    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const ruler = page.getByTestId('timeline-ruler');
     const rulerBox = await ruler.boundingBox();
     expect(rulerBox).not.toBeNull();
     await page.mouse.click(rulerBox!.x + 18, rulerBox!.y + rulerBox!.height / 2);
@@ -962,7 +962,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await openDemoInEditor(page);
 
     // Move playhead to interior (~2s) then press Ctrl+S: must NOT split Clip 1 into Clip 2
-    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const ruler = page.getByTestId('timeline-ruler');
     const box = await ruler.boundingBox();
     expect(box).not.toBeNull();
     if (box) {
@@ -974,7 +974,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Add a chapter ('m'), verify it is present, then Undo (Ctrl+Z) and confirm Back flushes IDB before reload
     await page.keyboard.press('m');
-    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     await expect(page.locator('input[value="Section 1"]')).toBeVisible();
 
@@ -987,7 +987,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.reload();
     await page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
-    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     await expect(page.locator('input[value="Section 1"]')).toHaveCount(0);
 
@@ -1011,7 +1011,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(demoCards).toHaveCount(2);
     await demoCards.nth(1).click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
-    await page.getByRole('button', { name: 'Mask' }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
     await expect(page.locator('input[value="Section 1"]')).toBeVisible();
 
@@ -1556,7 +1556,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await openDemoInEditor(page);
 
     // Move playhead to ~4.0s (bright Confirm Edge Deployment modal centered over 0.35..0.61), apply Source Crop, and capture Control PNG
-    const ruler = page.locator('div.h-6.border-b.bg-zinc-950\\/60').first();
+    const ruler = page.getByTestId('timeline-ruler');
     const rBox = await ruler.boundingBox();
     expect(rBox).not.toBeNull();
     if (rBox) {
@@ -1577,7 +1577,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.locator('div.fixed.inset-0.z-50 button:has(svg.lucide-x)').first().click();
 
     // Add Mosaic Box starting right at current playhead (startTimeMs === currentTimeMs)
-    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: /Mosaic Box/i }).click();
 
     await page.getByRole('button', { name: /Export Video/i }).click();
@@ -1832,7 +1832,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 3. Offline OCR scan must surface OCR unavailable error cleanly (no worker crash or false "No sensitive text")
     await openDemoInEditor(page);
-    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.context().setOffline(true);
     try {
       await page.getByRole('button', { name: /Scan Frame for Emails/i }).click();
@@ -2136,7 +2136,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
         })
       );
     });
-    await page.getByRole('button', { name: 'Script', exact: true }).click();
+    await page.getByRole('button', { name: 'Captions', exact: true }).click();
     await expect(page.getByTestId('whisper-cache-status')).toContainText(/Ready offline/i);
     await page.getByTestId('clear-ai-cache-btn').click();
     await expect(page.getByTestId('whisper-cache-status')).not.toContainText(/Ready offline/i);
@@ -2337,11 +2337,11 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       srtPath,
       '1\n00:00:00,200 --> 00:00:04,500\nPhase Seven Verified Caption\n\n2\n00:00:05,000 --> 00:00:09,500\nNo Watermarks Local Export\n'
     );
-    await page.getByRole('button', { name: 'Script', exact: true }).click();
+    await page.getByRole('button', { name: 'Captions', exact: true }).click();
     await page.getByTestId('srt-file-input').setInputFiles(srtPath);
 
     // Add Privacy Blur overlay
-    await page.getByRole('button', { name: 'Mask', exact: true }).click();
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: /Privacy Blur/i }).click();
 
     // Export 720p30 Draft MP4

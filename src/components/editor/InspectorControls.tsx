@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { useProjectStore } from '../../store/useProjectStore';
+import { InspectorSection, ScrubNumberField, Switch } from '../ui';
 
 export function SliderField({
   label,
@@ -65,12 +65,17 @@ export function SliderField({
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-        <span>{label}</span>
-        <span className="font-mono tabular-nums text-[var(--text-primary)]">
-          {Number.isInteger(step) ? value : value.toFixed(1)}
-          {unit}
-        </span>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-[var(--text-secondary)]">{label}</span>
+        <ScrubNumberField
+          ariaLabel={`${label} numeric value`}
+          value={value}
+          min={min}
+          max={max}
+          step={step}
+          unit={unit}
+          onChange={onChange}
+        />
       </div>
       <input
         type="range"
@@ -97,22 +102,14 @@ export function ToggleField({
   label,
   checked,
   onChange,
+  description,
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
+  description?: string;
 }) {
-  return (
-    <label className="flex items-center justify-between py-1 cursor-pointer">
-      <span className="text-xs text-[var(--text-secondary)]">{label}</span>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="accent-[#596FC9] w-4 h-4 cursor-pointer rounded-[var(--radius-xs)]"
-      />
-    </label>
-  );
+  return <Switch label={label} checked={checked} onChange={onChange} description={description} />;
 }
 
 export function AdvancedSection({
@@ -124,23 +121,9 @@ export function AdvancedSection({
   defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="pt-2 border-t border-zinc-800/80">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="w-full py-1.5 flex items-center justify-between text-[11px] font-medium text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
-      >
-        <span>{title}</span>
-        {open ? (
-          <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
-        )}
-      </button>
-      {open && <div className="pt-2.5 space-y-3">{children}</div>}
-    </div>
+    <InspectorSection title={title} collapsible defaultOpen={defaultOpen}>
+      {children}
+    </InspectorSection>
   );
 }

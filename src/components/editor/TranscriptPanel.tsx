@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Sparkles,
-  Loader2,
-  Trash2,
   Download,
+  Sparkles,
+  Trash2,
   Upload,
-  Cpu,
-  Captions,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../db/database';
 import { decodeAudioFromBlob } from '../../engine/analysis/audioAnalyzer';
@@ -28,6 +25,7 @@ import {
   type CaptionPreset,
   type TranscriptWord,
 } from '../../types/project';
+import { Button, ColorSwatchPicker, InspectorSection, Progress, Select } from '../ui';
 import { SliderField, ToggleField } from './InspectorControls';
 
 async function resampleTo16kMono(audioBuffer: AudioBuffer): Promise<Float32Array> {
@@ -206,20 +204,18 @@ export function TranscriptPanel() {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Whisper AI Controls */}
-      <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="font-medium text-zinc-200 flex items-center gap-1.5">
-            <Cpu className="w-3.5 h-3.5 text-indigo-400" />
-            On-Device Whisper AI
-          </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+    <div>
+      {/* On-Device Whisper AI & Subtitles */}
+      <InspectorSection
+        title="On-Device Whisper AI"
+        noBorder
+        action={
+          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--status-success)]/15 text-[var(--status-success-text)]">
             WebGPU / WASM
           </span>
-        </div>
-
-        <select
+        }
+      >
+        <Select
           aria-label="Whisper transcription model"
           value={modelId}
           onChange={(e) =>
@@ -228,29 +224,27 @@ export function TranscriptPanel() {
             )
           }
           disabled={isTranscribing}
-          className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"
         >
           <option value="onnx-community/whisper-tiny.en">Whisper Tiny EN (~40MB Fast)</option>
           <option value="onnx-community/whisper-base">Whisper Base Multilingual (~75MB)</option>
-        </select>
+        </Select>
 
         {modelId === 'onnx-community/whisper-base' && (
-          <select
+          <Select
             aria-label="Transcription language"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"
           >
             <option value="en">English</option>
             <option value="hi">Hindi / Hinglish</option>
             <option value="es">Spanish</option>
             <option value="fr">French</option>
             <option value="de">German</option>
-          </select>
+          </Select>
         )}
 
-        <div className="flex items-center justify-between text-[11px] text-zinc-400">
-          <span data-testid="whisper-cache-status">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <span data-testid="whisper-cache-status" className="truncate">
             {aiCache?.whisperCached
               ? `Cached locally (${aiCache.entryCount} file${aiCache.entryCount === 1 ? '' : 's'}) · Ready offline`
               : isOnline
@@ -271,25 +265,23 @@ export function TranscriptPanel() {
                   'info'
                 );
               }}
-              className="text-zinc-400 hover:text-zinc-200 underline underline-offset-2 cursor-pointer"
+              className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer shrink-0"
             >
-              Clear AI cache
+              Clear cache
             </button>
           )}
         </div>
 
-        <button
+        <Button
+          variant="primary"
+          size="sm"
+          className="w-full"
+          loading={isTranscribing}
+          iconLeft={!isTranscribing ? <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} /> : undefined}
           onClick={() => void handleTranscribe()}
-          disabled={isTranscribing}
-          className="w-full py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
         >
-          {isTranscribing ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="w-3.5 h-3.5" />
-          )}
           {isTranscribing ? 'Transcribing...' : 'Generate AI Captions'}
-        </button>
+        </Button>
 
         <input
           ref={srtInputRef}
@@ -303,56 +295,53 @@ export function TranscriptPanel() {
             e.target.value = '';
           }}
         />
-        <button
+        <Button
+          variant="subtle"
+          size="sm"
+          className="w-full"
           data-testid="import-srt-btn"
+          iconLeft={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
           onClick={() => srtInputRef.current?.click()}
-          className="w-full py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 flex items-center justify-center gap-1.5 cursor-pointer"
         >
-          <Upload className="w-3 h-3 text-zinc-400" />
           Import .SRT / .VTT Subtitles
-        </button>
+        </Button>
 
         {isTranscribing && (
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] text-zinc-400">
+          <div className="space-y-2 pt-1">
+            <div className="flex justify-between text-[11px] text-[var(--text-muted)] tabular-nums">
               <span className="truncate">{statusText}</span>
-              <span>{progressPct}%</span>
+              <span className="font-mono">{progressPct}%</span>
             </div>
-            <div className="h-1.5 rounded-full bg-zinc-950 overflow-hidden">
-              <div
-                className="h-full bg-indigo-500 transition-all"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-            <button
-              type="button"
+            <Progress value={progressPct} />
+            <Button
+              variant="danger"
+              size="sm"
+              className="w-full"
               onClick={handleCancelTranscription}
-              className="w-full py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-[11px] text-rose-200 cursor-pointer"
             >
               Cancel Transcription
-            </button>
+            </Button>
           </div>
         )}
-      </div>
+      </InspectorSection>
 
       {/* Doc-Style Video Editor */}
       {activeWords.length > 0 && (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-zinc-300 font-medium">
-              Edit Like a Doc ({activeWords.length} words)
-            </span>
-            {fillerCount > 0 && (
-              <button
+        <InspectorSection
+          title={`Transcript (${activeWords.length} words)`}
+          action={
+            fillerCount > 0 ? (
+              <Button
+                variant="danger"
+                size="sm"
                 onClick={handleRemoveFillers}
-                className="px-2 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-[11px] text-rose-200 cursor-pointer"
               >
                 Cut {fillerCount} Filler{fillerCount === 1 ? '' : 's'}
-              </button>
-            )}
-          </div>
-
-          <div className="max-h-44 overflow-y-auto p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-wrap gap-1 leading-relaxed">
+              </Button>
+            ) : undefined
+          }
+        >
+          <div className="max-h-44 overflow-y-auto p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-wrap gap-1 leading-relaxed">
             {activeWords.map((w) => {
               const isActive = currentTimeMs >= w.startMs && currentTimeMs <= w.endMs;
               if (editingWordId === w.id) {
@@ -373,7 +362,7 @@ export function TranscriptPanel() {
                         setEditingWordId(null);
                       }
                     }}
-                    className="w-20 px-1.5 py-0.5 rounded bg-zinc-900 border border-indigo-500 text-xs text-white"
+                    className="w-20 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-input)] border border-[var(--border-focus)] text-xs text-[var(--text-primary)] outline-none"
                   />
                 );
               }
@@ -382,82 +371,86 @@ export function TranscriptPanel() {
                   key={w.id}
                   onClick={() => setCurrentTimeMs(w.startMs)}
                   onDoubleClick={() => setEditingWordId(w.id)}
-                  className={`group inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs cursor-pointer transition-colors ${
+                  className={`group inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] text-xs cursor-pointer transition-colors ${
                     isActive
-                      ? 'bg-indigo-500 text-white font-semibold'
+                      ? 'bg-[var(--action-primary)] text-white font-medium'
                       : w.isFiller
-                      ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40'
-                      : 'bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                      ? 'bg-[var(--status-warning)]/18 text-[var(--status-warning-text)] border border-[var(--status-warning)]/35'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-interactive)]'
                   }`}
                   title="Click to seek • Double-click to edit"
                 >
                   <span>{w.word}</span>
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       deleteTranscriptWordsAndCut([w.id]);
                     }}
-                    className="hidden group-hover:inline text-rose-300 hover:text-rose-100"
+                    aria-label={`Delete word ${w.word}`}
+                    className="hidden group-hover:inline text-[var(--status-error-text)] hover:text-white cursor-pointer"
                     title="Delete word & cut from video"
                   >
-                    <Trash2 className="w-2.5 h-2.5" />
+                    <Trash2 className="w-2.5 h-2.5" strokeWidth={1.75} />
                   </button>
                 </span>
               );
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button
+              variant="subtle"
+              size="sm"
+              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
               onClick={() => downloadText(exportTranscriptToSrt(transcript, project.clips), 'srt')}
-              className="py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
             >
-              <Download className="w-3 h-3" />
               Export .SRT
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="subtle"
+              size="sm"
+              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
               onClick={() => downloadText(exportTranscriptToVtt(transcript, project.clips), 'vtt')}
-              className="py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
             >
-              <Download className="w-3 h-3" />
               Export .VTT
-            </button>
+            </Button>
           </div>
-        </div>
+        </InspectorSection>
       )}
 
       {/* Caption Styling */}
-      <div className="pt-3 border-t border-zinc-800 space-y-3">
-        <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
-          <Captions className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Caption Styling</span>
-        </div>
-
+      <InspectorSection title="Caption Styling">
         <ToggleField
           label="Show Burned-In Captions"
           checked={captionConfig.enabled}
           onChange={(v) => updateCaptionConfig({ enabled: v })}
         />
 
-        <div className="grid grid-cols-2 gap-1.5">
-          {CAPTION_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => updateCaptionConfig({ preset: p.id })}
-              className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                captionConfig.preset === p.id
-                  ? 'bg-indigo-500/20 border-indigo-500 text-indigo-300'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
+        <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Caption preset style">
+          {CAPTION_PRESETS.map((p) => {
+            const active = captionConfig.preset === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => updateCaptionConfig({ preset: p.id })}
+                className={`h-8 px-2 rounded-[var(--radius-sm)] border text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="space-y-1">
-          <span className="text-[11px] text-zinc-400">Caption Font</span>
-          <div className="grid grid-cols-4 gap-1">
+        <div className="space-y-1.5">
+          <span className="block text-xs text-[var(--text-secondary)]">Caption Font</span>
+          <div className="grid grid-cols-4 gap-1" role="group" aria-label="Caption font family">
             {(
               [
                 ['sans', 'Sans'],
@@ -465,19 +458,24 @@ export function TranscriptPanel() {
                 ['mono', 'Mono'],
                 ['serif', 'Serif'],
               ] as [CaptionFontFamily, string][]
-            ).map(([fontId, label]) => (
-              <button
-                key={fontId}
-                onClick={() => updateCaptionConfig({ fontFamily: fontId })}
-                className={`py-1 rounded border text-[10px] font-medium cursor-pointer ${
-                  (captionConfig.fontFamily ?? 'sans') === fontId
-                    ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                    : 'bg-zinc-900 border-zinc-800 text-zinc-400'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([fontId, label]) => {
+              const active = (captionConfig.fontFamily ?? 'sans') === fontId;
+              return (
+                <button
+                  key={fontId}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateCaptionConfig({ fontFamily: fontId })}
+                  className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -506,27 +504,27 @@ export function TranscriptPanel() {
           onChange={(v) => updateCaptionConfig({ maxWordsPerLine: v })}
         />
 
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800">
-            <span className="text-zinc-400">Text</span>
-            <input
-              type="color"
+        <div className="space-y-2 pt-1">
+          <div className="space-y-1">
+            <span className="block text-xs text-[var(--text-secondary)]">Text Color</span>
+            <ColorSwatchPicker
+              label="Caption text color"
               value={captionConfig.textColor}
-              onChange={(e) => updateCaptionConfig({ textColor: e.target.value })}
-              className="w-6 h-5 bg-transparent cursor-pointer"
+              presets={['#FFFFFF', '#F7F7F5', '#E4E4E7', '#0C0C0E']}
+              onChange={(c) => updateCaptionConfig({ textColor: c })}
             />
-          </label>
-          <label className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800">
-            <span className="text-zinc-400">Accent</span>
-            <input
-              type="color"
+          </div>
+          <div className="space-y-1">
+            <span className="block text-xs text-[var(--text-secondary)]">Highlight Accent</span>
+            <ColorSwatchPicker
+              label="Caption highlight accent color"
               value={captionConfig.highlightColor}
-              onChange={(e) => updateCaptionConfig({ highlightColor: e.target.value })}
-              className="w-6 h-5 bg-transparent cursor-pointer"
+              presets={['#596FC9', '#F59E0B', '#22C55E', '#EC4899', '#FFFFFF']}
+              onChange={(c) => updateCaptionConfig({ highlightColor: c })}
             />
-          </label>
+          </div>
         </div>
-      </div>
+      </InspectorSection>
     </div>
   );
 }

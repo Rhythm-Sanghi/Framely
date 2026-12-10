@@ -1,36 +1,57 @@
 import { useState } from 'react';
 import {
+  Camera,
+  Captions,
   Download,
   Film,
+  Flag,
+  Frame,
   Layers,
+  Monitor,
   MoreHorizontal,
+  MousePointer2,
+  Palette,
   Play,
   Plus,
   Scissors,
   Settings,
+  Snowflake,
   Video,
+  Volume2,
+  ZoomIn,
 } from 'lucide-react';
 import { BrandIcon, BrandLockup, BrandSymbol, BrandWordmark } from '../brand';
 import {
   Accordion,
   Button,
   Checkbox,
+  ColorSwatchPicker,
   ContextMenu,
   Dialog,
   DropdownMenu,
   EmptyState,
   ErrorState,
+  FramelyKeystrokeIcon,
+  FramelyPipLayoutIcon,
+  FramelySnapMagnetIcon,
+  FramelySplitScreenIcon,
+  FramelySpotlightIcon,
   IconButton,
+  InspectorSection,
   NumberInput,
   Panel,
   Popover,
+  PresetThumbnail,
   Progress,
+  PropertyRow,
   RadioGroup,
+  ScrubNumberField,
   SearchInput,
   SectionHeading,
   SegmentedControl,
   Select,
   Separator,
+  ShortcutKey,
   Skeleton,
   Slider,
   StatusIndicator,
@@ -39,6 +60,7 @@ import {
   TextInput,
   Toast,
   Toolbar,
+  ToolbarButton,
   Tooltip,
 } from '../ui';
 import {
@@ -70,8 +92,11 @@ export function DesignSystemPage() {
   const [switchA, setSwitchA] = useState(true);
   const [radioVal, setRadioVal] = useState<'snappy' | 'smooth'>('snappy');
   const [sliderVal, setSliderVal] = useState(1.6);
+  const [scrubVal, setScrubVal] = useState(1.9);
+  const [swatchHex, setSwatchHex] = useState('#596FC9');
+  const [presetIdx, setPresetIdx] = useState(0);
   const [segVal, setSegVal] = useState<'16:9' | '9:16' | '1:1'>('16:9');
-  const [tabVal, setTabVal] = useState<'tokens' | 'controls' | 'signature'>('tokens');
+  const [tabVal, setTabVal] = useState<'tokens' | 'controls' | 'studio' | 'icons'>('tokens');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [toastVisible, setToastVisible] = useState(true);
 
@@ -249,7 +274,8 @@ export function DesignSystemPage() {
             tabs={[
               { value: 'tokens', label: 'Buttons & Inputs', icon: <Layers className="w-4 h-4" /> },
               { value: 'controls', label: 'Overlays & Feedback', icon: <Settings className="w-4 h-4" /> },
-              { value: 'signature', label: 'Optional 64.5° Signature', icon: <Film className="w-4 h-4" /> },
+              { value: 'studio', label: 'Studio Inspector & Scrub', icon: <Film className="w-4 h-4" /> },
+              { value: 'icons', label: 'Iconography Inventory', icon: <Palette className="w-4 h-4" /> },
             ]}
           />
 
@@ -457,53 +483,119 @@ export function DesignSystemPage() {
             </div>
           )}
 
-          {tabVal === 'signature' && (
-            <Panel title="Optional Visual Signature Exploration — 64.5° Diagonal Geometry (Pending Review)">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="space-y-2">
-                  <div className="h-44 rounded-[var(--radius-media)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden relative flex items-center justify-center">
-                    <div
-                      className="absolute inset-0 bg-[var(--brand-periwinkle)]/18"
-                      style={{ clipPath: 'polygon(0 0, 56% 0, 26% 100%, 0 100%)' }}
-                    />
-                    <span className="relative text-xs font-mono text-[var(--text-primary)]">
-                      64.5° Editorial Crop Wedge
-                    </span>
-                  </div>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Derived directly from the B03-R3.1 diagonal cut for hero promotional media only.
-                  </p>
-                </div>
+          {tabVal === 'studio' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <Panel title="Studio Toolbar, Scrubbable Numerics & Hairline Inspector" className="lg:col-span-6 space-y-4">
+                <Toolbar className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] flex-wrap">
+                  <ToolbarButton icon={<Scissors className="w-3.5 h-3.5" />} shortcut="S">
+                    Split
+                  </ToolbarButton>
+                  <ToolbarButton icon={<ZoomIn className="w-3.5 h-3.5" />} shortcut="Z" active>
+                    Zoom
+                  </ToolbarButton>
+                  <ToolbarButton icon={<Snowflake className="w-3.5 h-3.5" />} shortcut="F">
+                    Freeze
+                  </ToolbarButton>
+                  <ToolbarButton icon={<Flag className="w-3.5 h-3.5" />} shortcut="M">
+                    Chapter
+                  </ToolbarButton>
+                  <ToolbarButton icon={<Volume2 className="w-3.5 h-3.5" />} tone="accent">
+                    Suggest
+                  </ToolbarButton>
+                </Toolbar>
 
-                <div className="space-y-2">
-                  <div className="h-44 rounded-[var(--radius-media)] bg-[#141418] border border-[var(--border-subtle)] overflow-hidden relative flex items-center justify-center">
-                    <div
-                      className="w-0.5 h-56 bg-[var(--brand-periwinkle)]"
-                      style={{ transform: 'rotate(25.5deg)' }}
-                    />
-                    <span className="ml-6 text-xs font-mono text-[var(--text-secondary)]">
-                      Video Title Wipe Axis
-                    </span>
-                  </div>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Single diagonal transition seam for product video intro cards.
-                  </p>
+                <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] space-y-4">
+                  <InspectorSection title="Zoom Keyframe #1" noBorder action={<ShortcutKey keys={['Ctrl', 'Z']} />}>
+                    <PropertyRow label="Magnification">
+                      <ScrubNumberField
+                        ariaLabel="Magnification"
+                        value={scrubVal}
+                        min={1}
+                        max={4}
+                        step={0.1}
+                        unit="×"
+                        onChange={setScrubVal}
+                      />
+                    </PropertyRow>
+                    <PropertyRow label="Hold Duration">
+                      <ScrubNumberField
+                        ariaLabel="Hold Duration"
+                        value={1.4}
+                        min={0.3}
+                        max={10}
+                        step={0.1}
+                        unit="s"
+                        onChange={() => {}}
+                      />
+                    </PropertyRow>
+                  </InspectorSection>
+                  <InspectorSection title="Advanced Spring Solver" collapsible defaultOpen={false}>
+                    <PropertyRow label="Stiffness">
+                      <ScrubNumberField value={220} min={80} max={500} step={10} onChange={() => {}} />
+                    </PropertyRow>
+                    <PropertyRow label="Damping">
+                      <ScrubNumberField value={26} min={8} max={60} step={1} onChange={() => {}} />
+                    </PropertyRow>
+                  </InspectorSection>
                 </div>
+              </Panel>
 
-                <div className="space-y-2">
-                  <div className="h-44 rounded-[var(--radius-media)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-5 flex flex-col justify-between">
-                    <BrandSymbol size={24} variant="periwinkle" />
-                    <div className="space-y-1">
-                      <div className="text-sm font-medium">Restraint Guardrail</div>
-                      <p className="text-xs text-[var(--text-muted)]">
-                        Never injected into functional editor controls, inputs, or timeline clip blocks.
-                      </p>
-                    </div>
-                  </div>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Keeps workspace chrome orthogonal and calm while giving brand launch cards a recognizable motif.
-                  </p>
+              <Panel title="Color Controls & Studio Preset Thumbnails" className="lg:col-span-6 space-y-5">
+                <ColorSwatchPicker
+                  label="Canvas Backdrop Color"
+                  value={swatchHex}
+                  presets={['#0C0C0E', '#18181D', '#596FC9', '#242429', '#F7F7F5']}
+                  onChange={setSwatchHex}
+                />
+                <Separator />
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[
+                    { name: 'Obsidian Clean', sub: '16:9 · 8% pad', bg: 'linear-gradient(135deg,#0C0C0E,#242429)' },
+                    { name: 'Periwinkle Dusk', sub: '16:9 · 10% pad', bg: 'linear-gradient(135deg,#1D2442,#596FC9)' },
+                    { name: 'Porcelain Studio', sub: '4:3 · 9% pad', bg: 'linear-gradient(135deg,#E7E7E2,#F7F7F5)' },
+                    { name: 'Graphite Slate', sub: '9:16 · 6% pad', bg: 'linear-gradient(135deg,#141418,#34343D)' },
+                  ].map((p, idx) => (
+                    <PresetThumbnail
+                      key={p.name}
+                      name={p.name}
+                      subtitle={p.sub}
+                      swatchStyle={{ backgroundImage: p.bg }}
+                      selected={presetIdx === idx}
+                      onClick={() => setPresetIdx(idx)}
+                    />
+                  ))}
                 </div>
+              </Panel>
+            </div>
+          )}
+
+          {tabVal === 'icons' && (
+            <Panel title="Standardized Vector Iconography (1.75px Stroke · Zero Emoji Chrome)">
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                {[
+                  { name: 'Style / Canvas', el: <Palette className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Frame', el: <Frame className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Zoom', el: <ZoomIn className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Cursor', el: <MousePointer2 className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Camera', el: <Camera className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Captions', el: <Captions className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Overlays', el: <Layers className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Audio', el: <Volume2 className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'Monitor', el: <Monitor className="w-[18px] h-[18px]" strokeWidth={1.75} /> },
+                  { name: 'PiP Layout (Custom)', el: <FramelyPipLayoutIcon size={18} /> },
+                  { name: 'Split Screen (Custom)', el: <FramelySplitScreenIcon size={18} /> },
+                  { name: 'Snap Magnet (Custom)', el: <FramelySnapMagnetIcon size={18} /> },
+                  { name: 'Keystroke HUD (Custom)', el: <FramelyKeystrokeIcon size={18} /> },
+                  { name: 'Spotlight (Custom)', el: <FramelySpotlightIcon size={18} /> },
+                ].map((ic) => (
+                  <div
+                    key={ic.name}
+                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-col items-center gap-2 text-center"
+                  >
+                    <span className="text-[var(--text-primary)]">{ic.el}</span>
+                    <span className="text-[11px] text-[var(--text-secondary)]">{ic.name}</span>
+                  </div>
+                ))}
               </div>
             </Panel>
           )}

@@ -8,6 +8,7 @@ export interface CheckboxProps {
   disabled?: boolean;
   error?: string;
   description?: string;
+  'data-testid'?: string;
 }
 
 export function Checkbox({
@@ -17,6 +18,7 @@ export function Checkbox({
   disabled = false,
   error,
   description,
+  'data-testid': testId,
 }: CheckboxProps) {
   const id = useId();
   return (
@@ -24,13 +26,14 @@ export function Checkbox({
       <label
         htmlFor={id}
         className={`inline-flex items-start gap-2.5 select-none ${
-          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+          disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
         }`}
       >
         <button
           id={id}
           type="button"
           role="checkbox"
+          data-testid={testId}
           aria-checked={checked}
           disabled={disabled}
           onClick={() => onChange(!checked)}
@@ -38,8 +41,8 @@ export function Checkbox({
             checked
               ? 'bg-[var(--action-primary)] border-[var(--action-primary)] text-[var(--brand-white)]'
               : error
-                ? 'bg-[var(--bg-panel)] border-[var(--status-error)]'
-                : 'bg-[var(--bg-panel)] border-[var(--border-control)] hover:border-[var(--text-secondary)]'
+                ? 'bg-[var(--bg-canvas)] border-[var(--status-error)]'
+                : 'bg-[var(--bg-canvas)] border-[var(--border-control)] hover:border-[var(--text-secondary)]'
           }`}
         >
           {checked && <Check className="w-3 h-3 stroke-[2.5]" />}
@@ -77,16 +80,16 @@ export function Switch({
 }: SwitchProps) {
   const id = useId();
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex items-center justify-between gap-3 py-0.5">
       <label
         htmlFor={id}
         className={`text-[13px] text-[var(--text-primary)] ${
-          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+          disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
         }`}
       >
         <span>{label}</span>
         {description && (
-          <span className="block text-xs text-[var(--text-muted)]">{description}</span>
+          <span className="block text-xs text-[var(--text-muted)] mt-0.5">{description}</span>
         )}
       </label>
       <button
@@ -96,15 +99,15 @@ export function Switch({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+        className={`relative inline-flex items-center h-5 w-9 shrink-0 rounded-full border transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
           checked
             ? 'bg-[var(--action-primary)] border-[var(--action-primary)]'
             : 'bg-[var(--bg-interactive)] border-[var(--border-control)]'
         }`}
       >
         <span
-          className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-[var(--brand-white)] shadow transition-transform duration-[var(--dur-hover)] ${
-            checked ? 'translate-x-4' : 'translate-x-0.5'
+          className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-[var(--brand-white)] shadow transition-transform duration-[var(--dur-hover)] ${
+            checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
           }`}
         />
       </button>
@@ -131,7 +134,7 @@ export function RadioGroup<T extends string>({
   onChange: (val: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={name} className="space-y-2">
+    <div role="radiogroup" aria-label={name} className="space-y-1.5">
       {options.map((opt) => {
         const selected = opt.value === value;
         return (
@@ -142,10 +145,10 @@ export function RadioGroup<T extends string>({
             aria-checked={selected}
             disabled={opt.disabled}
             onClick={() => onChange(opt.value)}
-            className={`w-full text-left flex items-start gap-2.5 p-2.5 rounded-[var(--radius-md)] border transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`w-full text-left flex items-start gap-2.5 p-2.5 rounded-[var(--radius-sm)] border transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               selected
                 ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
-                : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] hover:border-[var(--border-default)] text-[var(--text-secondary)]'
+                : 'bg-[var(--bg-canvas)]/60 border-[var(--border-subtle)] hover:border-[var(--border-default)] text-[var(--text-secondary)]'
             }`}
           >
             <span
@@ -177,8 +180,10 @@ export interface SliderProps {
   max: number;
   step?: number;
   unit?: string;
+  precision?: number;
   disabled?: boolean;
   onChange: (val: number) => void;
+  onPointerDown?: () => void;
 }
 
 export function Slider({
@@ -188,18 +193,21 @@ export function Slider({
   max,
   step = 1,
   unit = '',
+  precision,
   disabled = false,
   onChange,
+  onPointerDown,
 }: SliderProps) {
   const id = useId();
+  const dec = precision ?? (Number.isInteger(step) ? 0 : 1);
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       <div className="flex items-center justify-between text-xs">
         <label htmlFor={id} className="font-medium text-[var(--text-secondary)]">
           {label}
         </label>
         <span className="font-mono tabular-nums text-[var(--text-primary)]">
-          {value}
+          {value.toFixed(dec)}
           {unit}
         </span>
       </div>
@@ -211,6 +219,7 @@ export function Slider({
         step={step}
         value={value}
         disabled={disabled}
+        onPointerDown={onPointerDown}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         className="studio-slider w-full"
       />

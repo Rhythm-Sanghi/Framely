@@ -1,20 +1,17 @@
 import { useState } from 'react';
 import {
-  ShieldAlert,
-  Search,
-  ZoomIn,
-  Square,
   ArrowUpRight,
-  Type,
-  Sparkles,
-  Trash2,
-  Loader2,
-  Grid,
-  Flag,
   Copy,
-  UserCheck,
-  BarChart3,
+  Grid,
+  MousePointer2,
   Plus,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  Trash2,
+  Type,
+  ZoomIn,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../../db/database';
 import { scanFrameForSensitiveText } from '../../../engine/analysis/privacyScanner';
@@ -26,6 +23,15 @@ import {
   DEFAULT_RETENTION_BAR,
   type AnnotationType,
 } from '../../../types/project';
+import {
+  Button,
+  ColorSwatchPicker,
+  EmptyState,
+  IconButton,
+  InspectorSection,
+  SegmentedControl,
+  TextInput,
+} from '../../ui';
 import { SliderField, ToggleField } from '../InspectorControls';
 
 const OVERLAY_BUTTONS: { type: AnnotationType; label: string; icon: typeof ShieldAlert }[] = [
@@ -37,6 +43,8 @@ const OVERLAY_BUTTONS: { type: AnnotationType; label: string; icon: typeof Shiel
   { type: 'box', label: 'Highlight Box', icon: Square },
   { type: 'text', label: 'Text Callout', icon: Type },
 ];
+
+const OVERLAY_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#596FC9', '#ffffff'];
 
 export function OverlaysTab() {
   const project = useProjectStore((s) => s.project);
@@ -144,211 +152,205 @@ export function OverlaysTab() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-        <button
-          type="button"
-          onClick={() => setSection('annotations')}
-          className={`py-1.5 rounded-[var(--radius-sm)] text-[11px] font-medium cursor-pointer transition-colors ${
-            section === 'annotations'
-              ? 'bg-[var(--action-primary)] text-white'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          Blur &amp; Loupe
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection('retention')}
-          className={`py-1.5 rounded-[var(--radius-sm)] text-[11px] font-medium cursor-pointer transition-colors ${
-            section === 'retention'
-              ? 'bg-[var(--action-primary)] text-white'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          Retention &amp; Chapters
-        </button>
+    <div>
+      <div className="px-4 pt-3 pb-2 border-b border-[var(--divider-subtle)]">
+        <SegmentedControl
+          ariaLabel="Overlays section"
+          value={section}
+          onChange={setSection}
+          className="w-full grid grid-cols-2"
+          options={[
+            { value: 'annotations', label: 'Blur & Loupe' },
+            { value: 'retention', label: 'Retention & Chapters' },
+          ]}
+        />
       </div>
 
       {section === 'annotations' ? (
         <>
-          <button
-            type="button"
-            onClick={() => void handleScanSensitive()}
-            disabled={isScanning}
-            className="w-full py-2 px-3 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/12 hover:bg-[var(--status-warning)]/20 border border-[var(--status-warning)]/35 text-[var(--status-warning-text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+          <InspectorSection
+            title="Privacy & Callouts"
+            noBorder
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={isScanning}
+                iconLeft={!isScanning ? <ShieldAlert className="w-3.5 h-3.5 text-[var(--status-warning-text)]" strokeWidth={1.75} /> : undefined}
+                onClick={() => void handleScanSensitive()}
+                title="Scan current frame for emails, keys, or tokens via local OCR"
+              >
+                {isScanning ? 'Scanning...' : 'Auto-Scan'}
+              </Button>
+            }
           >
-            {isScanning ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <ShieldAlert className="w-3.5 h-3.5" />
-            )}
-            {isScanning ? 'Scanning Frame (OCR)...' : 'Scan Frame for Emails / Keys'}
-          </button>
+            <div className="grid grid-cols-2 gap-1.5">
+              {OVERLAY_BUTTONS.map((btn) => {
+                const Icon = btn.icon;
+                return (
+                  <button
+                    key={btn.type}
+                    type="button"
+                    onClick={() => handleAdd(btn.type)}
+                    className="h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 text-left cursor-pointer transition-colors"
+                  >
+                    <Icon className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{btn.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </InspectorSection>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            {OVERLAY_BUTTONS.map((btn) => {
-              const Icon = btn.icon;
-              return (
-                <button
-                  key={btn.type}
-                  type="button"
-                  onClick={() => handleAdd(btn.type)}
-                  className="py-2 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center gap-1.5 text-left cursor-pointer transition-colors"
-                >
-                  <Icon className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
-                  <span className="truncate">{btn.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <InspectorSection title="Selected Overlay">
+            {selected ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--status-warning-text)] capitalize">
+                    {selected.type.replace('-', ' ')}
+                  </span>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Delete overlay"
+                    title="Delete overlay"
+                    onClick={() => deleteAnnotation(selected.id)}
+                    className="hover:text-[var(--status-error-text)]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
 
-          {selected ? (
-            <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--action-primary)]/40 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-[var(--text-accent)] capitalize">
-                  {selected.type.replace('-', ' ')}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Delete overlay"
-                  onClick={() => deleteAnnotation(selected.id)}
-                  className="p-1 text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
+                  <MousePointer2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>Drag or resize directly on the preview stage.</span>
+                </p>
 
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Drag directly on the video preview canvas to reposition this overlay.
-              </p>
-
-              {selected.type === 'text' && (
-                <input
-                  type="text"
-                  value={selected.text ?? ''}
-                  onChange={(e) => updateAnnotation(selected.id, { text: e.target.value })}
-                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
-                  placeholder="Callout text..."
-                />
-              )}
-
-              {selected.type === 'loupe' && (
-                <SliderField
-                  label="Magnification"
-                  value={selected.magnification ?? 2.0}
-                  min={1.5}
-                  max={3.0}
-                  step={0.1}
-                  unit="x"
-                  onChange={(v) => updateAnnotation(selected.id, { magnification: v })}
-                />
-              )}
-
-              {(selected.type === 'privacy-blur' || selected.type === 'privacy-mosaic') && (
-                <SliderField
-                  label={selected.type === 'privacy-blur' ? 'Blur Radius' : 'Mosaic Size'}
-                  value={selected.blurStrength ?? 14}
-                  min={6}
-                  max={32}
-                  unit="px"
-                  onChange={(v) => updateAnnotation(selected.id, { blurStrength: v })}
-                />
-              )}
-
-              <SliderField
-                label="Width"
-                value={Math.round(selected.width * 100)}
-                min={5}
-                max={80}
-                unit="%"
-                onChange={(v) => updateAnnotation(selected.id, { width: v / 100 })}
-              />
-              <SliderField
-                label="Height"
-                value={Math.round(selected.height * 100)}
-                min={4}
-                max={80}
-                unit="%"
-                onChange={(v) => updateAnnotation(selected.id, { height: v / 100 })}
-              />
-
-              {(selected.type === 'arrow' ||
-                selected.type === 'box' ||
-                selected.type === 'text' ||
-                selected.type === 'spotlight') && (
-                <label className="flex items-center justify-between">
-                  <span className="text-[var(--text-secondary)]">Accent Color</span>
-                  <input
-                    type="color"
-                    value={selected.color}
-                    onChange={(e) => updateAnnotation(selected.id, { color: e.target.value })}
-                    className="w-8 h-6 bg-transparent cursor-pointer"
+                {selected.type === 'text' && (
+                  <TextInput
+                    label="Callout Text"
+                    value={selected.text ?? ''}
+                    onChange={(e) => updateAnnotation(selected.id, { text: e.target.value })}
+                    placeholder="Callout text..."
                   />
-                </label>
-              )}
-            </div>
-          ) : (
-            <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-center text-[var(--text-secondary)]">
-              Add an overlay above or select one on the timeline to customize.
-            </div>
-          )}
+                )}
 
-          {annotations.length > 0 && (
-            <div className="space-y-1 max-h-40 overflow-y-auto">
-              {annotations.map((ann) => (
-                <button
-                  key={ann.id}
-                  type="button"
-                  onClick={() => setSelectedAnnotationId(ann.id)}
-                  className={`w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-left flex items-center justify-between cursor-pointer transition-colors ${
-                    ann.id === selectedAnnotationId
-                      ? 'bg-[var(--action-primary)]/15 border-[var(--action-primary)]/50 text-[var(--text-primary)]'
-                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <span className="capitalize flex items-center gap-1.5">
-                    <ZoomIn className="w-3 h-3 text-[var(--text-accent)]" />
-                    {ann.type.replace('-', ' ')}
-                  </span>
-                  <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
-                    {(ann.startTimeMs / 1000).toFixed(1)}s–{(ann.endTimeMs / 1000).toFixed(1)}s
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+                {selected.type === 'loupe' && (
+                  <SliderField
+                    label="Magnification"
+                    value={selected.magnification ?? 2.0}
+                    min={1.5}
+                    max={3.0}
+                    step={0.1}
+                    unit="×"
+                    onChange={(v) => updateAnnotation(selected.id, { magnification: v })}
+                  />
+                )}
+
+                {(selected.type === 'privacy-blur' || selected.type === 'privacy-mosaic') && (
+                  <SliderField
+                    label={selected.type === 'privacy-blur' ? 'Blur Radius' : 'Mosaic Size'}
+                    value={selected.blurStrength ?? 14}
+                    min={6}
+                    max={32}
+                    unit="px"
+                    onChange={(v) => updateAnnotation(selected.id, { blurStrength: v })}
+                  />
+                )}
+
+                <SliderField
+                  label="Width"
+                  value={Math.round(selected.width * 100)}
+                  min={5}
+                  max={80}
+                  unit="%"
+                  onChange={(v) => updateAnnotation(selected.id, { width: v / 100 })}
+                />
+                <SliderField
+                  label="Height"
+                  value={Math.round(selected.height * 100)}
+                  min={4}
+                  max={80}
+                  unit="%"
+                  onChange={(v) => updateAnnotation(selected.id, { height: v / 100 })}
+                />
+
+                {(selected.type === 'arrow' ||
+                  selected.type === 'box' ||
+                  selected.type === 'text' ||
+                  selected.type === 'spotlight') && (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs text-[var(--text-secondary)]">Accent Color</span>
+                    <ColorSwatchPicker
+                      label="Overlay accent color"
+                      value={selected.color}
+                      presets={OVERLAY_COLORS}
+                      onChange={(c) => updateAnnotation(selected.id, { color: c })}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <EmptyState
+                icon={<ZoomIn className="w-4 h-4" strokeWidth={1.75} />}
+                title="No Overlay Selected"
+                description="Add an overlay above or select an existing block on the Overlays track."
+              />
+            )}
+
+            {annotations.length > 0 && (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pt-1">
+                {annotations.map((ann) => (
+                  <button
+                    key={ann.id}
+                    type="button"
+                    aria-pressed={ann.id === selectedAnnotationId}
+                    onClick={() => setSelectedAnnotationId(ann.id)}
+                    className={`w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border text-left text-xs flex items-center justify-between cursor-pointer transition-colors ${
+                      ann.id === selectedAnnotationId
+                        ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <span className="capitalize font-medium">{ann.type.replace('-', ' ')}</span>
+                    <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
+                      {(ann.startTimeMs / 1000).toFixed(1)}s–{(ann.endTimeMs / 1000).toFixed(1)}s
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </InspectorSection>
         </>
       ) : (
-        <div className="space-y-4">
-          {/* Retention Progress Bar */}
-          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-            <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <BarChart3 className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              <span>Retention Progress Bar</span>
-            </div>
+        <>
+          <InspectorSection title="Retention Progress Bar" noBorder>
             <ToggleField
               label="Show Progress Bar"
               checked={retentionBar.enabled}
               onChange={(v) => updateRetentionBar({ enabled: v })}
             />
             {retentionBar.enabled && (
-              <>
+              <div className="space-y-3 pt-1">
                 <div className="grid grid-cols-2 gap-1.5">
-                  {(['top', 'bottom'] as const).map((pos) => (
-                    <button
-                      key={pos}
-                      type="button"
-                      onClick={() => updateRetentionBar({ position: pos })}
-                      className={`py-1.5 rounded-[var(--radius-sm)] border capitalize cursor-pointer transition-colors ${
-                        retentionBar.position === pos
-                          ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                          : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {pos} Edge
-                    </button>
-                  ))}
+                  {(['top', 'bottom'] as const).map((pos) => {
+                    const active = retentionBar.position === pos;
+                    return (
+                      <button
+                        key={pos}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateRetentionBar({ position: pos })}
+                        className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium capitalize cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {pos} Edge
+                      </button>
+                    );
+                  })}
                 </div>
                 <SliderField
                   label="Bar Height"
@@ -363,135 +365,125 @@ export function OverlaysTab() {
                   checked={retentionBar.segmentedByChapters}
                   onChange={(v) => updateRetentionBar({ segmentedByChapters: v })}
                 />
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="flex items-center justify-between px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
-                    <span className="text-[var(--text-secondary)]">Start</span>
-                    <input
-                      type="color"
-                      value={retentionBar.color}
-                      onChange={(e) => updateRetentionBar({ color: e.target.value })}
-                      className="w-6 h-5 bg-transparent cursor-pointer"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]">
-                    <span className="text-[var(--text-secondary)]">End</span>
-                    <input
-                      type="color"
-                      value={retentionBar.gradientColor}
-                      onChange={(e) => updateRetentionBar({ gradientColor: e.target.value })}
-                      className="w-6 h-5 bg-transparent cursor-pointer"
-                    />
-                  </label>
+                <div className="space-y-1.5">
+                  <span className="block text-xs text-[var(--text-secondary)]">Bar Accent</span>
+                  <ColorSwatchPicker
+                    label="Retention bar color"
+                    value={retentionBar.color}
+                    presets={['#596FC9', '#22C55E', '#F59E0B', '#EC4899', '#FFFFFF']}
+                    onChange={(c) => updateRetentionBar({ color: c })}
+                  />
                 </div>
-              </>
+              </div>
             )}
-          </div>
+          </InspectorSection>
 
-          {/* Speaker Lower-Third */}
-          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-            <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-              <UserCheck className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              <span>Speaker Lower-Third</span>
-            </div>
+          <InspectorSection title="Speaker Lower-Third">
             <ToggleField
               label="Show Intro Lower-Third"
               checked={lowerThird.enabled}
               onChange={(v) => updateLowerThird({ enabled: v })}
             />
             {lowerThird.enabled && (
-              <>
-                <input
-                  type="text"
+              <div className="space-y-2.5 pt-1">
+                <TextInput
+                  label="Speaker Name"
                   value={lowerThird.name}
                   onChange={(e) => updateLowerThird({ name: e.target.value })}
                   placeholder="Speaker Name"
-                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
                 />
-                <input
-                  type="text"
+                <TextInput
+                  label="Role / Handle"
                   value={lowerThird.role}
                   onChange={(e) => updateLowerThird({ role: e.target.value })}
                   placeholder="Role / @handle"
-                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-secondary)]"
                 />
                 <div className="grid grid-cols-3 gap-1">
-                  {(['bottom-left', 'bottom-right', 'top-left'] as const).map((pos) => (
-                    <button
-                      key={pos}
-                      type="button"
-                      onClick={() => updateLowerThird({ position: pos })}
-                      className={`py-1 rounded-[var(--radius-xs)] border text-[10px] capitalize cursor-pointer transition-colors ${
-                        lowerThird.position === pos
-                          ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                          : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {pos.replace('-', ' ')}
-                    </button>
-                  ))}
+                  {(['bottom-left', 'bottom-right', 'top-left'] as const).map((pos) => {
+                    const active = lowerThird.position === pos;
+                    return (
+                      <button
+                        key={pos}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateLowerThird({ position: pos })}
+                        className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium capitalize cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {pos.replace('-', ' ')}
+                      </button>
+                    );
+                  })}
                 </div>
-              </>
+              </div>
             )}
-          </div>
+          </InspectorSection>
 
-          {/* Chapter Markers */}
-          <div className="p-3 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
-                <Flag className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-                Chapters ({chapters.length})
-              </span>
-              <button
-                type="button"
+          <InspectorSection
+            title={`Chapters (${chapters.length})`}
+            action={
+              <Button
+                variant="subtle"
+                size="sm"
+                iconLeft={<Plus className="w-3 h-3" strokeWidth={1.75} />}
                 onClick={() => addChapter(currentTimeMs)}
-                className="px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                 title="Mark Chapter (M)"
               >
-                <Plus className="w-3 h-3" />
                 Add (M)
-              </button>
-            </div>
-
-            {chapters.length > 0 && (
+              </Button>
+            }
+          >
+            {chapters.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                Press <kbd className="font-mono text-[var(--text-secondary)]">M</kbd> on the timeline to drop a chapter marker.
+              </p>
+            ) : (
               <>
                 <div className="space-y-1.5 max-h-36 overflow-y-auto">
                   {chapters.map((ch) => (
                     <div
                       key={ch.id}
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]"
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
                     >
-                      <span className="font-mono tabular-nums text-[10px] text-[var(--text-accent)] shrink-0">
+                      <span className="font-mono tabular-nums text-[11px] text-[var(--status-success-text)] shrink-0">
                         {(ch.timeMs / 1000).toFixed(1)}s
                       </span>
                       <input
                         type="text"
                         value={ch.title}
+                        aria-label="Chapter title"
                         onChange={(e) => updateChapter(ch.id, { title: e.target.value })}
                         className="flex-1 bg-transparent text-xs text-[var(--text-primary)] focus:outline-none min-w-0"
                       />
-                      <button
-                        type="button"
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
                         aria-label="Delete chapter"
+                        title="Delete chapter"
                         onClick={() => deleteChapter(ch.id)}
-                        className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)] cursor-pointer"
+                        className="hover:text-[var(--status-error-text)] shrink-0"
                       >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                        <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                      </IconButton>
                     </div>
                   ))}
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  className="w-full"
+                  iconLeft={<Copy className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
                   onClick={handleCopyTimestamps}
-                  className="w-full py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <Copy className="w-3 h-3 text-[var(--text-accent)]" />
                   Copy YouTube Timestamps
-                </button>
+                </Button>
               </>
             )}
-          </div>
-        </div>
+          </InspectorSection>
+        </>
       )}
     </div>
   );

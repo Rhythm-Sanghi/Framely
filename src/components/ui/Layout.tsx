@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 
 export function Panel({
   title,
@@ -14,12 +14,12 @@ export function Panel({
 }) {
   return (
     <section
-      className={`rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--divider-subtle)] ${className}`}
+      className={`rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] ${className}`}
     >
       {(title || action) && (
         <header className="px-4 py-3 border-b border-[var(--divider-subtle)] flex items-center justify-between gap-2">
           {title && (
-            <h3 className="text-[13px] font-medium text-[var(--text-primary)]">{title}</h3>
+            <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">{title}</h3>
           )}
           {action}
         </header>
@@ -39,9 +39,81 @@ export function Toolbar({
   return (
     <div
       role="toolbar"
-      className={`flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg-panel)] border-b border-[var(--divider-subtle)] ${className}`}
+      className={`flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg-chrome)] border-b border-[var(--divider-subtle)] ${className}`}
     >
       {children}
+    </div>
+  );
+}
+
+/**
+ * Hairline-separated inspector section combining Direction B's clean architectural
+ * separation with optional progressive disclosure.
+ */
+export function InspectorSection({
+  title,
+  action,
+  collapsible = false,
+  defaultOpen = true,
+  noBorder = false,
+  children,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+  noBorder?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  return (
+    <section
+      className={`${noBorder ? '' : 'pt-4 border-t border-[var(--divider-subtle)]'} space-y-3`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        {collapsible ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] transition-colors cursor-pointer"
+          >
+            {open ? (
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+            )}
+            <span>{title}</span>
+          </button>
+        ) : (
+          <h4 className="text-[13px] font-semibold text-[var(--text-primary)] tracking-[-0.005em]">
+            {title}
+          </h4>
+        )}
+        {action}
+      </div>
+      {(!collapsible || open) && <div className="space-y-3">{children}</div>}
+    </section>
+  );
+}
+
+/**
+ * Compact horizontal property alignment row (Direction C precision).
+ */
+export function PropertyRow({
+  label,
+  children,
+  className = '',
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`flex items-center justify-between gap-3 min-h-[28px] ${className}`}>
+      <span className="text-xs font-medium text-[var(--text-secondary)] shrink-0">{label}</span>
+      <div className="flex items-center gap-2 min-w-0">{children}</div>
     </div>
   );
 }
@@ -57,7 +129,7 @@ export function Accordion({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border border-[var(--divider-subtle)] rounded-[var(--radius-md)] bg-[var(--bg-panel)]">
+    <div className="border border-[var(--border-subtle)] rounded-[var(--radius-md)] bg-[var(--bg-panel)]">
       <button
         type="button"
         aria-expanded={open}
@@ -80,11 +152,25 @@ export function Accordion({
   );
 }
 
-export function Separator({ orientation = 'horizontal', className = '' }: { orientation?: 'horizontal' | 'vertical'; className?: string }) {
+export function Separator({
+  orientation = 'horizontal',
+  className = '',
+}: {
+  orientation?: 'horizontal' | 'vertical';
+  className?: string;
+}) {
   return orientation === 'vertical' ? (
-    <div role="separator" aria-orientation="vertical" className={`w-px self-stretch bg-[var(--divider-subtle)] ${className}`} />
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      className={`w-px self-stretch bg-[var(--divider-subtle)] ${className}`}
+    />
   ) : (
-    <div role="separator" aria-orientation="horizontal" className={`h-px w-full bg-[var(--divider-subtle)] ${className}`} />
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      className={`h-px w-full bg-[var(--divider-subtle)] ${className}`}
+    />
   );
 }
 

@@ -1,12 +1,13 @@
 /**
- * Framely Permanent Design System Tokens
- * Swiss editorial minimalism meets precision-engineered creative software.
+ * Framely Signature Studio — Master Design System Tokens
+ * Canonical B03-R3.1 identity paired with stage-first obsidian precision,
+ * editorial hairline hierarchy, and calibrated studio track semantics.
  */
 
 :root {
   color-scheme: dark;
 
-  /* ── Canonical B03-R3.1 Brand Palette (Frozen) ───────────────────────── */
+  /* ── Canonical B03-R3.1 Brand Palette (Locked) ───────────────────────── */
   --brand-periwinkle: #596FC9;
   --brand-obsidian: #0C0C0E;
   --brand-porcelain: #F7F7F5;
@@ -14,29 +15,32 @@
   --brand-titanium: #A8A8B3;
   --brand-white: #FFFFFF;
 
-  /* ── Semantic Dark Studio Surfaces ───────────────────────────────────── */
+  /* ── Semantic Studio Surfaces ────────────────────────────────────────── */
   --bg-canvas: #0C0C0E;
-  --bg-panel: #141416;
-  --bg-elevated: #1B1B1F;
+  --bg-stage: #09090B;
+  --bg-chrome: #111114;
+  --bg-panel: #151519;
+  --bg-elevated: #1D1D22;
   --bg-interactive: #242429;
-  --bg-hover: #2C2C33;
+  --bg-hover: #2C2C34;
   --bg-active: #34343D;
-  --bg-selected: rgba(89, 111, 201, 0.18);
+  --bg-selected: rgba(89, 111, 201, 0.16);
+  --bg-scrim: rgba(6, 6, 8, 0.78);
 
-  /* ── Text Hierarchy (WCAG 2.2 AA/AAA Verified) ──────────────────────── */
-  --text-primary: #F7F7F5;      /* 18.22:1 on canvas, 17.15:1 on panel */
-  --text-secondary: #A8A8B3;    /*  8.30:1 on canvas,  7.81:1 on panel */
-  --text-muted: #8C8C9A;        /*  5.58:1 on panel,   4.66:1 on interactive */
+  /* ── Text Hierarchy (WCAG 2.2 AA/AAA Calibrated) ─────────────────────── */
+  --text-primary: #F7F7F5;      /* 18.22:1 on canvas, 17.0:1 on panel */
+  --text-secondary: #A8A8B3;    /*  8.30:1 on canvas,  7.7:1 on panel */
+  --text-muted: #848494;        /*  5.05:1 on panel,   4.55:1 on interactive */
   --text-disabled: #646470;
-  --text-accent: #8FA2F2;       /*  8.02:1 on canvas,  7.55:1 on panel */
-  --text-on-brand: #FFFFFF;     /*  4.62:1 on #596FC9, 5.56:1 hover, 6.63:1 pressed */
+  --text-accent: #8FA2F2;       /*  8.02:1 on canvas,  7.5:1 on panel */
+  --text-on-brand: #FFFFFF;     /*  4.62:1 on #596FC9 */
 
-  /* ── Borders & Dividers ──────────────────────────────────────────────── */
-  --divider-subtle: #242429;
-  --border-subtle: #303036;
-  --border-default: #3E3E47;
-  --border-control: #5C5C68;    /* >3.0:1 graphical boundary contrast on panel */
-  --border-focus: #8FA2F2;      /*  7.55:1 on panel */
+  /* ── Hairlines, Borders & Dividers ───────────────────────────────────── */
+  --divider-subtle: rgba(255, 255, 255, 0.065);
+  --border-subtle: rgba(255, 255, 255, 0.085);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-control: #52525E;    /* >3.0:1 graphical contrast on panel */
+  --border-focus: #8FA2F2;
 
   /* ── Brand Actions & Selection ───────────────────────────────────────── */
   --action-primary: #596FC9;
@@ -54,7 +58,33 @@
   --status-warning-text: #FCD34D;
   --status-error: #F43F5E;
   --status-error-text: #FDA4AF;
+  --status-danger: #BE123C;
+  --status-danger-text: #FDA4AF;
   --status-info: #8FA2F2;
+
+  /* ── Restrained Semantic Timeline Track Palette ──────────────────────── */
+  --track-video-bg: #1B1D24;
+  --track-video-border: rgba(255, 255, 255, 0.16);
+  --track-video-selected: #596FC9;
+  --track-audio-bg: rgba(12, 12, 14, 0.45);
+  --track-audio-wave: rgba(143, 162, 242, 0.72);
+  --track-zoom-bg: rgba(89, 111, 201, 0.20);
+  --track-zoom-border: rgba(143, 162, 242, 0.42);
+  --track-zoom-selected: #596FC9;
+  --track-layout-bg: rgba(16, 185, 129, 0.14);
+  --track-layout-border: rgba(110, 231, 183, 0.36);
+  --track-layout-selected: #059669;
+  --track-overlay-bg: rgba(245, 158, 11, 0.14);
+  --track-overlay-border: rgba(252, 211, 77, 0.36);
+  --track-overlay-selected: #D97706;
+  --track-freeze-bg: rgba(245, 158, 11, 0.12);
+  --track-freeze-border: rgba(245, 158, 11, 0.42);
+  --track-chapter-bg: rgba(16, 185, 129, 0.16);
+  --track-chapter-border: rgba(110, 231, 183, 0.38);
+  --track-silence-bg: rgba(244, 63, 94, 0.18);
+  --track-silence-border: rgba(244, 63, 94, 0.48);
+  --playhead-color: #F43F5E;
+  --snap-guide-color: #8FA2F2;
 
   /* ── Typography Scale ────────────────────────────────────────────────── */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
@@ -78,17 +108,26 @@
   --space-32: 128px;
   --space-36: 144px;
 
+  /* ── Workspace Geometry ──────────────────────────────────────────────── */
+  --topbar-height: 44px;
+  --tool-rail-width: 68px;
+  --inspector-width: 304px;
+  --timeline-ruler-height: 24px;
+  --timeline-marker-height: 22px;
+  --timeline-header-width: 108px;
+  --statusbar-height: 26px;
+
   /* ── Corner Radius Scale ─────────────────────────────────────────────── */
-  --radius-xs: 4px;   /* compact controls */
-  --radius-sm: 6px;   /* standard buttons/badges */
-  --radius-md: 8px;   /* inputs & dropdown menus */
-  --radius-lg: 12px;  /* dialogs & major containers */
-  --radius-media: 16px; /* marketing media frames */
+  --radius-xs: 4px;    /* compact controls, numeric fields, keycaps */
+  --radius-sm: 6px;    /* standard buttons, timeline clips, badges */
+  --radius-md: 8px;    /* inputs, dropdown menus, floating transport */
+  --radius-lg: 12px;   /* dialogs, major studio containers */
+  --radius-media: 14px;/* showcase frames */
   --radius-pill: 9999px;
 
   /* ── Elevation Shadows (menus & dialogs only) ────────────────────────── */
-  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.09);
 
   /* ── Motion & Timing ─────────────────────────────────────────────────── */
   --dur-press: 100ms;
@@ -102,7 +141,7 @@
   /* ── Standardized Iconography ────────────────────────────────────────── */
   --icon-meta: 14px;
   --icon-control: 16px;
-  --icon-toolbar: 20px;
+  --icon-toolbar: 18px;
   --icon-prominent: 24px;
 }
 

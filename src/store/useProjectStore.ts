@@ -603,7 +603,7 @@ export const useProjectStore = create<ProjectStore>()(
         ),
       setActiveInspectorTab: (activeInspectorTab) => set({ activeInspectorTab }),
       setTimelineZoom: (timelineZoom) =>
-        set({ timelineZoom: Math.max(20, Math.min(260, timelineZoom)) }),
+        set({ timelineZoom: Math.max(20, Math.min(360, timelineZoom)) }),
       setDetectedSilences: (detectedSilences) => set({ detectedSilences }),
       setWaveformPeaks: (waveformPeaks) => set({ waveformPeaks }),
       setExportModalOpen: (isExportModalOpen) => set({ isExportModalOpen }),

@@ -33,59 +33,73 @@
     font-family: var(--font-mono);
   }
 
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
   /* Restrained scrollbars aligned to studio surfaces */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: var(--bg-canvas);
+    background: var(--bg-chrome);
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--border-subtle);
+    background: rgba(255, 255, 255, 0.12);
     border-radius: var(--radius-pill);
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: var(--border-default);
+    background: rgba(255, 255, 255, 0.22);
   }
 }
 
-/* Precision slider track & thumb */
+/* Precision studio slider track & thumb */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
+  height: 18px;
 }
 
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
-  height: 4px;
+  height: 3px;
   border-radius: var(--radius-pill);
-  background: var(--bg-interactive);
+  background: var(--bg-active);
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  height: 14px;
-  width: 14px;
+  height: 13px;
+  width: 13px;
   border-radius: var(--radius-pill);
-  background: var(--action-primary);
-  border: 2px solid var(--brand-white);
+  background: var(--brand-white);
+  border: 2px solid var(--action-primary);
   margin-top: -5px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   transition: transform var(--dur-press) var(--ease-standard),
+    border-color var(--dur-hover) var(--ease-standard),
     background-color var(--dur-hover) var(--ease-standard);
 }
 
 input[type="range"].studio-slider:hover::-webkit-slider-thumb {
-  background: var(--action-primary-hover);
+  border-color: var(--text-accent);
   transform: scale(1.1);
+}
+
+input[type="range"].studio-slider:focus-visible {
+  outline: none;
+}
+
+input[type="range"].studio-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(143, 162, 242, 0.35);
 }
 
 input[type="range"].studio-slider:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 @media (prefers-reduced-motion: reduce) {

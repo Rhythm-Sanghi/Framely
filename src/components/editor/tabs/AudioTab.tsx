@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react';
 import {
+  AudioLines,
+  Film,
   Mic,
-  Square,
   Music,
-  Upload,
-  Sparkles,
+  Square,
   Trash2,
   Type,
-  Film,
+  Upload,
 } from 'lucide-react';
 import { saveMediaBlob } from '../../../db/database';
 import { VoiceoverRecorder } from '../../../engine/capture/voiceoverRecorder';
@@ -17,7 +17,12 @@ import {
   DEFAULT_MUSIC_TRACK,
   type SynthMusicPreset,
 } from '../../../types/project';
-import { AdvancedSection, SliderField, ToggleField } from '../InspectorControls';
+import { Button, IconButton, InspectorSection, Select, TextInput } from '../../ui';
+import {
+  AdvancedSection,
+  SliderField,
+  ToggleField,
+} from '../InspectorControls';
 
 export function AudioTab() {
   const project = useProjectStore((s) => s.project);
@@ -102,13 +107,9 @@ export function AudioTab() {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Studio Voice Enhance */}
-      <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-2.5">
-        <div className="flex items-center gap-1.5 font-medium text-zinc-200">
-          <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Studio Voice Enhance</span>
-        </div>
+    <div>
+      {/* Broadcast Voice Mastering */}
+      <InspectorSection title="Broadcast Voice Mastering" noBorder>
         <ToggleField
           label="Broadcast Voice EQ + Comp"
           checked={audioConfig.voiceEnhance}
@@ -124,65 +125,70 @@ export function AudioTab() {
           checked={audioConfig.autoLevel}
           onChange={(v) => updateAudioConfig({ autoLevel: v })}
         />
-      </div>
-
-      <ToggleField
-        label="Mute Main Audio"
-        checked={audioConfig.muted}
-        onChange={(v) => updateAudioConfig({ muted: v })}
-      />
-      <SliderField
-        label="Master Volume"
-        value={Math.round(audioConfig.volume * 100)}
-        min={0}
-        max={150}
-        unit="%"
-        onChange={(v) => updateAudioConfig({ volume: v / 100 })}
-      />
+        <ToggleField
+          label="Mute Main Audio"
+          checked={audioConfig.muted}
+          onChange={(v) => updateAudioConfig({ muted: v })}
+        />
+        <SliderField
+          label="Master Volume"
+          value={Math.round(audioConfig.volume * 100)}
+          min={0}
+          max={150}
+          unit="%"
+          onChange={(v) => updateAudioConfig({ volume: v / 100 })}
+        />
+      </InspectorSection>
 
       {/* Voiceover Recording */}
-      <div className="pt-2 border-t border-zinc-800 space-y-2.5">
-        <button
+      <InspectorSection title="Voiceover Track">
+        <Button
+          variant={isRecordingVo ? 'danger' : 'secondary'}
+          size="sm"
+          className="w-full"
+          iconLeft={
+            isRecordingVo ? (
+              <Square className="w-3.5 h-3.5 fill-current" />
+            ) : (
+              <Mic className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />
+            )
+          }
           onClick={() => void handleToggleVoiceover()}
-          className={`w-full py-2 rounded-xl font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-            isRecordingVo
-              ? 'bg-rose-600 hover:bg-rose-500 text-white animate-pulse'
-              : 'bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-200'
-          }`}
         >
-          {isRecordingVo ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
           {isRecordingVo ? 'Stop & Insert Voiceover' : 'Record Voiceover at Playhead'}
-        </button>
+        </Button>
 
         {voiceovers.length > 0 && (
-          <div className="space-y-1">
+          <div className="space-y-1.5 pt-1 max-h-28 overflow-y-auto">
             {voiceovers.map((vo, idx) => (
               <div
                 key={vo.id}
-                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800"
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
               >
-                <span className="text-zinc-300">
-                  VO #{idx + 1} @ {(vo.startTimeMs / 1000).toFixed(1)}s
+                <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)] font-mono tabular-nums">
+                  <AudioLines className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />
+                  <span>
+                    VO #{idx + 1} · {(vo.startTimeMs / 1000).toFixed(1)}s
+                  </span>
                 </span>
-                <button
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Delete voiceover"
+                  title="Delete voiceover"
                   onClick={() => deleteVoiceoverClip(vo.id)}
-                  className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                  className="hover:text-[var(--status-error-text)]"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </InspectorSection>
 
       {/* Background Music & Auto-Duck */}
-      <div className="pt-2 border-t border-zinc-800 space-y-2.5">
-        <div className="flex items-center gap-1.5 font-medium text-zinc-200">
-          <Music className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Background Music</span>
-        </div>
-
+      <InspectorSection title="Background Music">
         <ToggleField
           label="Enable Music Track"
           checked={music.enabled}
@@ -190,8 +196,9 @@ export function AudioTab() {
         />
 
         {music.enabled && (
-          <>
-            <select
+          <div className="space-y-3 pt-1">
+            <Select
+              label="Track Source"
               aria-label="Background music track preset"
               value={music.sourceType === 'upload' ? 'upload' : music.synthPreset}
               onChange={(e) => {
@@ -206,21 +213,23 @@ export function AudioTab() {
                   });
                 }
               }}
-              className="w-full rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"
             >
               <option value="lofi-chill">Synth Bed: Lo-Fi Chill</option>
               <option value="tech-pulse">Synth Bed: Tech Pulse</option>
               <option value="ambient-pad">Synth Bed: Ambient Pad</option>
               {music.blobId && <option value="upload">Uploaded: {music.title}</option>}
-            </select>
+            </Select>
 
-            <button
+            <Button
+              variant="subtle"
+              size="sm"
+              className="w-full"
+              iconLeft={<Music className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
               onClick={() => musicInputRef.current?.click()}
-              className="w-full py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Upload className="w-3 h-3" />
               Upload MP3 / WAV
-            </button>
+            </Button>
+
             <input
               ref={musicInputRef}
               type="file"
@@ -246,24 +255,22 @@ export function AudioTab() {
               checked={music.autoDuck}
               onChange={(v) => updateMusicTrack({ autoDuck: v })}
             />
-          </>
+          </div>
         )}
-      </div>
+      </InspectorSection>
 
       {/* Multi-Clip Stitching & Title Cards */}
-      <div className="pt-2 border-t border-zinc-800 space-y-2.5">
-        <div className="flex items-center gap-1.5 font-medium text-zinc-200">
-          <Film className="w-3.5 h-3.5 text-indigo-400" />
-          <span>Scenes &amp; Title Cards</span>
-        </div>
-
-        <button
+      <InspectorSection title="Scenes & Title Cards">
+        <Button
+          variant="subtle"
+          size="sm"
+          className="w-full"
+          iconLeft={<Upload className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
           onClick={() => clipInputRef.current?.click()}
-          className="w-full py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer"
         >
-          <Upload className="w-3 h-3" />
           Append Video Clip
-        </button>
+        </Button>
+
         <input
           ref={clipInputRef}
           type="file"
@@ -280,6 +287,7 @@ export function AudioTab() {
           {(['intro', 'chapter', 'outro'] as const).map((kind) => (
             <button
               key={kind}
+              type="button"
               onClick={() =>
                 addTitleCard({
                   kind,
@@ -293,13 +301,13 @@ export function AudioTab() {
                       : 'Next Chapter',
                   subheadline:
                     kind === 'outro' ? 'Built with Framely' : 'Product Walkthrough',
-                  accentColor: '#6366f1',
+                  accentColor: '#596FC9',
                 })
               }
-              className="py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] capitalize text-zinc-200 flex items-center justify-center gap-1 cursor-pointer"
+              className="h-7 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium capitalize text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
             >
-              <Type className="w-3 h-3 text-indigo-400" />
-              {kind}
+              <Type className="w-3 h-3 text-[var(--text-accent)]" strokeWidth={1.75} />
+              <span>{kind}</span>
             </button>
           ))}
         </div>
@@ -307,34 +315,39 @@ export function AudioTab() {
         {titleCards.map((card) => (
           <div
             key={card.id}
-            className="p-2.5 rounded-xl bg-zinc-900 border border-zinc-800 space-y-2"
+            className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2"
           >
-            <div className="flex items-center justify-between">
-              <span className="capitalize text-indigo-300 font-medium">
-                {card.kind} ({(card.startTimeMs / 1000).toFixed(1)}s)
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 capitalize text-[var(--text-accent)] font-medium font-mono tabular-nums">
+                <Film className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>
+                  {card.kind} ({(card.startTimeMs / 1000).toFixed(1)}s)
+                </span>
               </span>
-              <button
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label="Delete title card"
+                title="Delete title card"
                 onClick={() => deleteTitleCard(card.id)}
-                className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                className="hover:text-[var(--status-error-text)]"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
             </div>
-            <input
-              type="text"
+            <TextInput
               value={card.headline}
               onChange={(e) => updateTitleCard(card.id, { headline: e.target.value })}
-              className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-800 text-zinc-100"
+              aria-label="Title card headline"
             />
-            <input
-              type="text"
+            <TextInput
               value={card.subheadline}
               onChange={(e) => updateTitleCard(card.id, { subheadline: e.target.value })}
-              className="w-full px-2 py-1 rounded bg-zinc-950 border border-zinc-800 text-zinc-300"
+              aria-label="Title card subheadline"
             />
           </div>
         ))}
-      </div>
+      </InspectorSection>
 
       <AdvancedSection title="Advanced Silence Thresholds">
         <SliderField
