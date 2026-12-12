@@ -363,13 +363,22 @@ export class StudioRecorderSession {
   }
 
   async discardAndCleanup(): Promise<void> {
+    await this.stopWithoutProject(true);
+  }
+
+  async preserveForRecovery(): Promise<void> {
+    if (this.isStopping) return;
+    await this.stopWithoutProject(false);
+  }
+
+  private async stopWithoutProject(discardChunks: boolean): Promise<void> {
     this.isStopping = true;
     this.stopMediaRecordersQuietly();
     await Promise.allSettled(Array.from(this.pendingChunkWrites));
     this.pendingChunkWrites.clear();
     this.releaseStreams();
     try {
-      await clearSessionChunks(this.sessionId, { force: true });
+      if (discardChunks) await clearSessionChunks(this.sessionId, { force: true });
     } finally {
       this.sessionLock?.release();
       this.sessionLock = null;

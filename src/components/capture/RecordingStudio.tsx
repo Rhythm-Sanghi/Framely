@@ -100,7 +100,8 @@ export function RecordingStudio() {
       const activeSession = sessionRef.current;
       if (activeSession) {
         sessionRef.current = null;
-        void activeSession.discardAndCleanup();
+        // Leaving Studio unexpectedly must not erase a recoverable recording.
+        void activeSession.preserveForRecovery();
       }
     };
   }, []);
