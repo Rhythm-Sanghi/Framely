@@ -78,6 +78,7 @@ export function LandingPage() {
   const mobileNavRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const demoRequest = useRef<AbortController | null>(null);
+  const projectRefresh = useRef(0);
 
   const setProject = useProjectStore((s) => s.setProject);
   const setView = useProjectStore((s) => s.setView);
@@ -141,6 +142,7 @@ export function LandingPage() {
   const supportsMediaRecorder = typeof MediaRecorder !== 'undefined';
 
   const refreshProjectsAndStorage = async () => {
+    const revision = ++projectRefresh.current;
     setLoadError(null);
     try {
       const [list, est, orphaned, breakdown] = await Promise.all([
@@ -149,14 +151,17 @@ export function LandingPage() {
         listOrphanedRecordingSessions(),
         getProjectStorageBreakdown(),
       ]);
+      if (revision !== projectRefresh.current) return;
       setProjects(list);
       setStorageInfo(est);
       setOrphanedSessions(orphaned);
       setStorageBreakdown(breakdown);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to read IndexedDB storage.');
+      if (revision === projectRefresh.current) {
+        setLoadError(err instanceof Error ? err.message : 'Unable to read IndexedDB storage.');
+      }
     } finally {
-      setIsLoading(false);
+      if (revision === projectRefresh.current) setIsLoading(false);
     }
   };
 

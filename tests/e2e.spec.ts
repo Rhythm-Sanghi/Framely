@@ -503,7 +503,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Open Engine Status modal & verify pre-filled GitHub Bug Report URL inside modal
     await page.getByRole('button', { name: /Engine Status/i }).click();
-    const bugLink = page.getByRole('link', { name: /Report Bug/i }).last();
+    const diagnostics = page.getByRole('dialog', { name: 'Local Engine Diagnostics' });
+    await expect(diagnostics.getByText('WebCodecs H.264 (1080p60 MP4)', { exact: true })).toBeVisible();
+    const bugLink = diagnostics.getByRole('link', { name: /Report Bug/i });
     await expect(bugLink).toBeVisible();
     const href = await bugLink.getAttribute('href');
     expect(href).toContain('/issues/new');
@@ -1022,7 +1024,35 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
         !(await navigator.locks.query()).held?.some((lock) => lock.name === name), captureLock
       );
       await tab2.reload();
-      await expect(tab2.getByText('Recover Unsaved Recording')).toBeVisible({ timeout: 10_000 });
+      const recoveryBanner = tab2.getByText('Recover Unsaved Recording');
+      try {
+        await expect(recoveryBanner).toBeVisible({ timeout: 12_000 });
+      } catch (error) {
+        const recoveryState = await tab2.evaluate(async () => {
+          const locks = await navigator.locks.query();
+          const counts = await new Promise<{ chunks: number; projects: number }>((resolve, reject) => {
+            const req = indexedDB.open('ScreenStudioWebDB');
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(['recordingChunks', 'projects'], 'readonly');
+              const chunks = tx.objectStore('recordingChunks').count();
+              const projects = tx.objectStore('projects').count();
+              tx.oncomplete = () => {
+                db.close();
+                resolve({ chunks: chunks.result, projects: projects.result });
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+          });
+          return { counts, locks, heartbeat: localStorage.getItem('framely_active_recording_sessions_v1') };
+        });
+        await test.info().attach('recording-recovery-state', {
+          body: JSON.stringify(recoveryState, null, 2),
+          contentType: 'application/json',
+        });
+        throw new Error(`Recording recovery state: ${JSON.stringify(recoveryState)}`, { cause: error });
+      }
       await tab2.getByRole('button', { name: 'Recover Project' }).click();
       await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
     } finally {
