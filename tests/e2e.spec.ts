@@ -982,6 +982,37 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     try {
       const tab1 = ctx.pages()[0];
       const tab2 = await ctx.newPage();
+      const storageEvents: string[] = [];
+      for (const tab of [tab1, tab2]) {
+        tab.on('console', (message) => {
+          if (message.text().startsWith('Recovery storage:')) storageEvents.push(message.text());
+        });
+        await tab.addInitScript(() => {
+          for (const method of ['delete', 'clear'] as const) {
+            const original = IDBObjectStore.prototype[method] as (...values: unknown[]) => IDBRequest;
+            IDBObjectStore.prototype[method] = function (this: IDBObjectStore, ...values: unknown[]) {
+              if (this.name === 'recordingChunks') {
+                console.log('Recovery storage:', method, new Error().stack);
+              }
+              return original.apply(this, values);
+            };
+          }
+        });
+      }
+      const readChunkCount = () => tab2.evaluate(() => new Promise<number>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('recordingChunks', 'readonly');
+          const count = tx.objectStore('recordingChunks').count();
+          tx.oncomplete = () => {
+            db.close();
+            resolve(count.result);
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }));
 
       await tab1.goto(baseURL!);
       await tab1.getByRole('button', { name: /Start Recording/i }).click();
@@ -1038,6 +1069,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await tab2.waitForFunction(async (name) =>
         !(await navigator.locks.query()).held?.some((lock) => lock.name === name), captureLock
       );
+      const countBeforeReload = await readChunkCount();
       await tab2.reload();
       const recoveryBanner = tab2.getByText('Recover Unsaved Recording');
       try {
@@ -1063,10 +1095,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
           return { counts, locks, heartbeat: localStorage.getItem('framely_active_recording_sessions_v1') };
         });
         await test.info().attach('recording-recovery-state', {
-          body: JSON.stringify(recoveryState, null, 2),
+          body: JSON.stringify({ ...recoveryState, countBeforeReload, storageEvents }, null, 2),
           contentType: 'application/json',
         });
-        throw new Error(`Recording recovery state: ${JSON.stringify(recoveryState)}`, { cause: error });
+        throw new Error(`Recording recovery state: ${JSON.stringify({ ...recoveryState, countBeforeReload, storageEvents })}`, { cause: error });
       }
       await tab2.getByRole('button', { name: 'Recover Project' }).click();
       await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
