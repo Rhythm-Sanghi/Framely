@@ -964,8 +964,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     guards.assertClean();
 
     // 2. Two-tab active recording lock + crash recovery with real MediaRecorder chunks
-    const browser = await chromium.launch({
+    // Use a normal disk-backed Chrome profile for persistence across renderer
+    // crashes. Browser.newContext() creates an off-the-record storage partition.
+    const ctx = await chromium.launchPersistentContext('', {
       headless: true,
+      permissions: ['camera', 'microphone'],
+      viewport: { width: 1366, height: 768 },
       args: [
         '--use-fake-ui-for-media-stream',
         '--use-fake-device-for-media-stream',
@@ -976,11 +980,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       ],
     });
     try {
-      const ctx = await browser.newContext({
-        permissions: ['camera', 'microphone'],
-        viewport: { width: 1366, height: 768 },
-      });
-      const tab1 = await ctx.newPage();
+      const tab1 = ctx.pages()[0];
       const tab2 = await ctx.newPage();
 
       await tab1.goto(baseURL!);
@@ -1071,7 +1071,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await tab2.getByRole('button', { name: 'Recover Project' }).click();
       await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
     } finally {
-      await browser.close();
+      await ctx.close();
     }
   });
 
