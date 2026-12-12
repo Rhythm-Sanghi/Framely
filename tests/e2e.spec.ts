@@ -1015,6 +1015,21 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
         (await navigator.locks.query()).held?.find(({ name }) => name?.startsWith('framely_recording_'))?.name
       );
       expect(captureLock).toBeTruthy();
+      const sessionId = captureLock!.slice('framely_recording_'.length);
+      await tab2.waitForFunction(async (id) => new Promise<boolean>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('recordingChunks', 'readonly');
+          const chunks = tx.objectStore('recordingChunks').index('[sessionId+track]').count([id, 'screen']);
+          tx.oncomplete = () => {
+            db.close();
+            resolve(chunks.result > 0);
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }), sessionId, { timeout: 15_000 });
       const crash = tab1.waitForEvent('crash');
       const recorderTarget = await ctx.newCDPSession(tab1);
       void recorderTarget.send('Page.crash').catch(() => {});

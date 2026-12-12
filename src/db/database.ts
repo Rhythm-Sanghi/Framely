@@ -310,12 +310,15 @@ export async function appendRecordingChunk(
   index: number,
   blob: Blob
 ): Promise<void> {
-  await db.recordingChunks.add({
-    sessionId,
-    track,
-    index,
-    blob,
-    timestamp: Date.now(),
+  await db.open();
+  const record: RecordingChunkRecord = { sessionId, track, index, blob, timestamp: Date.now() };
+  // These chunks are the only copy before Stop & Edit. Default durability can
+  // acknowledge a write before the backing store has flushed it.
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.backendDB().transaction('recordingChunks', 'readwrite', { durability: 'strict' });
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error('Recording chunk write was interrupted.'));
+    transaction.objectStore('recordingChunks').add(record);
   });
 }
 
