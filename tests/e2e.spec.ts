@@ -997,6 +997,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
               return original.apply(this, values);
             };
           }
+          const deleteCursor = IDBCursor.prototype.delete;
+          IDBCursor.prototype.delete = function (this: IDBCursor) {
+            const store = this.source instanceof IDBObjectStore ? this.source : this.source.objectStore;
+            if (store.name === 'recordingChunks') {
+              console.log('Recovery storage: cursor.delete', this.primaryKey, new Error().stack);
+            }
+            return deleteCursor.call(this);
+          };
         });
       }
       const readChunkCount = () => tab2.evaluate(() => new Promise<number>((resolve, reject) => {
@@ -1013,6 +1021,33 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
           tx.onerror = () => reject(tx.error);
         };
       }));
+      const readSessionChunkState = (sessionId: string) => tab2.evaluate((id) =>
+        new Promise<{ count: number; bytes: number; indexes: number[] }>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction('recordingChunks', 'readonly');
+            const chunks = tx.objectStore('recordingChunks')
+              .index('[sessionId+track]')
+              .getAll([id, 'screen']);
+            tx.oncomplete = () => {
+              db.close();
+              const nonemptyChunks = chunks.result.filter(
+                ({ blob }) => blob instanceof Blob && blob.size > 0
+              );
+              resolve({
+                count: nonemptyChunks.length,
+                bytes: nonemptyChunks.reduce((total, chunk) => total + chunk.blob.size, 0),
+                indexes: nonemptyChunks.map(({ index }) => index).sort((a, b) => a - b),
+              });
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          };
+        }), sessionId);
 
       await tab1.goto(baseURL!);
       await tab1.getByRole('button', { name: /Start Recording/i }).click();
@@ -1047,20 +1082,21 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       );
       expect(captureLock).toBeTruthy();
       const sessionId = captureLock!.slice('framely_recording_'.length);
-      await tab2.waitForFunction(async (id) => new Promise<boolean>((resolve, reject) => {
-        const req = indexedDB.open('ScreenStudioWebDB');
-        req.onerror = () => reject(req.error);
-        req.onsuccess = () => {
-          const db = req.result;
-          const tx = db.transaction('recordingChunks', 'readonly');
-          const chunks = tx.objectStore('recordingChunks').index('[sessionId+track]').count([id, 'screen']);
-          tx.oncomplete = () => {
-            db.close();
-            resolve(chunks.result > 0);
-          };
-          tx.onerror = () => reject(tx.error);
-        };
-      }), sessionId, { timeout: 15_000 });
+      let sessionChunksBeforeCrash = await readSessionChunkState(sessionId);
+      // A live heartbeat proves only that the session is active. Crash only
+      // after multiple nonempty chunks are visible to another tab.
+      await expect.poll(async () => {
+        sessionChunksBeforeCrash = await readSessionChunkState(sessionId);
+        return sessionChunksBeforeCrash.count;
+      }, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+      expect(
+        sessionChunksBeforeCrash.count,
+        `Expected multiple persisted screen chunks before renderer crash: ${JSON.stringify({
+          sessionChunksBeforeCrash,
+          storageEvents,
+          heartbeat: await tab2.evaluate(() => localStorage.getItem('framely_active_recording_sessions_v1')),
+        })}`
+      ).toBeGreaterThanOrEqual(2);
       const crash = tab1.waitForEvent('crash');
       const recorderTarget = await ctx.newCDPSession(tab1);
       void recorderTarget.send('Page.crash').catch(() => {});
@@ -1069,7 +1105,13 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await tab2.waitForFunction(async (name) =>
         !(await navigator.locks.query()).held?.some((lock) => lock.name === name), captureLock
       );
+      const sessionChunksBeforeReload = await readSessionChunkState(sessionId);
       const countBeforeReload = await readChunkCount();
+      expect(
+        sessionChunksBeforeReload.count,
+        `Screen chunks disappeared after renderer crash: ${JSON.stringify(sessionChunksBeforeReload)}`
+      ).toBeGreaterThanOrEqual(sessionChunksBeforeCrash.count);
+      expect(sessionChunksBeforeReload.bytes).toBeGreaterThanOrEqual(sessionChunksBeforeCrash.bytes);
       await tab2.reload();
       const recoveryBanner = tab2.getByText('Recover Unsaved Recording');
       try {
@@ -1095,13 +1137,49 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
           return { counts, locks, heartbeat: localStorage.getItem('framely_active_recording_sessions_v1') };
         });
         await test.info().attach('recording-recovery-state', {
-          body: JSON.stringify({ ...recoveryState, countBeforeReload, storageEvents }, null, 2),
+          body: JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, countBeforeReload, storageEvents }, null, 2),
           contentType: 'application/json',
         });
-        throw new Error(`Recording recovery state: ${JSON.stringify({ ...recoveryState, countBeforeReload, storageEvents })}`, { cause: error });
+        throw new Error(`Recording recovery state: ${JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, countBeforeReload, storageEvents })}`, { cause: error });
       }
+      const sessionChunksAfterReload = await readSessionChunkState(sessionId);
+      expect(
+        sessionChunksAfterReload.count,
+        `Recovery banner appeared without screen chunks: ${JSON.stringify(sessionChunksAfterReload)}`
+      ).toBeGreaterThan(0);
       await tab2.getByRole('button', { name: 'Recover Project' }).click();
-      await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+      try {
+        await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+      } catch (error) {
+        const recoveryState = await tab2.evaluate(async (id) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          const state = await new Promise<{ chunks: number; projects: number }>((resolve, reject) => {
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(['recordingChunks', 'projects'], 'readonly');
+              const chunks = tx.objectStore('recordingChunks').count();
+              const projects = tx.objectStore('projects').count();
+              tx.oncomplete = () => {
+                db.close();
+                resolve({ chunks: chunks.result, projects: projects.result });
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+          });
+          return {
+            ...state,
+            recoveryMessage: document.body.innerText.match(/No playable chunks found in session\.|Recovery failed[^\n]*|Recovered unsaved recording session\./)?.[0] ?? null,
+            sessionId: id,
+            heartbeat: localStorage.getItem('framely_active_recording_sessions_v1'),
+          };
+        }, sessionId);
+        await test.info().attach('recording-recovery-after-click', {
+          body: JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, sessionChunksAfterReload, countBeforeReload, storageEvents }, null, 2),
+          contentType: 'application/json',
+        });
+        throw new Error(`Recording recovery after click: ${JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, sessionChunksAfterReload, countBeforeReload, storageEvents })}`, { cause: error });
+      }
     } finally {
       await ctx.close();
     }
