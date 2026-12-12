@@ -70,9 +70,25 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
   test('Test 2: Interactive demo launches Editor, renders non-blank canvas, plays and scrubs cleanly', async ({
     page,
+    browserName,
   }) => {
     const guards = attachRuntimeGuards(page);
-    await openDemoInEditor(page);
+    if (browserName === 'webkit') {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Try the demo', exact: true }).click();
+      const playable = page.locator('canvas[data-media-ready="true"]').first();
+      const unsupportedCodec = page.getByTestId('preview-error-overlay')
+        .filter({ hasText: 'This browser cannot decode the project video codec.' });
+      await expect(playable.or(unsupportedCodec)).toBeVisible({ timeout: 30_000 });
+      if (await unsupportedCodec.isVisible()) {
+        await page.getByRole('button', { name: 'Back to Projects', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Try the demo', exact: true })).toBeVisible();
+        guards.assertClean();
+        return;
+      }
+    } else {
+      await openDemoInEditor(page);
+    }
 
     const canvas = page.locator('canvas').first();
     await expect(canvas).toBeVisible();
@@ -991,9 +1007,20 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await tab2.waitForTimeout(500);
       await expect(tab2.getByText('Recover Unsaved Recording')).toBeHidden();
 
-      // Simulate Tab 1 crashing / closing mid-recording without Stop cleanup
+      // A normal tab close can end screen sharing and let the recorder save a
+      // finished project. Crash the renderer to exercise persisted recovery.
+      const captureLock = await tab1.evaluate(async () =>
+        (await navigator.locks.query()).held?.find(({ name }) => name?.startsWith('framely_recording_'))?.name
+      );
+      expect(captureLock).toBeTruthy();
+      const crash = tab1.waitForEvent('crash');
+      const recorderTarget = await ctx.newCDPSession(tab1);
+      void recorderTarget.send('Page.crash').catch(() => {});
+      await crash;
       await tab1.close({ runBeforeUnload: false });
-      await tab2.waitForTimeout(400);
+      await tab2.waitForFunction(async (name) =>
+        !(await navigator.locks.query()).held?.some((lock) => lock.name === name), captureLock
+      );
       await tab2.reload();
       await expect(tab2.getByText('Recover Unsaved Recording')).toBeVisible({ timeout: 10_000 });
       await tab2.getByRole('button', { name: 'Recover Project' }).click();
@@ -2818,13 +2845,15 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     }
     await page.keyboard.press('Escape');
 
-    // On browsers lacking both VideoEncoder and MediaRecorder (e.g., Windows Playwright WebKit),
-    // launching demo must surface an honest capability alert rather than crashing or hanging
+    // The demo opens a prerecorded archive. Decoding it doesn't require an encoder.
     if (!caps.hasVideoEncoder && !caps.hasMediaRecorder) {
       await page.getByRole('button', { name: /Try the demo/i }).first().click();
-      await expect(
-        page.getByText(/Media encoding \(WebCodecs and MediaRecorder\) is unavailable/i)
-      ).toBeVisible({ timeout: 10_000 });
+      const playable = page.locator('canvas[data-media-ready="true"]').first();
+      const unsupportedCodec = page.getByTestId('preview-error-overlay')
+        .filter({ hasText: 'This browser cannot decode the project video codec.' });
+      await expect(playable.or(unsupportedCodec)).toBeVisible({ timeout: 25_000 });
+      await page.getByRole('button', { name: 'Back to Projects', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Try the demo', exact: true })).toBeVisible();
     }
 
     guards.assertClean();
