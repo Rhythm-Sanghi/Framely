@@ -7,9 +7,10 @@ export function getDeviceChromeHeight(
 ): number {
   switch (frameType) {
     case 'macos-sonoma':
-      return Math.max(24, Math.round(canvasHeight * 0.034));
+    case 'windows-11':
+      return Math.max(22, Math.round(canvasHeight * 0.032));
     case 'minimal-browser':
-      return Math.max(30, Math.round(canvasHeight * 0.044));
+      return Math.max(28, Math.round(canvasHeight * 0.04));
     default:
       return 0;
   }
@@ -17,7 +18,7 @@ export function getDeviceChromeHeight(
 
 /**
  * Draws the outer vector bezel/chassis for MacBook Pro, iPhone 16 Pro, Glass Bezel,
- * or inner header bar for macOS Sonoma / Minimal Browser.
+ * or inner header bar for macOS Sonoma / Windows 11 / Minimal Browser.
  */
 export function drawDeviceFrameChrome(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -26,21 +27,26 @@ export function drawDeviceFrameChrome(
   title: string,
   browserUrl: string,
   scaledRadius: number,
-  canvasHeight: number
+  canvasHeight: number,
+  chromePolarity: 'light' | 'dark' = 'dark',
+  showTitle = true
 ): void {
   const { x, y, width, height, chromeHeight } = rect;
   const s = canvasHeight / 720;
+  const isLight = chromePolarity === 'light';
 
   if (frameType === 'macos-sonoma') {
-    ctx.fillStyle = '#18181b';
+    ctx.fillStyle = isLight ? '#F4F3F0' : '#18191F';
     ctx.fillRect(x, y, width, chromeHeight);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.07)';
     ctx.fillRect(x, y + chromeHeight - 1, width, 1);
 
-    const dotR = Math.max(3.5, chromeHeight * 0.19);
+    const dotR = Math.max(3.2, chromeHeight * 0.18);
     const dotY = y + chromeHeight / 2;
     const startX = x + chromeHeight * 0.65;
-    const colors = ['#ff5f57', '#febc2e', '#28c840'];
+    const colors = isLight
+      ? ['rgba(20,20,22,0.18)', 'rgba(20,20,22,0.13)', 'rgba(20,20,22,0.13)']
+      : ['#ff5f57', '#febc2e', '#28c840'];
     colors.forEach((c, i) => {
       ctx.beginPath();
       ctx.arc(startX + i * dotR * 3.1, dotY, dotR, 0, Math.PI * 2);
@@ -48,23 +54,56 @@ export function drawDeviceFrameChrome(
       ctx.fill();
     });
 
-    if (title) {
-      ctx.fillStyle = 'rgba(244,244,245,0.68)';
+    if (showTitle && title.trim()) {
+      ctx.fillStyle = isLight ? 'rgba(24,24,27,0.62)' : 'rgba(244,244,245,0.62)';
       ctx.font = `500 ${Math.max(10, Math.round(chromeHeight * 0.42))}px -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(title, x + width / 2, dotY, width * 0.55);
     }
-  } else if (frameType === 'minimal-browser') {
-    ctx.fillStyle = '#18181b';
+  } else if (frameType === 'windows-11') {
+    ctx.fillStyle = isLight ? '#F4F4F6' : '#1A1C22';
     ctx.fillRect(x, y, width, chromeHeight);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = isLight ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.07)';
     ctx.fillRect(x, y + chromeHeight - 1, width, 1);
 
-    const dotR = Math.max(3.5, chromeHeight * 0.14);
+    const iconY = y + chromeHeight / 2;
+    ctx.strokeStyle = isLight ? 'rgba(24,24,27,0.58)' : 'rgba(244,244,245,0.62)';
+    ctx.lineWidth = Math.max(1, s * 1.2);
+    // Minimize
+    ctx.beginPath();
+    ctx.moveTo(x + width - 66 * s, iconY);
+    ctx.lineTo(x + width - 56 * s, iconY);
+    ctx.stroke();
+    // Maximize
+    ctx.strokeRect(x + width - 44 * s, iconY - 4.5 * s, 9 * s, 9 * s);
+    // Close
+    ctx.beginPath();
+    ctx.moveTo(x + width - 22 * s, iconY - 4.5 * s);
+    ctx.lineTo(x + width - 13 * s, iconY + 4.5 * s);
+    ctx.moveTo(x + width - 13 * s, iconY - 4.5 * s);
+    ctx.lineTo(x + width - 22 * s, iconY + 4.5 * s);
+    ctx.stroke();
+
+    if (showTitle && title.trim()) {
+      ctx.fillStyle = isLight ? 'rgba(24,24,27,0.65)' : 'rgba(244,244,245,0.65)';
+      ctx.font = `500 ${Math.max(10, Math.round(chromeHeight * 0.42))}px "Segoe UI", Inter, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, x + 14 * s, iconY, width * 0.55);
+    }
+  } else if (frameType === 'minimal-browser') {
+    ctx.fillStyle = isLight ? '#F4F3F0' : '#18191F';
+    ctx.fillRect(x, y, width, chromeHeight);
+    ctx.fillStyle = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.07)';
+    ctx.fillRect(x, y + chromeHeight - 1, width, 1);
+
+    const dotR = Math.max(3.2, chromeHeight * 0.14);
     const dotY = y + chromeHeight / 2;
     const startX = x + chromeHeight * 0.5;
-    const colors = ['#ff5f57', '#febc2e', '#28c840'];
+    const colors = isLight
+      ? ['rgba(20,20,22,0.18)', 'rgba(20,20,22,0.13)', 'rgba(20,20,22,0.13)']
+      : ['#ff5f57', '#febc2e', '#28c840'];
     colors.forEach((c, i) => {
       ctx.beginPath();
       ctx.arc(startX + i * dotR * 3.0, dotY, dotR, 0, Math.PI * 2);
@@ -72,24 +111,27 @@ export function drawDeviceFrameChrome(
       ctx.fill();
     });
 
-    // Address pill
-    const pillW = Math.min(width * 0.52, 380 * s);
-    const pillH = chromeHeight * 0.62;
-    const pillX = x + (width - pillW) / 2;
-    const pillY = y + (chromeHeight - pillH) / 2;
-    ctx.fillStyle = '#09090b';
-    ctx.beginPath();
-    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
-    ctx.lineWidth = Math.max(1, s);
-    ctx.stroke();
+    // Clean address pill (only renders user-specified text, no fabricated default URL)
+    const cleanUrl = browserUrl.trim();
+    if (cleanUrl) {
+      const pillW = Math.min(width * 0.5, 360 * s);
+      const pillH = chromeHeight * 0.6;
+      const pillX = x + (width - pillW) / 2;
+      const pillY = y + (chromeHeight - pillH) / 2;
+      ctx.fillStyle = isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.06)';
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+      ctx.fill();
+      ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = Math.max(1, s);
+      ctx.stroke();
 
-    ctx.fillStyle = 'rgba(244,244,245,0.72)';
-    ctx.font = `500 ${Math.max(9, Math.round(pillH * 0.5))}px -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(browserUrl || 'localhost:3000', x + width / 2, dotY, pillW * 0.85);
+      ctx.fillStyle = isLight ? 'rgba(24,24,27,0.68)' : 'rgba(244,244,245,0.72)';
+      ctx.font = `500 ${Math.max(9, Math.round(pillH * 0.5))}px -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cleanUrl, x + width / 2, dotY, pillW * 0.85);
+    }
   } else if (frameType === 'macbook-pro') {
     // Sleek aluminum lid bezel + camera notch + bottom base lip
     const bezel = Math.max(10, 14 * s);

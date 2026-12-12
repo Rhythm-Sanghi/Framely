@@ -37,39 +37,48 @@ function formatStorageSize(bytes: number): string {
 
 function ProjectThumbnail({
   blobId,
-  aspectRatio,
   title,
 }: {
   blobId: string;
-  aspectRatio: string;
   title: string;
 }) {
   const [thumbUrl, setThumbUrl] = useState<string | null>(() =>
     thumbnailCache.get(blobId) ?? null
   );
 
+  const [loading, setLoading] = useState(!thumbUrl);
+
   useEffect(() => {
     if (thumbnailCache.has(blobId)) {
       setThumbUrl(thumbnailCache.get(blobId) ?? null);
+      setLoading(false);
       return;
     }
+    setThumbUrl(null);
+    setLoading(true);
     let cancelled = false;
     let objectUrl: string | null = null;
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
-    video.preload = 'metadata';
+    video.preload = 'auto';
 
     const extract = async () => {
       try {
         const rec = await loadMediaBlob(blobId);
         if (!rec || cancelled) return;
         objectUrl = URL.createObjectURL(rec.blob);
-        video.src = objectUrl;
-
         await new Promise<void>((resolve, reject) => {
-          video.onloadeddata = () => resolve();
-          video.onerror = () => reject(new Error('Decode error'));
+          const timer = window.setTimeout(() => reject(new Error('Thumbnail decode timed out')), 2200);
+          video.onloadeddata = () => {
+            window.clearTimeout(timer);
+            resolve();
+          };
+          video.onerror = () => {
+            window.clearTimeout(timer);
+            reject(new Error('Decode error'));
+          };
+          video.src = objectUrl as string;
         });
         if (cancelled) return;
 
@@ -109,6 +118,7 @@ function ProjectThumbnail({
       } catch {
         // Fallback placeholder shown below
       } finally {
+        if (!cancelled) setLoading(false);
         video.removeAttribute('src');
         video.load();
         if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -132,9 +142,9 @@ function ProjectThumbnail({
   }
 
   return (
-    <div className="w-full h-full bg-[var(--bg-stage)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
+    <div aria-busy={loading} className="w-full h-full bg-[var(--bg-stage)] flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
       <Film className="w-5 h-5 opacity-60" strokeWidth={1.5} />
-      <span className="text-[11px] font-mono tabular-nums uppercase">{aspectRatio}</span>
+      <span className="text-xs">{loading ? 'Loading preview…' : 'Preview unavailable'}</span>
     </div>
   );
 }
@@ -325,7 +335,7 @@ export function ProjectLibrary({
           )}
 
           <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-            Browser-local storage is private to this device but can be evicted under disk pressure. Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
+            Browser-local storage is private to this device but can be evicted by your browser under disk pressure. Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
           </p>
         </div>
       )}
@@ -393,7 +403,6 @@ export function ProjectLibrary({
                 <div className="relative aspect-video w-full border-b border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-stage)]">
                   <ProjectThumbnail
                     blobId={proj.media.screenBlobId}
-                    aspectRatio={proj.canvasStyle.aspectRatio}
                     title={proj.title}
                   />
                   <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] font-mono text-[11px] tabular-nums text-[var(--text-primary)] inline-flex items-center gap-1">

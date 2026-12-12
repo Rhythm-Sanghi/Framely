@@ -161,6 +161,8 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       hasAudio,
     };
   } finally {
+    video.removeAttribute('src');
+    video.load();
     URL.revokeObjectURL(url);
   }
 }

@@ -32,6 +32,8 @@ import { usePresetsStore } from '../../store/usePresetsStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import type { CursorEvent, KeyEvent, TelemetryTrack } from '../../types/telemetry';
 import { LowStorageBanner } from '../common/LowStorageBanner';
+import { BrandLockup } from '../brand';
+import { Button } from '../ui';
 import { TeleprompterWindow } from './TeleprompterWindow';
 
 function formatClock(ms: number): string {
@@ -82,6 +84,7 @@ export function RecordingStudio() {
   const [isPreparing, setIsPreparing] = useState(false);
   const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
   const [showTeleprompter, setShowTeleprompter] = useState(false);
+  const [cameraPreviewReady, setCameraPreviewReady] = useState(false);
 
   const previewCamRef = useRef<HTMLVideoElement>(null);
   const previewScreenRef = useRef<HTMLVideoElement>(null);
@@ -468,11 +471,29 @@ export function RecordingStudio() {
     }
     setCountdown(null);
 
+    try {
+      const { webcamError } = session.startRecording();
+      if (webcamError) {
+        addToast(`Camera recording unavailable (${webcamError}) — continuing screen capture.`, 'info');
+      }
+    } catch (error) {
+      setIsPreparing(true);
+      try {
+        await session.discardAndCleanup();
+      } catch {
+        addToast('Could not clear temporary recording data.', 'error');
+      } finally {
+        if (sessionRef.current === session) sessionRef.current = null;
+        setIsPreparing(false);
+        const detail = error instanceof Error ? ` ${error.message}` : '';
+        setDeviceWarning(`Recording could not start.${detail} Select a screen or tab to try again.`);
+      }
+      return;
+    }
     recordingStarted = true;
     telemetryRef.current = { source: 'extension', cursorEvents: [], keyEvents: [] };
     window.postMessage({ source: 'ssw-studio', type: 'SSW_START_TELEMETRY' }, '*');
     desktopBridgeClient.startCapture();
-    session.startRecording();
     setIsPaused(false);
     setElapsedMs(0);
     setView('recording');
@@ -536,15 +557,15 @@ export function RecordingStudio() {
 
   if (countdown !== null) {
     return (
-      <div className="fixed inset-0 z-50 bg-[#09090B]/95 backdrop-blur-xl flex flex-col items-center justify-center gap-4">
-        <div className="w-28 h-28 rounded-full bg-indigo-500/20 border-2 border-indigo-500 flex items-center justify-center text-5xl font-bold text-white shadow-2xl shadow-indigo-500/30 animate-pulse">
+      <div className="fixed inset-0 z-50 bg-[var(--bg-canvas)]/95 flex flex-col items-center justify-center gap-4">
+        <div className="w-28 h-28 rounded-full bg-[var(--bg-selected)] border border-[var(--border-focus)] flex items-center justify-center text-5xl font-semibold tabular-nums text-[var(--text-primary)]">
           {countdown}
         </div>
-        <p className="text-sm text-zinc-400">Get ready — recording starts momentarily...</p>
+        <p className="text-sm text-[var(--text-secondary)]">Get ready — recording starts momentarily...</p>
         <button
           type="button"
           onClick={() => void handleCancelCountdown()}
-          className="px-4 py-1.5 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-300 cursor-pointer"
+          className="min-h-10 px-4 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-sm text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
         >
           Cancel
         </button>
@@ -665,25 +686,26 @@ export function RecordingStudio() {
 
   // Setup View
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-2xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col items-center justify-center p-3 sm:p-8">
+      <section aria-labelledby="recording-setup-title" className="w-full max-w-[52rem] rounded-[var(--radius-media)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden shadow-[var(--shadow-dialog)]">
+        <div className="px-4 sm:px-6 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-chrome)]">
           <button
             type="button"
             onClick={() => {
               captureAbortRef.current = true;
               setView('landing');
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            className="min-h-10 px-2 inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)] transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
           </button>
-          <h2 className="text-sm font-medium text-[var(--text-primary)]">Studio Capture Setup</h2>
+          <BrandLockup variant="compact" height={23} theme="dark" />
           <button
             type="button"
             onClick={() => setShowTeleprompter((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-xs)] border text-xs font-medium transition-colors cursor-pointer ${
+            aria-pressed={showTeleprompter}
+            className={`min-h-9 inline-flex items-center gap-1.5 px-2.5 rounded-[var(--radius-xs)] border text-xs font-medium transition-colors cursor-pointer ${
               showTeleprompter
                 ? 'bg-[var(--action-primary)]/20 border-[var(--action-primary)] text-[var(--text-primary)]'
                 : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -695,12 +717,18 @@ export function RecordingStudio() {
         </div>
         <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
 
-        <div className="p-5 sm:p-6 space-y-5">
+        <div className="p-4 sm:p-7 space-y-4 sm:space-y-5">
+          <h1 id="recording-setup-title" className="text-[26px] sm:text-[36px] tracking-[-0.045em] leading-tight font-medium">
+            Set up your recording
+          </h1>
           <LowStorageBanner active={view === 'recording-setup'} />
 
-          <div className="rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
-            Browser capture lets you select a display screen, application window, or individual tab
-            when you start recording. Camera and microphone remain editable as separate tracks.
+          <div className="rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-default)] px-3.5 py-3 flex items-start gap-3">
+            <Monitor className="size-5 mt-0.5 shrink-0 text-[var(--text-accent)]" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-semibold">Screen source</h2>
+              <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">Choose a browser tab, window, or screen when you start.</p>
+            </div>
           </div>
 
           {deviceWarning && (
@@ -719,45 +747,52 @@ export function RecordingStudio() {
             </div>
           )}
           {/* Live Camera Preview */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-            <div className="aspect-video rounded-xl bg-zinc-950 border border-[#27272A] overflow-hidden flex items-center justify-center relative">
-              {captureWebcam ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-stretch">
+            <div className="min-h-24 sm:min-h-48 rounded-[var(--radius-md)] bg-[var(--bg-stage)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center relative">
+              {(!captureWebcam || !cameraPreviewReady) && (
+                <div className="flex flex-col items-center gap-2 text-[var(--text-secondary)]">
+                  {captureWebcam ? <Camera className="size-6" /> : <CameraOff className="size-6" />}
+                  <span className="text-xs">{captureWebcam ? 'Waiting for camera preview' : 'Camera off'}</span>
+                </div>
+              )}
+              {captureWebcam && (
                 <video
                   ref={previewCamRef}
                   autoPlay
                   muted
                   playsInline
-                  className="w-full h-full object-cover -scale-x-100"
+                  onPlaying={() => setCameraPreviewReady(true)}
+                  onEmptied={() => setCameraPreviewReady(false)}
+                  className={`absolute inset-0 w-full h-full object-cover -scale-x-100 ${cameraPreviewReady ? 'visible' : 'invisible'}`}
                 />
-              ) : (
-                <div className="flex flex-col items-center gap-2 text-zinc-500">
-                  <CameraOff className="w-7 h-7" />
-                  <span className="text-xs">Webcam disabled</span>
-                </div>
               )}
-              <span className="absolute bottom-2 left-2 text-[10px] px-2 py-0.5 rounded-full bg-black/60 text-zinc-300 backdrop-blur-sm">
-                Separate editable track
-              </span>
             </div>
 
-            <div className="space-y-3">
+            <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 space-y-3">
               {/* Camera Selector */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <span className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
                     {captureWebcam ? (
-                      <Camera className="w-3.5 h-3.5 text-indigo-400" />
+                      <Camera className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                     ) : (
-                      <CameraOff className="w-3.5 h-3.5 text-zinc-500" />
+                      <CameraOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                     )}
-                    Webcam Overlay
-                  </label>
+                    Camera
+                  </span>
                   <button
-                    onClick={() => setCaptureWebcam((v) => !v)}
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                    type="button"
+                    role="switch"
+                    aria-label="Webcam overlay"
+                    aria-checked={captureWebcam}
+                    onClick={() => {
+                      setCameraPreviewReady(false);
+                      setCaptureWebcam((v) => !v);
+                    }}
+                    className={`min-h-9 min-w-14 px-3 rounded-[var(--radius-sm)] text-xs font-medium transition-colors cursor-pointer ${
                       captureWebcam
-                        ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'
-                        : 'bg-zinc-800 text-zinc-400'
+                        ? 'bg-[var(--bg-selected)] text-[var(--text-accent)] border border-[var(--brand-periwinkle)]/45'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
                     }`}
                   >
                     {captureWebcam ? 'On' : 'Off'}
@@ -768,7 +803,7 @@ export function RecordingStudio() {
                     aria-label="Webcam device"
                     value={webcamDeviceId}
                     onChange={(e) => setWebcamDeviceId(e.target.value)}
-                    className="w-full rounded-lg bg-zinc-900 border border-[#27272A] px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                    className="w-full rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
                   >
                     <option value="">Default Camera</option>
                     {cameras.map((c) => (
@@ -783,20 +818,24 @@ export function RecordingStudio() {
               {/* Microphone Selector + Live VU Meter */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <span className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
                     {captureMic ? (
-                      <Mic className="w-3.5 h-3.5 text-indigo-400" />
+                      <Mic className="w-3.5 h-3.5 text-[var(--text-accent)]" />
                     ) : (
-                      <MicOff className="w-3.5 h-3.5 text-zinc-500" />
+                      <MicOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                     )}
                     Microphone
-                  </label>
+                  </span>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-label="Microphone"
+                    aria-checked={captureMic}
                     onClick={() => setCaptureMic((v) => !v)}
-                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                    className={`min-h-9 min-w-14 px-3 rounded-[var(--radius-sm)] text-xs font-medium transition-colors cursor-pointer ${
                       captureMic
-                        ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40'
-                        : 'bg-zinc-800 text-zinc-400'
+                        ? 'bg-[var(--bg-selected)] text-[var(--text-accent)] border border-[var(--brand-periwinkle)]/45'
+                        : 'bg-[var(--bg-canvas)] text-[var(--text-muted)] border border-[var(--border-subtle)]'
                     }`}
                   >
                     {captureMic ? 'On' : 'Off'}
@@ -807,7 +846,7 @@ export function RecordingStudio() {
                     aria-label="Microphone device"
                     value={micDeviceId}
                     onChange={(e) => setMicDeviceId(e.target.value)}
-                    className="w-full rounded-lg bg-zinc-900 border border-[#27272A] px-3 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+                    className="w-full rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
                   >
                     <option value="">Default Microphone</option>
                     {microphones.map((m) => (
@@ -818,7 +857,8 @@ export function RecordingStudio() {
                   </select>
                 )}
                 {/* Live Audio VU Meter + Peak Hold + Clipping Warning */}
-                <div className="space-y-1">
+                {captureMic && <div className="space-y-1">
+                  <p className="text-xs text-[var(--text-muted)]">Input level</p>
                   <div className="relative h-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
                     <div
                       className={`h-full transition-all duration-75 ${
@@ -840,54 +880,54 @@ export function RecordingStudio() {
                       <span>Clipping (&gt; -1 dBFS) — lower mic gain slightly</span>
                     </div>
                   )}
-                </div>
+                </div>}
               </div>
             </div>
           </div>
 
           {/* Audio Toggles */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#27272A]">
-            <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800 cursor-pointer">
-              <span className="text-xs text-zinc-300 flex items-center gap-1.5">
-                <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--divider-subtle)]">
+            <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+              <span className="text-xs text-[var(--text-primary)] flex items-center gap-1.5">
+                <Volume2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                 System Audio
               </span>
               <input
                 type="checkbox"
                 checked={captureSystemAudio}
                 onChange={(e) => setCaptureSystemAudio(e.target.checked)}
-                className="accent-indigo-500"
+                className="accent-[var(--action-primary)]"
               />
             </label>
-            <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800 cursor-pointer">
-              <span className="text-xs text-zinc-300">Echo Cancel</span>
+            <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+              <span className="text-xs text-[var(--text-primary)]">Echo Cancel</span>
               <input
                 type="checkbox"
                 checked={echoCancellation}
                 onChange={(e) => setEchoCancellation(e.target.checked)}
-                className="accent-indigo-500"
+                className="accent-[var(--action-primary)]"
               />
             </label>
-            <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800 cursor-pointer">
-              <span className="text-xs text-zinc-300">Noise Suppress</span>
+            <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+              <span className="text-xs text-[var(--text-primary)]">Noise Suppress</span>
               <input
                 type="checkbox"
                 checked={noiseSuppression}
                 onChange={(e) => setNoiseSuppression(e.target.checked)}
-                className="accent-indigo-500"
+                className="accent-[var(--action-primary)]"
               />
             </label>
           </div>
 
           {/* Start CTA */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-subtle)]">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setExtensionModalOpen(true)}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer ${
                   extensionConnected || bridgeSnap.status === 'connected'
-                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                    : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[var(--status-success)]/15 border-[var(--status-success)]/35 text-[var(--status-success-text)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Puzzle className="w-3.5 h-3.5" />
@@ -901,22 +941,20 @@ export function RecordingStudio() {
                 </span>
               )}
             </div>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              size="lg"
               onClick={() => void handleBeginCapture()}
               disabled={isPreparing || countdown !== null}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer shrink-0"
+              loading={isPreparing}
+              iconLeft={<Monitor className="size-4" />}
+              className="order-first sm:order-last w-full sm:w-auto min-h-11"
             >
-              {isPreparing ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Monitor className="w-4 h-4" />
-              )}
               <span>{isPreparing ? 'Preparing...' : 'Select Screen & Record'}</span>
-            </button>
+            </Button>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

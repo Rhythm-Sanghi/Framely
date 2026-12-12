@@ -202,10 +202,10 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
           <button
             type="button"
             onClick={() => setMirrorHorizontal((v) => !v)}
-            className={`px-2 py-1 rounded-md border text-[11px] inline-flex items-center gap-1 cursor-pointer ${
+            className={`px-2 py-1 rounded-[var(--radius-xs)] border text-[11px] inline-flex items-center gap-1 cursor-pointer ${
               mirrorHorizontal
-                ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200'
-                : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
             title="Mirror text horizontally for beam-splitter glass teleprompters"
           >
@@ -215,7 +215,7 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
           {supportsDocPip && (
             <button
               onClick={() => void handleOpenDocPip()}
-              className="px-2 py-1 rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-500/35 text-[11px] text-indigo-200 inline-flex items-center gap-1 cursor-pointer"
+              className="px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/30 border border-[var(--action-primary)]/35 text-[11px] text-[var(--text-accent)] inline-flex items-center gap-1 cursor-pointer"
               title="Pop out always-on-top Document PiP window"
             >
               <PictureInPicture2 className="w-3 h-3" />
@@ -224,7 +224,7 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
           )}
           <button
             onClick={onClose}
-            className="p-1 rounded text-zinc-400 hover:text-zinc-100 cursor-pointer"
+            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -236,7 +236,7 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
         <div
           ref={scrollContainerRef}
           style={{ fontSize: `${fontSize}px` }}
-          className={`h-32 overflow-y-auto rounded-xl bg-zinc-950 border border-zinc-800 p-3 text-zinc-100 leading-relaxed whitespace-pre-wrap ${
+          className={`h-32 overflow-y-auto rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-3 text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap ${
             mirrorHorizontal ? 'scale-x-[-1]' : ''
           }`}
         >
@@ -248,13 +248,13 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
           onChange={(e) => setScript(e.target.value)}
           rows={3}
           placeholder="Paste your bullet points or script here..."
-          className="w-full rounded-xl bg-zinc-900 border border-zinc-800 p-2 text-xs text-zinc-200 focus:outline-none focus:border-indigo-500"
+          className="w-full rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
         />
 
         <div className="flex items-center justify-between gap-2">
           <button
             onClick={() => setIsScrolling((s) => !s)}
-            className="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
           >
             {isScrolling ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             {isScrolling ? 'Pause' : 'Scroll'}
@@ -264,7 +264,7 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
               setIsScrolling(false);
               if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 inline-flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
             Top

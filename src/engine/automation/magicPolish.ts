@@ -125,7 +125,7 @@ export async function computeMagicPolish(project: Project): Promise<MagicPolishR
   }
 
   // 3. Studio Aesthetic & Voice Enhance
-  changes.push('Applied studio frame & 3D tilt');
+  changes.push('Applied studio frame & elevation');
   if (project.media.hasAudio && !project.audioConfig.muted) {
     changes.push('Enhanced voice');
   }
@@ -137,14 +137,14 @@ export async function computeMagicPolish(project: Project): Promise<MagicPolishR
     canvasStyle: {
       ...project.canvasStyle,
       backgroundType: 'gradient',
-      gradientId: 'obsidian-aurora',
-      paddingPercent: 8,
-      borderRadius: 16,
-      shadowIntensity: 0.78,
+      gradientId: 'obsidian',
+      paddingPercent: 6.5,
+      borderRadius: 14,
+      shadowIntensity: 0.5,
       insetBorder: true,
-      tiltIntensity: 0.25,
+      tiltIntensity: 0,
       motionBlurEnabled: true,
-      noiseEnabled: true,
+      noiseEnabled: false,
     },
     audioConfig: {
       ...project.audioConfig,

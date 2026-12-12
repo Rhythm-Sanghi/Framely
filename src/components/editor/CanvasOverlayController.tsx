@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  computeFloatingCameraBox,
+  resolveAspectCameraPlacement,
+  resolveSceneLayout,
+} from '../../engine/compositor/cameraLayout';
 import { projectSourcePointToCanvas } from '../../engine/compositor/cursorRenderer';
 import { computeScreenFrameRect } from '../../engine/compositor/renderFrame';
 import { solveCameraTransform } from '../../engine/compositor/springMath';
 import { getCanvasDimensions, mapTimelineToSource } from '../../engine/compositor/timelineMath';
 import { useProjectStore } from '../../store/useProjectStore';
 import {
+  clampWebcamSize,
   DEFAULT_CAPTION_CONFIG,
   DEFAULT_LOWER_THIRD,
   DEFAULT_SOURCE_CROP,
@@ -201,51 +207,37 @@ export function CanvasOverlayController({
     return { patch: { x, y, width, height }, snapX, snapY };
   };
 
-  // Webcam PiP box calculation matching renderFrame.ts
+  // Canonical Webcam PiP box calculation shared with renderFrame.ts
+  const activePlacement = resolveAspectCameraPlacement(project);
+  const activeComposition = resolveSceneLayout(project, currentTimeMs);
+  const isFloatingLayout =
+    activeComposition === 'floating' ||
+    activeComposition === 'full-bleed' ||
+    activeComposition === 'focused-crop';
+
   const showWebcamHandle =
     Boolean(project.media.webcamBlobId) &&
+    activePlacement.visible &&
     project.webcamConfig.enabled &&
-    !(project.layoutSegments ?? []).some(
-      (s) => currentTimeMs >= s.startTimeMs && currentTimeMs <= s.endTimeMs && s.layout !== 'pip'
-    );
+    isFloatingLayout;
 
   let webcamBoxPct: { left: number; top: number; width: number; height: number; cxNorm: number; cyNorm: number } | null = null;
   if (showWebcamHandle) {
-    const wc = project.webcamConfig;
-    const shortEdge = Math.min(baseDims.width, baseDims.height);
-    let baseSize = (shortEdge * wc.sizePercent) / 100;
-    if (wc.autoShrinkOnZoom && camera.scale > 1.05) {
-      baseSize *= Math.max(0.72, 1 - (camera.scale - 1) * 0.18);
-    }
-    let boxW = baseSize;
-    let boxH = baseSize;
-    if (wc.shape === 'vertical' || wc.bgMode === 'cutout') {
-      boxW = baseSize * (wc.bgMode === 'cutout' ? 1.25 : 0.78);
-      boxH = baseSize * (wc.bgMode === 'cutout' ? 1.0 : 1.15);
-    }
-    const margin = Math.max(16, shortEdge * 0.032);
-    let cx = margin + boxW / 2;
-    let cy = margin + boxH / 2;
-    if (wc.corner === 'top-right') {
-      cx = baseDims.width - margin - boxW / 2;
-      cy = margin + boxH / 2;
-    } else if (wc.corner === 'bottom-left') {
-      cx = margin + boxW / 2;
-      cy = baseDims.height - margin - boxH / 2;
-    } else if (wc.corner === 'bottom-right') {
-      cx = baseDims.width - margin - boxW / 2;
-      cy = baseDims.height - margin - boxH / 2;
-    } else if (wc.corner === 'custom') {
-      cx = Math.max(boxW / 2 + 8, Math.min(baseDims.width - boxW / 2 - 8, wc.customX * baseDims.width));
-      cy = Math.max(boxH / 2 + 8, Math.min(baseDims.height - boxH / 2 - 8, wc.customY * baseDims.height));
-    }
+    const camBox = computeFloatingCameraBox(
+      baseDims.width,
+      baseDims.height,
+      project.webcamConfig,
+      activePlacement,
+      camera.scale,
+      1
+    );
     webcamBoxPct = {
-      left: ((cx - boxW / 2) / baseDims.width) * 100,
-      top: ((cy - boxH / 2) / baseDims.height) * 100,
-      width: (boxW / baseDims.width) * 100,
-      height: (boxH / baseDims.height) * 100,
-      cxNorm: cx / baseDims.width,
-      cyNorm: cy / baseDims.height,
+      left: (camBox.x / baseDims.width) * 100,
+      top: (camBox.y / baseDims.height) * 100,
+      width: (camBox.width / baseDims.width) * 100,
+      height: (camBox.height / baseDims.height) * 100,
+      cxNorm: camBox.cxNorm,
+      cyNorm: camBox.cyNorm,
     };
   }
 
@@ -427,16 +419,16 @@ export function CanvasOverlayController({
         >
           <div
             onPointerDown={(e) => {
-              const origSize = project.webcamConfig.sizePercent;
+              const origSize = activePlacement.sizePercent;
               runTransactionalDrag(
                 e,
                 () => () => updateWebcamConfig({ sizePercent: origSize }),
                 (dx, dy) => {
-                  const next = Math.max(10, Math.min(42, Math.round(origSize + (dx + dy) * 45)));
+                  const next = clampWebcamSize(Math.round(origSize + (dx + dy) * 40));
                   updateWebcamConfig({ sizePercent: next });
                 },
                 (dx, dy) => {
-                  const next = Math.max(10, Math.min(42, Math.round(origSize + (dx + dy) * 45)));
+                  const next = clampWebcamSize(Math.round(origSize + (dx + dy) * 40));
                   updateWebcamConfig({ sizePercent: next });
                 }
               );

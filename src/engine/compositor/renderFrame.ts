@@ -1,7 +1,25 @@
-import type { LayoutSegment, Project, SceneLayoutMode, SourceCropRect, WebcamConfig } from '../../types/project';
+import type {
+  AspectRatio,
+  CompositionLayoutMode,
+  Project,
+  SourceCropRect,
+  WebcamConfig,
+} from '../../types/project';
 import { DEFAULT_CURSOR_CONFIG, DEFAULT_KEYSTROKE_HUD_CONFIG } from '../../types/telemetry';
 import { drawAnnotations } from './annotationRenderer';
-import { drawBackground } from './backgrounds';
+import {
+  drawBackground,
+  getSurfaceChromePolarity,
+  getSurfaceStyleMetadata,
+} from './backgrounds';
+import {
+  computeFloatingCameraBox,
+  computeSplitOrPresenterRegions,
+  getSafeMarginPx,
+  resolveAspectCameraPlacement,
+  resolveSceneLayout,
+  type RectRegion,
+} from './cameraLayout';
 import { drawCaptions } from './captionRenderer';
 import { drawKeystrokeHud, drawSyntheticCursor, solveSmoothedCursor } from './cursorRenderer';
 import {
@@ -31,15 +49,16 @@ function getTiltScratchCanvas(w: number, h: number): HTMLCanvasElement {
 let shadowScratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
 let shadowScratchKey = '';
 
-function getCachedDualShadowLayer(
+function getCachedGroundedShadowLayer(
   canvasWidth: number,
   canvasHeight: number,
   frameRect: FrameRect,
   scaledRadius: number,
   shadowIntensity: number,
-  gradientId: string
+  isLight: boolean,
+  shadowTint: string
 ): HTMLCanvasElement | OffscreenCanvas {
-  const key = `${canvasWidth}x${canvasHeight}|${frameRect.x.toFixed(1)},${frameRect.y.toFixed(1)},${frameRect.width.toFixed(1)},${frameRect.height.toFixed(1)}|${scaledRadius.toFixed(1)}|${shadowIntensity.toFixed(2)}|${gradientId}`;
+  const key = `${canvasWidth}x${canvasHeight}|${frameRect.x.toFixed(1)},${frameRect.y.toFixed(1)},${frameRect.width.toFixed(1)},${frameRect.height.toFixed(1)}|${scaledRadius.toFixed(1)}|${shadowIntensity.toFixed(2)}|${isLight ? 'L' : 'D'}|${shadowTint}`;
   if (
     shadowScratchCanvas &&
     shadowScratchKey === key &&
@@ -69,34 +88,29 @@ function getCachedDualShadowLayer(
     | null;
   if (sCtx) {
     sCtx.clearRect(0, 0, canvasWidth, canvasHeight);
-    const ambientRgba =
-      gradientId === 'sunset-peach'
-        ? `rgba(65, 22, 18, ${0.38 * shadowIntensity})`
-        : gradientId === 'emerald-mist'
-        ? `rgba(6, 48, 42, ${0.4 * shadowIntensity})`
-        : gradientId === 'cyber-magenta'
-        ? `rgba(58, 12, 42, ${0.4 * shadowIntensity})`
-        : `rgba(12, 16, 42, ${0.42 * shadowIntensity})`;
+    const si = Math.max(0, Math.min(1, shadowIntensity));
+    const tiers = isLight
+      ? [
+          { blur: canvasHeight * 0.006, oy: canvasHeight * 0.002, alpha: 0.12 * si },
+          { blur: canvasHeight * 0.02, oy: canvasHeight * 0.008, alpha: 0.14 * si },
+          { blur: canvasHeight * 0.042, oy: canvasHeight * 0.017, alpha: 0.11 * si },
+        ]
+      : [
+          { blur: canvasHeight * 0.008, oy: canvasHeight * 0.003, alpha: 0.24 * si },
+          { blur: canvasHeight * 0.025, oy: canvasHeight * 0.011, alpha: 0.24 * si },
+          { blur: canvasHeight * 0.052, oy: canvasHeight * 0.024, alpha: 0.18 * si },
+        ];
 
-    // Pass 1: Wide ambient shadow
-    sCtx.save();
-    sCtx.shadowColor = ambientRgba;
-    sCtx.shadowBlur = canvasHeight * 0.088 * shadowIntensity;
-    sCtx.shadowOffsetY = canvasHeight * 0.039 * shadowIntensity;
-    roundedRectPath(sCtx, frameRect.x, frameRect.y, frameRect.width, frameRect.height, scaledRadius);
-    sCtx.fillStyle = '#09090b';
-    sCtx.fill();
-    sCtx.restore();
-
-    // Pass 2: Tight dark contact shadow
-    sCtx.save();
-    sCtx.shadowColor = `rgba(0, 0, 0, ${0.62 * shadowIntensity})`;
-    sCtx.shadowBlur = canvasHeight * 0.025 * shadowIntensity;
-    sCtx.shadowOffsetY = canvasHeight * 0.011 * shadowIntensity;
-    roundedRectPath(sCtx, frameRect.x, frameRect.y, frameRect.width, frameRect.height, scaledRadius);
-    sCtx.fillStyle = '#09090b';
-    sCtx.fill();
-    sCtx.restore();
+    for (const tier of tiers) {
+      sCtx.save();
+      sCtx.shadowColor = `${shadowTint} ${tier.alpha.toFixed(3)})`;
+      sCtx.shadowBlur = tier.blur;
+      sCtx.shadowOffsetY = tier.oy;
+      roundedRectPath(sCtx, frameRect.x, frameRect.y, frameRect.width, frameRect.height, scaledRadius);
+      sCtx.fillStyle = isLight ? '#ffffff' : '#09090b';
+      sCtx.fill();
+      sCtx.restore();
+    }
   }
 
   shadowScratchKey = key;
@@ -109,6 +123,10 @@ export interface RenderMediaSources {
   segmentedWebcam?: CanvasImageSource | null;
   customBgImage?: CanvasImageSource | null;
   brandLogoImage?: CanvasImageSource | null;
+}
+
+export interface RenderFrameOptions {
+  showSafeAreaGuides?: boolean;
 }
 
 export interface FrameRect {
@@ -127,16 +145,24 @@ export function computeScreenFrameRect(
   sourceWidth: number,
   sourceHeight: number,
   project: Project,
-  region?: { x: number; y: number; width: number; height: number }
+  region?: RectRegion,
+  compositionMode?: CompositionLayoutMode
 ): FrameRect {
   const { paddingPercent, macWindowChrome, deviceFrame } = project.canvasStyle;
+  const effectivePad =
+    compositionMode === 'full-bleed'
+      ? 0
+      : compositionMode === 'focused-crop'
+      ? Math.min(paddingPercent, 3.5)
+      : paddingPercent;
+
   const rx = region?.x ?? 0;
   const ry = region?.y ?? 0;
   const rw = region?.width ?? canvasWidth;
   const rh = region?.height ?? canvasHeight;
 
-  const padX = (rw * paddingPercent) / 100;
-  const padY = (rh * paddingPercent) / 100;
+  const padX = (rw * effectivePad) / 100;
+  const padY = (rh * effectivePad) / 100;
 
   const availW = Math.max(10, rw - padX * 2);
   const availH = Math.max(10, rh - padY * 2);
@@ -150,11 +176,14 @@ export function computeScreenFrameRect(
   const effSrcH = Math.max(10, (sourceHeight || 1080) * Math.max(0.1, 1 - cTop - cBottom));
 
   const srcAspect = effSrcW / effSrcH;
-  const activeFrame = deviceFrame ?? (macWindowChrome ? 'macos-sonoma' : 'none');
+  const activeFrame =
+    compositionMode === 'full-bleed'
+      ? 'none'
+      : deviceFrame ?? (macWindowChrome ? 'macos-sonoma' : 'none');
   const chromeHeight =
     activeFrame !== 'none'
       ? getDeviceChromeHeight(activeFrame, canvasHeight)
-      : macWindowChrome
+      : macWindowChrome && compositionMode !== 'full-bleed'
       ? Math.max(22, Math.round(canvasHeight * 0.032))
       : 0;
 
@@ -197,40 +226,6 @@ function roundedRectPath(
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
-}
-
-function drawMacChrome(
-  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-  rect: FrameRect,
-  title: string
-) {
-  const { x, y, width, chromeHeight } = rect;
-  ctx.fillStyle = '#18181b';
-  ctx.fillRect(x, y, width, chromeHeight);
-
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(x, y + chromeHeight - 1, width, 1);
-
-  const dotRadius = Math.max(3.5, chromeHeight * 0.19);
-  const dotY = y + chromeHeight / 2;
-  const startX = x + chromeHeight * 0.65;
-  const spacing = dotRadius * 3.1;
-  const colors = ['#ff5f57', '#febc2e', '#28c840'];
-
-  colors.forEach((color, idx) => {
-    ctx.beginPath();
-    ctx.arc(startX + idx * spacing, dotY, dotRadius, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-  });
-
-  if (title) {
-    ctx.fillStyle = 'rgba(244,244,245,0.65)';
-    ctx.font = `500 ${Math.max(10, Math.round(chromeHeight * 0.42))}px -apple-system, BlinkMacSystemFont, Inter, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, x + width / 2, dotY, width * 0.55);
-  }
 }
 
 function drawZoomedScreen(
@@ -301,16 +296,17 @@ function drawWebcamInBox(
   radius: number,
   config: WebcamConfig,
   canvasHeight: number,
-  skipChromeForCutout: boolean
+  skipChromeForCutout: boolean,
+  isLightSurfaceBg: boolean
 ) {
   const cx = x + boxW / 2;
   const cy = y + boxH / 2;
 
   ctx.save();
   if (config.shadowEnabled && !skipChromeForCutout) {
-    ctx.shadowColor = 'rgba(0,0,0,0.48)';
-    ctx.shadowBlur = Math.max(14, canvasHeight * 0.025);
-    ctx.shadowOffsetY = Math.max(4, canvasHeight * 0.008);
+    ctx.shadowColor = isLightSurfaceBg ? 'rgba(18, 20, 26, 0.24)' : 'rgba(0, 0, 0, 0.44)';
+    ctx.shadowBlur = Math.max(10, canvasHeight * 0.022);
+    ctx.shadowOffsetY = Math.max(3, canvasHeight * 0.008);
   }
 
   if (!skipChromeForCutout) {
@@ -327,16 +323,20 @@ function drawWebcamInBox(
   }
 
   const { w: vidW, h: vidH } = getImageDimensions(webcam);
-  const coverScale = Math.max(boxW / Math.max(1, vidW), boxH / Math.max(1, vidH));
+  const cropZoom = Math.max(1, Math.min(1.6, config.cropZoom ?? 1));
+  const cropOffsetY = Math.max(-0.25, Math.min(0.25, config.cropOffsetY ?? 0));
+  const coverScale = Math.max(boxW / Math.max(1, vidW), boxH / Math.max(1, vidH)) * cropZoom;
   const drawW = vidW * coverScale;
   const drawH = vidH * coverScale;
+  const maxShiftY = Math.max(0, (drawH - boxH) / 2);
+  const offsetY = cropOffsetY * maxShiftY;
 
   if (config.mirrored) {
-    ctx.translate(cx, cy);
+    ctx.translate(cx, cy + offsetY);
     ctx.scale(-1, 1);
     ctx.drawImage(webcam, -drawW / 2, -drawH / 2, drawW, drawH);
   } else {
-    ctx.drawImage(webcam, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    ctx.drawImage(webcam, cx - drawW / 2, cy - drawH / 2 + offsetY, drawW, drawH);
   }
   ctx.restore();
 
@@ -344,91 +344,50 @@ function drawWebcamInBox(
     ctx.shadowColor = 'transparent';
     roundedRectPath(ctx, x, y, boxW, boxH, radius);
     ctx.lineWidth = config.borderWidth * (canvasHeight / 720);
-    ctx.strokeStyle = config.borderColor || 'rgba(255,255,255,0.22)';
+    const defaultBorder = isLightSurfaceBg
+      ? 'rgba(255, 255, 255, 0.92)'
+      : 'rgba(255, 255, 255, 0.24)';
+    ctx.strokeStyle =
+      config.borderColor && config.borderColor !== 'rgba(255,255,255,0.22)'
+        ? config.borderColor
+        : defaultBorder;
     ctx.stroke();
   }
 
   ctx.restore();
 }
 
-function drawWebcamLayer(
+function drawSafeAreaGuides(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-  webcam: CanvasImageSource,
   canvasWidth: number,
   canvasHeight: number,
-  config: WebcamConfig,
-  cameraScale: number,
-  scaleAnim = 1
-) {
-  if (!config.enabled || scaleAnim <= 0.05) return;
+  aspectRatio: AspectRatio
+): void {
+  const isVert = canvasHeight > canvasWidth || aspectRatio === '9:16';
+  const topInset = isVert ? canvasHeight * 0.12 : canvasHeight * 0.05;
+  const bottomInset = isVert ? canvasHeight * 0.18 : canvasHeight * 0.08;
+  const sideInset = isVert ? canvasWidth * 0.08 : canvasWidth * 0.05;
+  const s = canvasHeight / 720;
 
-  const shortEdge = Math.min(canvasWidth, canvasHeight);
-  let baseSize = ((shortEdge * config.sizePercent) / 100) * scaleAnim;
-
-  if (config.autoShrinkOnZoom && cameraScale > 1.05) {
-    const shrinkFactor = Math.max(0.72, 1 - (cameraScale - 1) * 0.18);
-    baseSize *= shrinkFactor;
-  }
-
-  let boxW = baseSize;
-  let boxH = baseSize;
-  if (config.shape === 'vertical' || config.bgMode === 'cutout') {
-    boxW = baseSize * (config.bgMode === 'cutout' ? 1.25 : 0.78);
-    boxH = baseSize * (config.bgMode === 'cutout' ? 1.0 : 1.15);
-  }
-
-  const margin = Math.max(16, shortEdge * 0.032);
-  let cx = margin + boxW / 2;
-  let cy = margin + boxH / 2;
-
-  switch (config.corner) {
-    case 'top-left':
-      cx = margin + boxW / 2;
-      cy = margin + boxH / 2;
-      break;
-    case 'top-right':
-      cx = canvasWidth - margin - boxW / 2;
-      cy = margin + boxH / 2;
-      break;
-    case 'bottom-left':
-      cx = margin + boxW / 2;
-      cy = canvasHeight - margin - boxH / 2;
-      break;
-    case 'bottom-right':
-      cx = canvasWidth - margin - boxW / 2;
-      cy = canvasHeight - margin - boxH / 2;
-      break;
-    case 'custom':
-      cx = Math.max(boxW / 2 + 8, Math.min(canvasWidth - boxW / 2 - 8, config.customX * canvasWidth));
-      cy = Math.max(boxH / 2 + 8, Math.min(canvasHeight - boxH / 2 - 8, config.customY * canvasHeight));
-      break;
-  }
-
-  const x = cx - boxW / 2;
-  const y = cy - boxH / 2;
-  const radius =
-    config.shape === 'circle' ? Math.min(boxW, boxH) / 2 : Math.min(boxW, boxH) * 0.16;
-
-  drawWebcamInBox(
-    ctx,
-    webcam,
-    x,
-    y,
-    boxW,
-    boxH,
-    radius,
-    config,
-    canvasHeight,
-    config.bgMode === 'cutout'
+  ctx.save();
+  ctx.strokeStyle = 'rgba(143, 162, 242, 0.55)';
+  ctx.lineWidth = Math.max(1, s);
+  ctx.setLineDash([6 * s, 5 * s]);
+  ctx.strokeRect(
+    sideInset,
+    topInset,
+    canvasWidth - sideInset * 2,
+    canvasHeight - topInset - bottomInset
   );
-}
-
-function getLayoutAtTime(segments: LayoutSegment[] | undefined, tMs: number): SceneLayoutMode {
-  if (!segments || segments.length === 0) return 'pip';
-  for (const seg of segments) {
-    if (tMs >= seg.startTimeMs && tMs <= seg.endTimeMs) return seg.layout;
-  }
-  return 'pip';
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(143, 162, 242, 0.78)';
+  ctx.font = `600 ${Math.round(11 * s)}px Inter, sans-serif`;
+  ctx.fillText(
+    isVert ? '9:16 UI Safe Zone (Preview Guide)' : 'Title Safe Zone (Preview Guide)',
+    sideInset + 6 * s,
+    topInset - 6 * s
+  );
+  ctx.restore();
 }
 
 /**
@@ -440,9 +399,14 @@ export function renderFrame(
   timelineMs: number,
   sources: RenderMediaSources,
   canvasWidth: number,
-  canvasHeight: number
+  canvasHeight: number,
+  options?: RenderFrameOptions
 ): { camera: CameraTransform; frameRect: FrameRect } {
-  const { canvasStyle, media, zoomSegments, webcamConfig, layoutSegments } = project;
+  const { canvasStyle, media, zoomSegments, webcamConfig } = project;
+  const aspectRatio = canvasStyle.aspectRatio;
+  const activePlacement = resolveAspectCameraPlacement(project);
+  const surfaceMeta = getSurfaceStyleMetadata(canvasStyle);
+  const chromePolarity = getSurfaceChromePolarity(canvasStyle);
 
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
@@ -473,43 +437,51 @@ export function renderFrame(
     }
   }
 
-  const activeLayout = getLayoutAtTime(layoutSegments, timelineMs);
-  const splitMix = solveSpringScalar(
-    (t) => (getLayoutAtTime(layoutSegments, t) === 'split' ? 1 : 0),
-    timelineMs,
-    'snappy',
-    canvasStyle.springPhysics
-  );
-  const focusMix = solveSpringScalar(
-    (t) => (getLayoutAtTime(layoutSegments, t) === 'camera-focus' ? 1 : 0),
-    timelineMs,
-    'snappy',
-    canvasStyle.springPhysics
-  );
-  const screenOnlyMix = solveSpringScalar(
-    (t) => (getLayoutAtTime(layoutSegments, t) === 'screen-only' ? 1 : 0),
-    timelineMs,
-    'snappy',
-    canvasStyle.springPhysics
-  );
+  const sceneLayout = resolveSceneLayout(project, timelineMs);
+  const effectiveMode = sceneLayout === 'screen-only' ? 'floating' : sceneLayout;
+  const activeWebcamSource = activePlacement.visible && webcamConfig.enabled
+    ? sources.segmentedWebcam ?? sources.webcamVideo
+    : null;
+  const isSplitLayout = (layout: ReturnType<typeof resolveSceneLayout>) =>
+    layout === 'split' || layout === 'vertical-stack' || layout === 'presenter';
+  const layoutMix = (matches: (layout: ReturnType<typeof resolveSceneLayout>) => boolean) => {
+    if (!activeWebcamSource) return 0;
+    if (!project.layoutSegments?.length) return Number(matches(sceneLayout));
+    return Math.max(0, Math.min(1, solveSpringScalar(
+      (time) => Number(matches(resolveSceneLayout(project, time))),
+      timelineMs,
+      'snappy',
+      canvasStyle.springPhysics
+    )));
+  };
+  const splitMix = layoutMix(isSplitLayout);
+  const focusMix = layoutMix((layout) => layout === 'camera-focus');
+  const screenOnlyMix = layoutMix((layout) => layout === 'screen-only');
 
-  // 3. Compute Screen Frame Region (interpolated between full canvas and 65% split)
-  const screenRegion =
-    splitMix > 0.01
-      ? isVertical
-        ? {
-            x: 0,
-            y: 0,
-            width: canvasWidth,
-            height: canvasHeight * (1 - 0.35 * splitMix),
-          }
-        : {
-            x: 0,
-            y: 0,
-            width: canvasWidth * (1 - 0.35 * splitMix),
-            height: canvasHeight,
-          }
-      : undefined;
+  // 3. Compute Screen Frame Region
+  let screenRegion: RectRegion | undefined;
+  let splitCamRegion: RectRegion | null = null;
+  if (splitMix > 0.01) {
+    const regionMode =
+      effectiveMode === 'presenter' || effectiveMode === 'vertical-stack' ? effectiveMode : 'split';
+    const regions = computeSplitOrPresenterRegions(
+      regionMode,
+      canvasWidth,
+      canvasHeight,
+      canvasStyle.paddingPercent
+    );
+    if (splitMix >= 0.99) {
+      screenRegion = regions.screenRegion;
+    } else {
+      screenRegion = {
+        x: regions.screenRegion.x * splitMix,
+        y: regions.screenRegion.y * splitMix,
+        width: canvasWidth + (regions.screenRegion.width - canvasWidth) * splitMix,
+        height: canvasHeight + (regions.screenRegion.height - canvasHeight) * splitMix,
+      };
+    }
+    splitCamRegion = regions.camRegion;
+  }
 
   const frameRect = computeScreenFrameRect(
     canvasWidth,
@@ -517,14 +489,16 @@ export function renderFrame(
     media.width,
     media.height,
     project,
-    screenRegion
+    screenRegion,
+    effectiveMode
   );
 
-  const scaledRadius = canvasStyle.borderRadius * (canvasHeight / 720);
+  const scaledRadius =
+    effectiveMode === 'full-bleed' ? 0 : canvasStyle.borderRadius * (canvasHeight / 720);
   const screenAlpha = Math.max(0, 1 - focusMix);
 
   if (screenAlpha > 0.02) {
-    const use3DTilt = (canvasStyle.tiltIntensity ?? 0) > 0.01;
+    const use3DTilt = (canvasStyle.tiltIntensity ?? 0) > 0.01 && effectiveMode !== 'full-bleed';
     const targetCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D = use3DTilt
       ? getTiltScratchCanvas(canvasWidth, canvasHeight).getContext('2d')!
       : ctx;
@@ -536,37 +510,46 @@ export function renderFrame(
     targetCtx.save();
     targetCtx.globalAlpha = screenAlpha;
 
-    // 4. Dual-Layer Realistic Shadow (cached per geometry/style to eliminate per-frame CPU blur)
-    if (canvasStyle.shadowIntensity > 0) {
-      const cachedShadow = getCachedDualShadowLayer(
+    // 4. Calibrated 3-Tier Grounded Elevation Shadow
+    if (canvasStyle.shadowIntensity > 0 && effectiveMode !== 'full-bleed') {
+      const cachedShadow = getCachedGroundedShadowLayer(
         canvasWidth,
         canvasHeight,
         frameRect,
         scaledRadius,
         canvasStyle.shadowIntensity,
-        canvasStyle.gradientId
+        surfaceMeta.isLight,
+        surfaceMeta.shadowTint
       );
       targetCtx.drawImage(cachedShadow, 0, 0);
     }
 
     // 5. Clipped Screen Frame (Chrome + Zoomed Video + Synthetic Cursor + Annotations)
-    const activeFrame = canvasStyle.deviceFrame ?? (canvasStyle.macWindowChrome ? 'macos-sonoma' : 'none');
+    const activeFrame =
+      effectiveMode === 'full-bleed'
+        ? 'none'
+        : canvasStyle.deviceFrame ?? (canvasStyle.macWindowChrome ? 'macos-sonoma' : 'none');
+
     targetCtx.save();
     roundedRectPath(targetCtx, frameRect.x, frameRect.y, frameRect.width, frameRect.height, scaledRadius);
     targetCtx.clip();
 
-    if (activeFrame === 'macos-sonoma' || activeFrame === 'minimal-browser') {
+    if (
+      activeFrame === 'macos-sonoma' ||
+      activeFrame === 'windows-11' ||
+      activeFrame === 'minimal-browser'
+    ) {
       drawDeviceFrameChrome(
         targetCtx,
         activeFrame,
         frameRect,
-        canvasStyle.macWindowTitle,
-        canvasStyle.browserUrl || 'app.framely.studio',
+        canvasStyle.macWindowTitle ?? '',
+        canvasStyle.browserUrl ?? '',
         scaledRadius,
-        canvasHeight
+        canvasHeight,
+        chromePolarity,
+        canvasStyle.showWindowTitle ?? Boolean(canvasStyle.macWindowTitle?.trim())
       );
-    } else if (activeFrame === 'none' && canvasStyle.macWindowChrome) {
-      drawMacChrome(targetCtx, frameRect, canvasStyle.macWindowTitle);
     }
 
     if (sources.screenVideo) {
@@ -575,7 +558,6 @@ export function renderFrame(
       targetCtx.rect(frameRect.x, frameRect.videoY, frameRect.width, frameRect.videoHeight);
       targetCtx.clip();
 
-      // Clip transition support (Crossfade / Zoom-Blur near clip boundary)
       let transitionAlpha = 1;
       let extraZoomBlur = false;
       if (mapping && mapping.clipIndex > 0 && mapping.clip.transition && mapping.clip.transition !== 'cut') {
@@ -623,7 +605,7 @@ export function renderFrame(
     }
     targetCtx.restore();
 
-    // Outer hardware/glass bezels (MacBook Pro, iPhone 16 Pro, Glass Bezel)
+    // Outer hardware/glass bezels
     if (
       activeFrame === 'macbook-pro' ||
       activeFrame === 'iphone-16-pro' ||
@@ -633,28 +615,24 @@ export function renderFrame(
         targetCtx,
         activeFrame,
         frameRect,
-        canvasStyle.macWindowTitle,
-        canvasStyle.browserUrl || '',
+        canvasStyle.macWindowTitle ?? '',
+        canvasStyle.browserUrl ?? '',
         scaledRadius,
-        canvasHeight
+        canvasHeight,
+        chromePolarity,
+        canvasStyle.showWindowTitle ?? false
       );
     }
 
-    // 6. Subtle 1px Inset Border + Translucent Top-Highlight Rim Light
-    if (canvasStyle.insetBorder) {
+    // 6. Surface-Polarized Hairline Border
+    if ((canvasStyle.insetBorder || activeFrame === 'minimal') && effectiveMode !== 'full-bleed') {
       targetCtx.save();
       roundedRectPath(targetCtx, frameRect.x, frameRect.y, frameRect.width, frameRect.height, scaledRadius);
-      const rimGrad = targetCtx.createLinearGradient(
-        frameRect.x,
-        frameRect.y,
-        frameRect.x,
-        frameRect.y + frameRect.height
-      );
-      rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
-      rimGrad.addColorStop(0.25, 'rgba(255, 255, 255, 0.14)');
-      rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
-      targetCtx.lineWidth = Math.max(1, canvasHeight / 720);
-      targetCtx.strokeStyle = rimGrad;
+      targetCtx.lineWidth =
+        activeFrame === 'minimal'
+          ? Math.max(1.25, (canvasHeight / 720) * 1.5)
+          : Math.max(1, canvasHeight / 720);
+      targetCtx.strokeStyle = surfaceMeta.borderColor;
       targetCtx.stroke();
       targetCtx.restore();
     }
@@ -678,10 +656,11 @@ export function renderFrame(
     }
   }
 
-  // 7. Webcam Layer (PiP, Split-Screen, Camera Focus, or Animated Screen-Only exit)
-  const activeWebcamSource = sources.segmentedWebcam ?? sources.webcamVideo;
-  if (activeWebcamSource && webcamConfig.enabled) {
-    const padPx = Math.max(16, Math.min(canvasWidth, canvasHeight) * 0.032);
+  // 7. Webcam Layer (Unified Canonical Solver for Floating, Split, Presenter, Vertical Stack, Camera Focus)
+  let renderedCameraBox: { x: number; y: number; width: number; height: number } | null = null;
+
+  if (activeWebcamSource) {
+    const padPx = getSafeMarginPx(canvasWidth, canvasHeight);
     if (focusMix > 0.15) {
       const boxW = canvasWidth - padPx * 2;
       const boxH = canvasHeight - padPx * 2;
@@ -694,53 +673,63 @@ export function renderFrame(
         padPx,
         boxW,
         boxH,
-        scaledRadius,
+        scaledRadius || (canvasHeight / 720) * 14,
         webcamConfig,
         canvasHeight,
-        false
+        false,
+        surfaceMeta.isLight
       );
       ctx.restore();
-    } else if (splitMix > 0.15 || activeLayout === 'split') {
-      const camRegion = isVertical
-        ? {
-            x: padPx,
-            y: canvasHeight * 0.65 + padPx * 0.5,
-            w: canvasWidth - padPx * 2,
-            h: canvasHeight * 0.35 - padPx * 1.5,
-          }
-        : {
-            x: canvasWidth * 0.65,
-            y: frameRect.y,
-            w: canvasWidth * 0.35 - padPx,
-            h: frameRect.height,
-          };
+      renderedCameraBox = { x: padPx, y: padPx, width: boxW, height: boxH };
+    } else if (splitCamRegion && splitMix > 0.15) {
+      const camRadius = Math.min(splitCamRegion.width, splitCamRegion.height) * ((webcamConfig.cornerRadius ?? 14) / 100);
       ctx.save();
       ctx.globalAlpha = Math.min(1, splitMix * 1.15);
       drawWebcamInBox(
         ctx,
         activeWebcamSource,
-        camRegion.x,
-        camRegion.y,
-        camRegion.w,
-        camRegion.h,
-        scaledRadius,
+        splitCamRegion.x,
+        splitCamRegion.y,
+        splitCamRegion.width,
+        splitCamRegion.height,
+        Math.max(scaledRadius, camRadius),
         webcamConfig,
         canvasHeight,
-        false
+        false,
+        surfaceMeta.isLight
       );
       ctx.restore();
+      renderedCameraBox = splitCamRegion;
     } else {
       const pipScale = Math.max(0, 1 - screenOnlyMix);
       if (pipScale > 0.05) {
-        drawWebcamLayer(
-          ctx,
-          activeWebcamSource,
+        const camBox = computeFloatingCameraBox(
           canvasWidth,
           canvasHeight,
           webcamConfig,
+          activePlacement,
           camera.scale,
           pipScale
         );
+        drawWebcamInBox(
+          ctx,
+          activeWebcamSource,
+          camBox.x,
+          camBox.y,
+          camBox.width,
+          camBox.height,
+          camBox.radius,
+          webcamConfig,
+          canvasHeight,
+          webcamConfig.bgMode === 'cutout',
+          surfaceMeta.isLight
+        );
+        renderedCameraBox = {
+          x: camBox.x,
+          y: camBox.y,
+          width: camBox.width,
+          height: camBox.height,
+        };
       }
     }
   }
@@ -755,14 +744,15 @@ export function renderFrame(
     project.keystrokeHudConfig ?? DEFAULT_KEYSTROKE_HUD_CONFIG
   );
 
-  // 9. Burned-In AI Captions
+  // 9. Burned-In AI Captions (avoids overlapping active camera box!)
   drawCaptions(
     ctx,
     canvasWidth,
     canvasHeight,
     sourceTimeMs,
     project.transcript,
-    project.captionConfig
+    project.captionConfig,
+    renderedCameraBox
   );
 
   // 10. Animated Title Cards (Intro / Chapter / Outro)
@@ -792,10 +782,7 @@ export function renderFrame(
   }
 
   // 12. Retention Overlays: Speaker Lower-Third, Active Chapter Pill & Progress Bar
-  const totalEditedMs = project.clips.reduce(
-    (acc, c) => acc + getClipDurationMs(c),
-    0
-  );
+  const totalEditedMs = project.clips.reduce((acc, c) => acc + getClipDurationMs(c), 0);
   drawLowerThird(ctx, canvasWidth, canvasHeight, timelineMs, project.lowerThird);
   drawActiveChapterBadge(ctx, canvasWidth, canvasHeight, timelineMs, project.chapters);
   drawRetentionProgressBar(
@@ -807,6 +794,11 @@ export function renderFrame(
     project.retentionBar,
     project.chapters
   );
+
+  // 13. Preview-only Safe Area Guides (never drawn in exports)
+  if (options?.showSafeAreaGuides) {
+    drawSafeAreaGuides(ctx, canvasWidth, canvasHeight, aspectRatio);
+  }
 
   return { camera, frameRect };
 }

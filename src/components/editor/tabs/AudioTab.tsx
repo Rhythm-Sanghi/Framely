@@ -4,6 +4,7 @@ import {
   Film,
   Mic,
   Music,
+  RotateCcw,
   Square,
   Trash2,
   Type,
@@ -14,6 +15,7 @@ import { VoiceoverRecorder } from '../../../engine/capture/voiceoverRecorder';
 import { probeVideoMetadata } from '../../../engine/capture/webmDurationFix';
 import { useProjectStore } from '../../../store/useProjectStore';
 import {
+  DEFAULT_AUDIO_CONFIG,
   DEFAULT_MUSIC_TRACK,
   type SynthMusicPreset,
 } from '../../../types/project';
@@ -109,7 +111,25 @@ export function AudioTab() {
   return (
     <div>
       {/* Broadcast Voice Mastering */}
-      <InspectorSection title="Broadcast Voice Mastering" noBorder>
+      <InspectorSection
+        title="Broadcast Voice Mastering"
+        noBorder
+        action={
+          <IconButton
+            variant="ghost"
+            size="sm"
+            data-testid="reset-audio-effects-btn"
+            aria-label="Reset audio effects"
+            title="Disable audio effects & restore 100% volume"
+            onClick={() => {
+              updateAudioConfig(DEFAULT_AUDIO_CONFIG);
+              addToast('Reset audio effects to defaults', 'info');
+            }}
+          >
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+        }
+      >
         <ToggleField
           label="Broadcast Voice EQ + Comp"
           checked={audioConfig.voiceEnhance}

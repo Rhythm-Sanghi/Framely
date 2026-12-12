@@ -1,11 +1,10 @@
+import { useDialogFocus } from '../ui/Overlay';
 import { useEffect, useRef, useState } from 'react';
 import {
   X,
   Download,
   CheckCircle2,
   Cpu,
-  Coffee,
-  Heart,
   Loader2,
   AlertTriangle,
   Film,
@@ -34,7 +33,7 @@ import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
 import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
-import { buildUpiPayUri, SUPPORT_CONFIG } from '../../config/support';
+import { PUBLISHING_EXPORT_PRESETS } from '../../engine/presets/exportPresets';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { LowStorageBanner } from '../common/LowStorageBanner';
 import { AdvancedSection } from '../editor/InspectorControls';
@@ -70,13 +69,44 @@ function formatMs(ms: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+async function seekPngFrame(video: HTMLVideoElement, sourceTimeMs: number): Promise<void> {
+  const sourceSec = sourceTimeMs / 1000;
+  const lastFrameSec = Number.isFinite(video.duration) && video.duration > 0.05
+    ? video.duration - 0.03
+    : sourceSec;
+  const targetSec = Math.max(0, Math.min(sourceSec, lastFrameSec));
+  const frameReady = () => !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+  if (Math.abs(video.currentTime - targetSec) <= 0.001 && frameReady()) return;
+
+  await new Promise<void>((resolve, reject) => {
+    const finish = (error?: Error) => {
+      clearTimeout(timeout);
+      video.removeEventListener('seeked', checkFrame);
+      video.removeEventListener('loadeddata', checkFrame);
+      video.removeEventListener('error', onError);
+      if (error) reject(error);
+      else resolve();
+    };
+    const checkFrame = () => {
+      if (frameReady() && Math.abs(video.currentTime - targetSec) <= 0.01) finish();
+    };
+    const onError = () => finish(new Error('Unable to decode the selected PNG frame.'));
+    const timeout = setTimeout(() => {
+      finish(new Error('The selected frame did not finish decoding. Try exporting it again.'));
+    }, 8000);
+    video.addEventListener('seeked', checkFrame);
+    video.addEventListener('loadeddata', checkFrame);
+    video.addEventListener('error', onError);
+    video.currentTime = targetSec;
+  });
+}
+
 export function ExportModal() {
   const isOpen = useProjectStore((s) => s.isExportModalOpen);
   const project = useProjectStore((s) => s.project);
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const setOpen = useProjectStore((s) => s.setExportModalOpen);
   const setThumbnailModalOpen = useProjectStore((s) => s.setThumbnailModalOpen);
-  const setSupportModalOpen = useProjectStore((s) => s.setSupportModalOpen);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
   const addToast = useProjectStore((s) => s.addToast);
 
@@ -85,6 +115,9 @@ export function ExportModal() {
   const [fps, setFps] = useState<ExportFps>(60);
   const [quality, setQuality] = useState<'draft' | 'standard' | 'high' | 'lossless'>('high');
   const [streamToDisk, setStreamToDisk] = useState(false);
+  const [selectedExportPresetId, setSelectedExportPresetId] = useState<string | null>(null);
+  const [applyPresetRecommendedCam, setApplyPresetRecommendedCam] = useState(false);
+  const applyPublishingPreset = useProjectStore((s) => s.applyPublishingPreset);
 
   const [gifWidth, setGifWidth] = useState<GifExportSettings['width']>(720);
   const [gifFps, setGifFps] = useState<GifExportSettings['fps']>(15);
@@ -106,7 +139,6 @@ export function ExportModal() {
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [results, setResults] = useState<CompletedDownload[]>([]);
-  const [supportDismissed, setSupportDismissed] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -135,20 +167,17 @@ export function ExportModal() {
     };
   }, [results]);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const handleClose = () => {
+    if (isExporting) abortRef.current?.abort();
+    setOpen(false);
+  };
+  useDialogFocus(isOpen, handleClose, dialogRef, closeRef);
+
   useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        if (isExporting) {
-          abortRef.current?.abort();
-        }
-        setOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, isExporting, setOpen]);
+    if (isOpen && !dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();
+  }, [isOpen, isExporting, results]);
 
   useEffect(() => {
     if (!isExporting) return;
@@ -162,6 +191,13 @@ export function ExportModal() {
 
   if (!isOpen || !project) return null;
 
+  const ratio = project.canvasStyle.aspectRatio;
+  const dimensions = getCanvasDimensions(ratio, project.media.width, project.media.height, resolution);
+  const outputSpec = format === 'gif'
+    ? `GIF · ${gifWidth}px wide · ${gifFps} fps`
+    : format === 'batch'
+    ? `Batch pack · ${resolution.toUpperCase()} video`
+    : `${format.toUpperCase()} · ${dimensions.width} × ${dimensions.height} · ${fps} fps`;
   const triggerDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
     a.href = url;
@@ -176,6 +212,21 @@ export function ExportModal() {
     const urls: string[] = [];
     let sv: HTMLVideoElement | null = null;
     let wv: HTMLVideoElement | null = null;
+    const loadImage = async (blobId: string | undefined) => {
+      if (!blobId) return null;
+      const record = await loadMediaBlob(blobId);
+      if (!record) return null;
+      const url = URL.createObjectURL(record.blob);
+      urls.push(url);
+      const image = new Image();
+      image.src = url;
+      try {
+        await image.decode();
+        return image;
+      } catch {
+        return null;
+      }
+    };
     try {
       const dims = getCanvasDimensions(
         targetProject.canvasStyle.aspectRatio,
@@ -183,7 +234,8 @@ export function ExportModal() {
         targetProject.media.height,
         resolution
       );
-      const screenRec = await loadMediaBlob(targetProject.media.screenBlobId);
+      const mapping = mapTimelineToSource(targetProject.clips, currentTimeMs);
+      const screenRec = await loadMediaBlob(mapping?.clip.sourceBlobId ?? targetProject.media.screenBlobId);
       if (!screenRec) throw new Error('Source media not found.');
       const screenUrl = URL.createObjectURL(screenRec.blob);
       urls.push(screenUrl);
@@ -198,23 +250,7 @@ export function ExportModal() {
         sv!.onerror = () => reject(new Error('Unable to decode video frame for PNG capture.'));
       });
 
-      const mapping = mapTimelineToSource(targetProject.clips, currentTimeMs);
-      if (mapping) {
-        const maxSec =
-          Number.isFinite(sv.duration) && sv.duration > 0.05
-            ? Math.max(0, sv.duration - 0.03)
-            : mapping.sourceTimeMs / 1000;
-        const rawSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, maxSec));
-        // Nudge 0s -> 5ms so Chromium always completes a frame decode before one-shot drawImage
-        const targetSec = rawSec < 0.005 && maxSec >= 0.005 ? 0.005 : rawSec;
-        if (Math.abs(sv.currentTime - targetSec) > 0.001) {
-          await new Promise<void>((r) => {
-            sv!.onseeked = () => r();
-            setTimeout(r, 400);
-            sv!.currentTime = targetSec;
-          });
-        }
-      }
+      if (mapping) await seekPngFrame(sv, mapping.sourceTimeMs);
 
       if (targetProject.media.webcamBlobId && targetProject.webcamConfig.enabled) {
         const camRec = await loadMediaBlob(targetProject.media.webcamBlobId);
@@ -230,41 +266,17 @@ export function ExportModal() {
             wv!.onloadeddata = () => r();
             wv!.onerror = () => r();
           });
-          if (mapping) {
-            const camMaxSec =
-              Number.isFinite(wv.duration) && wv.duration > 0.05
-                ? Math.max(0, wv.duration - 0.03)
-                : mapping.sourceTimeMs / 1000;
-            const rawCamSec = Math.max(0, Math.min(mapping.sourceTimeMs / 1000, camMaxSec));
-            const camTargetSec = rawCamSec < 0.005 && camMaxSec >= 0.005 ? 0.005 : rawCamSec;
-            if (Math.abs(wv.currentTime - camTargetSec) > 0.001) {
-              await new Promise<void>((r) => {
-                wv!.onseeked = () => r();
-                setTimeout(r, 400);
-                wv!.currentTime = camTargetSec;
-              });
-            }
-          }
+          if (mapping && !wv.error) await seekPngFrame(wv, mapping.sourceTimeMs);
         }
       }
 
-      let logoImg: HTMLImageElement | null = null;
-      if (targetProject.brandWatermark?.logoBlobId) {
-        const logoRec = await loadMediaBlob(targetProject.brandWatermark.logoBlobId);
-        if (logoRec) {
-          const logoUrl = URL.createObjectURL(logoRec.blob);
-          urls.push(logoUrl);
-          logoImg = new Image();
-          logoImg.src = logoUrl;
-          await new Promise<void>((r) => {
-            logoImg!.onload = () => r();
-            logoImg!.onerror = () => r();
-          });
-        }
-      }
+      const [logoImg, customBgImage] = await Promise.all([
+        loadImage(targetProject.brandWatermark?.logoBlobId),
+        loadImage(targetProject.canvasStyle.backgroundType === 'image' ? targetProject.canvasStyle.customImageId : undefined),
+      ]);
 
       const segCam =
-        wv && targetProject.webcamConfig.enabled && targetProject.webcamConfig.bgMode !== 'original'
+        wv && !wv.error && targetProject.webcamConfig.enabled && targetProject.webcamConfig.bgMode !== 'original'
           ? await processWebcamFrame(wv, targetProject.webcamConfig)
           : null;
 
@@ -280,9 +292,10 @@ export function ExportModal() {
         currentTimeMs,
         {
           screenVideo: sv,
-          webcamVideo: wv,
+          webcamVideo: wv?.error ? null : wv,
           segmentedWebcam: segCam,
           brandLogoImage: logoImg,
+          customBgImage,
         },
         dims.width,
         dims.height
@@ -405,7 +418,6 @@ export function ExportModal() {
                   canvasStyle: {
                     ...project.canvasStyle,
                     aspectRatio: '9:16',
-                    smartFollowCrop: true,
                   },
                 },
                 { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
@@ -533,45 +545,46 @@ export function ExportModal() {
     }
   };
 
-  const handleClose = () => {
-    if (isExporting) {
-      abortRef.current?.abort();
-    }
-    setOpen(false);
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
-        className="w-full max-w-lg max-h-[90vh] rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] flex flex-col overflow-hidden"
+        aria-describedby="export-output-summary"
+        className="w-full max-w-lg max-h-[calc(100dvh_-_1rem)] sm:max-h-[90dvh] rounded-t-[var(--radius-media)] sm:rounded-[var(--radius-media)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-[var(--text-accent)]" />
-            <h2 id="export-modal-title" className="text-sm font-medium text-[var(--text-primary)]">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3 shrink-0 bg-[var(--bg-chrome)]">
+          <div className="min-w-0">
+            <h2 id="export-modal-title" className="text-lg tracking-tight font-semibold text-[var(--text-primary)]">
               {results.length > 0
                 ? 'Export Complete'
                 : isExporting
                 ? 'Rendering Locally'
                 : 'Export Video'}
             </h2>
+            <p id="export-output-summary" className="mt-1.5 text-sm font-medium text-[var(--text-primary)] tabular-nums">
+              Output {ratio === 'auto' ? 'at source ratio' : ratio} <span aria-hidden="true">·</span> {outputSpec}
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
+              Source {project.media.width} × {project.media.height}
+            </p>
           </div>
           <button
             type="button"
+            ref={closeRef}
             onClick={handleClose}
             aria-label="Close export modal"
-            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="size-10 inline-grid place-items-center shrink-0 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-5 overflow-y-auto">
+        <div className="min-h-0 p-4 sm:p-5 space-y-5 overflow-y-auto overscroll-contain">
           {!isExporting && results.length === 0 && (
             <>
               <LowStorageBanner active={isOpen} />
@@ -667,6 +680,7 @@ export function ExportModal() {
                     </button>
                   </div>
                 )}
+
 
               {/* Format Switcher */}
               <div
@@ -876,16 +890,16 @@ export function ExportModal() {
               {format === 'gif' && (
                 <div className="space-y-3 text-xs">
                   <div className="space-y-1.5">
-                    <label className="text-zinc-400 block">GIF Width</label>
+                    <label className="text-[var(--text-secondary)] block">GIF Width</label>
                     <div className="grid grid-cols-3 gap-2">
                       {([480, 720, 1080] as const).map((w) => (
                         <button
                           key={w}
                           onClick={() => setGifWidth(w)}
-                          className={`py-2 rounded-xl border font-medium cursor-pointer ${
+                          className={`py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
                             gifWidth === w
-                              ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                              ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           }`}
                         >
                           {w}px
@@ -895,16 +909,16 @@ export function ExportModal() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-zinc-400 block">GIF Frame Rate</label>
+                    <label className="text-[var(--text-secondary)] block">GIF Frame Rate</label>
                     <div className="grid grid-cols-3 gap-2">
                       {([10, 15, 24] as const).map((f) => (
                         <button
                           key={f}
                           onClick={() => setGifFps(f)}
-                          className={`py-2 rounded-xl border font-medium cursor-pointer ${
+                          className={`py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
                             gifFps === f
-                              ? 'bg-indigo-500/20 border-indigo-500 text-indigo-200'
-                              : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                              ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                           }`}
                         >
                           {f} fps
@@ -913,13 +927,13 @@ export function ExportModal() {
                     </div>
                   </div>
 
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer">
-                    <span className="text-zinc-300">Infinite Loop</span>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                    <span className="text-[var(--text-primary)]">Infinite Loop</span>
                     <input
                       type="checkbox"
                       checked={gifLoop}
                       onChange={(e) => setGifLoop(e.target.checked)}
-                      className="accent-indigo-500 w-4 h-4"
+                      className="accent-[var(--action-primary)] w-4 h-4"
                     />
                   </label>
                 </div>
@@ -927,89 +941,121 @@ export function ExportModal() {
 
               {format === 'batch' && (
                 <div className="space-y-2 text-xs">
-                  <p className="text-zinc-400">
+                  <p className="text-[var(--text-secondary)]">
                     One-click sequential export across all launch channels:
                   </p>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer">
-                    <span className="text-zinc-200">16:9 1080p60 MP4 (YouTube / Web)</span>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                    <span className="text-[var(--text-primary)]">16:9 1080p60 MP4 (YouTube / Web)</span>
                     <input
                       type="checkbox"
                       checked={batchInclude169}
                       onChange={(e) => setBatchInclude169(e.target.checked)}
-                      className="accent-indigo-500 w-4 h-4"
+                      className="accent-[var(--action-primary)] w-4 h-4"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer">
-                    <span className="text-zinc-200">9:16 Vertical 1080p60 MP4 (Reels / Shorts)</span>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                    <span className="text-[var(--text-primary)]">9:16 Vertical 1080p60 MP4 (Reels / Shorts)</span>
                     <input
                       type="checkbox"
                       checked={batchInclude916}
                       onChange={(e) => setBatchInclude916(e.target.checked)}
-                      className="accent-indigo-500 w-4 h-4"
+                      className="accent-[var(--action-primary)] w-4 h-4"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer">
-                    <span className="text-zinc-200">720px 15fps Loop GIF (README / Docs)</span>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                    <span className="text-[var(--text-primary)]">720px 15fps Loop GIF (README / Docs)</span>
                     <input
                       type="checkbox"
                       checked={batchIncludeGif}
                       onChange={(e) => setBatchIncludeGif(e.target.checked)}
-                      className="accent-indigo-500 w-4 h-4"
+                      className="accent-[var(--action-primary)] w-4 h-4"
                     />
                   </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 cursor-pointer">
-                    <span className="text-zinc-200">High-Res Cover PNG Thumbnail</span>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                    <span className="text-[var(--text-primary)]">High-Res Cover PNG Thumbnail</span>
                     <input
                       type="checkbox"
                       checked={batchIncludePng}
                       onChange={(e) => setBatchIncludePng(e.target.checked)}
-                      className="accent-indigo-500 w-4 h-4"
+                      className="accent-[var(--action-primary)] w-4 h-4"
                     />
                   </label>
                 </div>
               )}
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleStartExport()}
-                  className="flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer"
-                >
-                  {format === 'batch'
-                    ? 'Run Batch Export Pack'
-                    : format === 'gif'
-                    ? 'Export Animated GIF'
-                    : format === 'webm'
-                    ? 'Export WebM Video'
-                    : 'Export MP4 Video'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCaptureThumbnailPng()}
-                  disabled={isCapturingPng}
-                  className="px-3.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  title="Capture current styled frame as high-res PNG"
-                >
-                  {isCapturingPng ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-                  )}
-                  PNG Frame
-                </button>
-                <button
-                  type="button"
-                  data-testid="open-thumbnail-studio-btn"
-                  onClick={() => {
-                    setOpen(false);
-                    setThumbnailModalOpen(true);
-                  }}
-                  className="px-3.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-                  title="Open interactive cover thumbnail designer"
-                >
-                  <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-                  Design Cover
-                </button>
+              {/* Publishing Destination Presets (Format + Export Settings, Explicit Disclosure) */}
+              <div className="space-y-2">
+                <div className="pt-3 border-t border-[var(--border-subtle)]">
+                  <p className="text-sm text-[var(--text-primary)] font-medium">
+                    Publishing Presets
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Publishing export presets">
+                  {PUBLISHING_EXPORT_PRESETS.map((preset) => {
+                    const active = selectedExportPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`export-preset-${preset.id}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedExportPresetId(preset.id);
+                          setFormat(preset.format);
+                          setResolution(preset.resolution);
+                          setFps(preset.fps);
+                          if (preset.gifFps) setGifFps(preset.gifFps);
+                          setQuality(preset.quality);
+                          applyPublishingPreset(
+                            preset.id,
+                            Boolean(preset.recommendedComposition && applyPresetRecommendedCam)
+                          );
+                        }}
+                        className={`p-2 rounded-[var(--radius-sm)] border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <div className="text-xs font-medium text-[var(--text-primary)] leading-snug">
+                          {preset.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                          {preset.destination}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedExportPresetId && (() => {
+                  const activePreset = PUBLISHING_EXPORT_PRESETS.find((p) => p.id === selectedExportPresetId);
+                  if (!activePreset) return null;
+                  return (
+                    <div
+                      data-testid="export-preset-disclosure"
+                      className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-1.5"
+                    >
+                      <p>{activePreset.disclosure}</p>
+                      {activePreset.recommendedComposition && project.media.webcamBlobId && (
+                        <label className="inline-flex items-center gap-2 text-[11px] text-[var(--text-primary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={applyPresetRecommendedCam}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setApplyPresetRecommendedCam(checked);
+                              if (checked) {
+                                applyPublishingPreset(activePreset.id, true);
+                              }
+                            }}
+                            className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
+                          />
+                          <span>Apply recommended 9:16 Vertical Stack camera layout</span>
+                        </label>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </>
           )}
@@ -1017,14 +1063,14 @@ export function ExportModal() {
           {isExporting && (
             <div className="space-y-4 py-2" role="status" aria-live="polite">
               {batchStatus && (
-                <div className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs font-medium text-indigo-200">
+                <div className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)]/15 border border-[var(--action-primary)]/30 text-xs font-medium text-[var(--text-accent)]">
                   {batchStatus}
                 </div>
               )}
 
               <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-2 text-zinc-200 font-medium capitalize">
-                  <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                <span className="flex items-center gap-2 text-[var(--text-primary)] font-medium capitalize">
+                  <Loader2 className="w-4 h-4 motion-safe:animate-spin text-[var(--text-accent)]" />
                   {progress?.phase === 'encoding'
                     ? 'Rendering & Encoding Frames...'
                     : progress?.phase === 'audio'
@@ -1033,9 +1079,9 @@ export function ExportModal() {
                     ? 'Muxing Container...'
                     : 'Preparing Media...'}
                 </span>
-                <span className="font-mono text-indigo-300 font-semibold flex items-center gap-2">
+                <span className="font-mono text-[var(--text-accent)] font-semibold flex items-center gap-2">
                   {progress?.speedMultiplier && progress.speedMultiplier > 0 && (
-                    <span className="text-[11px] text-emerald-300 font-normal">
+                    <span className="text-[11px] text-[var(--status-success-text)] font-normal">
                       {progress.speedMultiplier.toFixed(1)}x realtime
                     </span>
                   )}
@@ -1043,25 +1089,25 @@ export function ExportModal() {
                 </span>
               </div>
 
-              <div className="h-2.5 rounded-full bg-zinc-900 border border-zinc-800 overflow-hidden">
+              <div className="h-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
                 <div
-                  className="h-full bg-[#596FC9] transition-all duration-150"
+                  className="h-full bg-[var(--action-primary)] transition-all duration-150"
                   style={{ width: `${progress?.percent ?? 0}%` }}
                 />
               </div>
 
               {progress && (
-                <div className="grid grid-cols-3 gap-2 text-xs font-mono text-zinc-400">
-                  <div className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800">
-                    <span className="block text-[10px] text-zinc-500 uppercase">Frames</span>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono text-[var(--text-secondary)]">
+                  <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                    <span className="block text-[10px] text-[var(--text-muted)] uppercase">Frames</span>
                     {progress.currentFrame} / {progress.totalFrames}
                   </div>
-                  <div className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800">
-                    <span className="block text-[10px] text-zinc-500 uppercase">Elapsed</span>
+                  <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                    <span className="block text-[10px] text-[var(--text-muted)] uppercase">Elapsed</span>
                     {formatMs(progress.elapsedMs)}
                   </div>
-                  <div className="px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800">
-                    <span className="block text-[10px] text-zinc-500 uppercase">ETA</span>
+                  <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                    <span className="block text-[10px] text-[var(--text-muted)] uppercase">ETA</span>
                     {formatMs(progress.etaMs)}
                   </div>
                 </div>
@@ -1069,7 +1115,7 @@ export function ExportModal() {
 
               <button
                 onClick={() => abortRef.current?.abort()}
-                className="w-full py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-300 cursor-pointer"
+                className="w-full py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
               >
                 Cancel Export
               </button>
@@ -1082,7 +1128,7 @@ export function ExportModal() {
                 {results.map((item) => (
                   <div
                     key={item.filename}
-                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--status-success)]/10 border border-[var(--status-success)]/35 flex items-center gap-3"
+                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-chrome)] border border-[var(--border-subtle)] flex items-center gap-3"
                   >
                     <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)] shrink-0" />
                     <div className="min-w-0 flex-1">
@@ -1103,7 +1149,7 @@ export function ExportModal() {
                     {item.url && (
                       <button
                         onClick={() => triggerDownload(item.url!, item.filename)}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 text-[11px] font-medium cursor-pointer"
+                        className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                       >
                         Save
                       </button>
@@ -1126,67 +1172,60 @@ export function ExportModal() {
                 )}
                 <button
                   onClick={() => setResults([])}
-                  className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs text-zinc-300 cursor-pointer"
+                  className="px-4 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer"
                 >
                   New Export
                 </button>
               </div>
 
-              {!supportDismissed && (
-                <div
-                  data-testid="export-support-card"
-                  className="relative p-4 rounded-xl bg-zinc-900/90 border border-zinc-800 space-y-3"
-                >
-                  <button
-                    onClick={() => setSupportDismissed(true)}
-                    className="absolute top-2.5 right-2.5 p-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                    aria-label="Dismiss support card"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                  <p className="text-xs text-zinc-300 leading-relaxed pr-5">
-                    {SUPPORT_CONFIG.headline}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href={SUPPORT_CONFIG.buyMeACoffeeUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-xs font-medium transition-colors"
-                    >
-                      <Coffee className="w-3.5 h-3.5" />
-                      Buy Me a Coffee
-                    </a>
-                    <a
-                      href={buildUpiPayUri()}
-                      onClick={() => {
-                        if (navigator.clipboard?.writeText) {
-                          void navigator.clipboard.writeText(SUPPORT_CONFIG.upiId).catch(() => {});
-                        }
-                        addToast(
-                          `UPI ID ${SUPPORT_CONFIG.upiId} copied — open Support for QR code on desktop.`,
-                          'info'
-                        );
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-medium transition-colors"
-                    >
-                      <Heart className="w-3.5 h-3.5" />
-                      UPI / Chai ({SUPPORT_CONFIG.upiId})
-                    </a>
-                    <button
-                      type="button"
-                      data-testid="export-open-support-modal"
-                      onClick={() => setSupportModalOpen(true)}
-                      className="text-[11px] text-zinc-400 hover:text-zinc-200 underline underline-offset-4 px-1 py-1 cursor-pointer"
-                    >
-                      Show UPI QR
-                    </button>
-                  </div>
-                </div>
-              )}
+
             </div>
           )}
         </div>
+        {!isExporting && results.length === 0 && (
+          <div className="shrink-0 grid grid-cols-2 gap-2 border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] p-3 sm:flex sm:p-4">
+            <button
+              type="button"
+              onClick={() => void handleStartExport()}
+              className="col-span-2 min-h-11 px-3 sm:flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              {format === 'batch'
+                ? 'Run Batch Export Pack'
+                : format === 'gif'
+                ? 'Export Animated GIF'
+                : format === 'webm'
+                ? 'Export WebM Video'
+                : 'Export MP4 Video'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCaptureThumbnailPng()}
+              disabled={isCapturingPng}
+              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              title="Capture current styled frame as high-res PNG"
+            >
+              {isCapturingPng ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+              )}
+              PNG Frame
+            </button>
+            <button
+              type="button"
+              data-testid="open-thumbnail-studio-btn"
+              onClick={() => {
+                setOpen(false);
+                setThumbnailModalOpen(true);
+              }}
+              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+              title="Open interactive cover thumbnail designer"
+            >
+              <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+              Design Cover
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

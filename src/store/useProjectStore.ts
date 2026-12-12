@@ -1,11 +1,30 @@
 import { create } from 'zustand';
 import { temporal } from 'zundo';
+import {
+  isPresetOriginLayoutSegment,
+  resolveAspectCameraPlacement,
+  resolveCompositionLayoutForAspect,
+} from '../engine/compositor/cameraLayout';
 import { getClipDurationMs } from '../engine/compositor/timelineMath';
 import {
+  applyLookRecipe,
+  findLookRecipe,
+  isAppearanceCustomizedFromLook,
+  removeLookFromProject,
+  resetVisualAppearance as resetProjectVisualAppearance,
+  restorePreviousAppearance as restoreProjectPreviousAppearance,
+} from '../engine/presets/lookRecipes';
+import { PUBLISHING_EXPORT_PRESETS } from '../engine/presets/exportPresets';
+import {
+  clampWebcamSize,
+  createPlacementFromWebcam,
+  DEFAULT_CAPTION_CONFIG,
   DEFAULT_LOWER_THIRD,
   DEFAULT_RETENTION_BAR,
+  DEFAULT_WEBCAM_CONFIG,
   ensureProjectDefaults,
   type AnnotationSegment,
+  type AspectCameraPlacement,
   type AudioConfig,
   type BrandWatermarkConfig,
   type CanvasStyle,
@@ -13,6 +32,7 @@ import {
   type ChapterMarker,
   type Clip,
   type ClipTransition,
+  type CompositionLayoutMode,
   type InspectorTab,
   type LayoutSegment,
   type LowerThirdConfig,
@@ -34,7 +54,7 @@ import {
   type KeystrokeHudConfig,
   type TelemetryTrack,
 } from '../types/telemetry';
-import { saveProject } from '../db/database';
+import { discardDemoMedia, keepDemoMediaAndProject, saveProject } from '../db/database';
 
 export type AppView = 'landing' | 'recording-setup' | 'recording' | 'editor';
 
@@ -71,14 +91,18 @@ interface UIAndPlaybackState {
   isWalkthroughOpen: boolean;
   previewQuality: 'auto' | '720p' | '480p';
   isCroppingSource: boolean;
+  previewLookId: string | null;
+  showSafeAreaGuides: boolean;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt: number | null;
+  isDemo: boolean;
   toasts: ToastMessage[];
 }
 
 interface ProjectActions {
   setView: (view: AppView) => void;
-  setProject: (project: Project | null) => void;
+  setProject: (project: Project | null, options?: { demo?: boolean }) => void;
+  keepDemo: () => Promise<boolean>;
   replaceProjectAtomic: (nextProject: Project) => void;
   flushPendingSave: () => Promise<boolean>;
   updateTitle: (title: string) => void;
@@ -90,6 +114,20 @@ interface ProjectActions {
   updateCaptionConfig: (partial: Partial<CaptionConfig>) => void;
   updateMusicTrack: (partial: Partial<MusicTrackConfig>) => void;
   updateBrandWatermark: (partial: Partial<BrandWatermarkConfig>) => void;
+
+  // Non-destructive Creative Composition & Reversible Look actions
+  setPreviewLookId: (lookId: string | null) => void;
+  setShowSafeAreaGuides: (show: boolean) => void;
+  applyLook: (lookId: string) => void;
+  removeLook: () => void;
+  restorePreviousAppearance: () => void;
+  resetVisualAppearance: () => void;
+  setCompositionLayout: (mode: CompositionLayoutMode) => void;
+  resetCameraPosition: () => void;
+  resetCameraAppearance: () => void;
+  recoverLegacyLayouts: (mode?: 'preset-only' | 'all') => void;
+  resetCaptionStyling: () => void;
+  applyPublishingPreset: (presetId: string, includeRecommendedComposition?: boolean) => void;
 
   // Playback & UI
   setCurrentTimeMs: (ms: number) => void;
@@ -216,7 +254,7 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 }
 
 function schedulePersist(project: Project | null) {
-  if (!project) return;
+  if (!project || useProjectStore.getState().isDemo) return;
   persistSeq += 1;
   lastScheduledProject = project;
   pendingProjectToSave = project;
@@ -336,13 +374,25 @@ export const useProjectStore = create<ProjectStore>()(
       isWalkthroughOpen: false,
       previewQuality: 'auto',
       isCroppingSource: false,
+      previewLookId: null,
+      showSafeAreaGuides: false,
       saveStatus: 'saved',
       lastSavedAt: null,
+      isDemo: false,
       toasts: [],
 
-      setView: (view) => set({ view }),
+      setView: (view) => {
+        if (view !== 'editor' && get().isDemo) {
+          if (get().saveStatus === 'saving') return;
+          get().setProject(null);
+        }
+        set({ view });
+      },
 
-      setProject: (rawProject) => {
+      setProject: (rawProject, options) => {
+        const wasDemo = get().isDemo;
+        const isDemo = Boolean(rawProject && options?.demo);
+        if (wasDemo && !isDemo) discardDemoMedia();
         const project = rawProject ? ensureProjectDefaults(rawProject) : null;
         if (saveDebounceTimer) {
           clearTimeout(saveDebounceTimer);
@@ -354,6 +404,8 @@ export const useProjectStore = create<ProjectStore>()(
         suppressAutoPersistProject = project;
         set({
           project,
+          isDemo,
+          ...(isDemo ? { activeInspectorTab: 'background' as const } : {}),
           currentTimeMs: 0,
           isPlaying: false,
           selectedClipId: project?.clips[0]?.id ?? null,
@@ -364,11 +416,31 @@ export const useProjectStore = create<ProjectStore>()(
           detectedSilences: [],
           waveformPeaks: [],
           isCroppingSource: false,
-          saveStatus: 'saved',
+          previewLookId: null,
+          saveStatus: isDemo ? 'idle' : 'saved',
         });
+        if (wasDemo || isDemo) useProjectStore.temporal.getState().clear();
+      },
+
+      keepDemo: async () => {
+        const { project, isDemo, saveStatus } = get();
+        if (!isDemo || !project || saveStatus === 'saving') return false;
+        set({ saveStatus: 'saving' });
+        try {
+          await keepDemoMediaAndProject(project);
+          lastPersistedProject = project;
+          set({ isDemo: false, saveStatus: 'saved', lastSavedAt: Date.now() });
+          if (get().project !== project) schedulePersist(get().project);
+          return true;
+        } catch {
+          set({ saveStatus: 'idle' });
+          get().addToast('Could not keep a copy. Your demo is still open.', 'error');
+          return false;
+        }
       },
 
       flushPendingSave: async () => {
+        if (get().isDemo) return true;
         if (saveDebounceTimer) {
           clearTimeout(saveDebounceTimer);
           saveDebounceTimer = null;
@@ -417,9 +489,74 @@ export const useProjectStore = create<ProjectStore>()(
       updateCanvasStyle: (partial) =>
         set((state) => {
           if (!state.project) return state;
+          const prevCanvas = state.project.canvasStyle;
+          const prevAspect = prevCanvas.aspectRatio;
+          const nextAspect = partial.aspectRatio ?? prevAspect;
+          const aspectChanged = nextAspect !== prevAspect;
+
+          let nextWebcam = state.project.webcamConfig;
+          const nextCompByAspect = { ...(prevCanvas.compositionByAspect ?? {}), ...(partial.compositionByAspect ?? {}) };
+
+          if (aspectChanged) {
+            const currentPlacement = resolveAspectCameraPlacement(state.project);
+            const placements = {
+              ...(nextWebcam.aspectPlacements ?? {}),
+              [prevAspect]: currentPlacement,
+            };
+            const restoredPlacement: AspectCameraPlacement =
+              placements[nextAspect] ?? {
+                ...currentPlacement,
+              };
+            placements[nextAspect] = restoredPlacement;
+
+            nextWebcam = {
+              ...nextWebcam,
+              enabled: restoredPlacement.visible,
+              corner: restoredPlacement.corner,
+              customX: restoredPlacement.customX,
+              customY: restoredPlacement.customY,
+              sizePercent: restoredPlacement.sizePercent,
+              shape: restoredPlacement.shape,
+              aspectPlacements: placements,
+            };
+
+            const prevComp = resolveCompositionLayoutForAspect(state.project, prevAspect);
+            if (!nextCompByAspect[prevAspect]) {
+              nextCompByAspect[prevAspect] = prevComp;
+            }
+          }
+
+          const nextCompositionLayout = aspectChanged
+            ? partial.compositionLayout ?? nextCompByAspect[nextAspect] ?? 'floating'
+            : partial.compositionLayout ?? prevCanvas.compositionLayout ?? 'floating';
+
+          if (partial.compositionLayout) {
+            nextCompByAspect[nextAspect] = partial.compositionLayout;
+          }
+
+          const nextCanvas: CanvasStyle = {
+            ...prevCanvas,
+            ...partial,
+            compositionLayout: nextCompositionLayout,
+            compositionByAspect: nextCompByAspect,
+          };
+
+          let nextAppliedLook = state.project.appliedLook ?? null;
+          if (nextAppliedLook) {
+            const recipe = findLookRecipe(nextAppliedLook.lookId);
+            if (recipe) {
+              nextAppliedLook = {
+                ...nextAppliedLook,
+                customized: isAppearanceCustomizedFromLook(nextCanvas, recipe),
+              };
+            }
+          }
+
           const updated: Project = {
             ...state.project,
-            canvasStyle: { ...state.project.canvasStyle, ...partial },
+            canvasStyle: nextCanvas,
+            webcamConfig: nextWebcam,
+            appliedLook: nextAppliedLook,
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -429,14 +566,188 @@ export const useProjectStore = create<ProjectStore>()(
       updateWebcamConfig: (partial) =>
         set((state) => {
           if (!state.project) return state;
+          const activeAspect = state.project.canvasStyle.aspectRatio;
+          const prevWc = state.project.webcamConfig;
+          const merged: WebcamConfig = {
+            ...prevWc,
+            ...partial,
+            sizePercent: clampWebcamSize(partial.sizePercent ?? prevWc.sizePercent),
+            cropZoom: Math.max(1, Math.min(1.6, partial.cropZoom ?? prevWc.cropZoom ?? 1)),
+            cropOffsetY: Math.max(-0.25, Math.min(0.25, partial.cropOffsetY ?? prevWc.cropOffsetY ?? 0)),
+          };
+          const placement = createPlacementFromWebcam(merged);
+          merged.aspectPlacements = {
+            ...(prevWc.aspectPlacements ?? {}),
+            ...(partial.aspectPlacements ?? {}),
+            [activeAspect]: placement,
+          };
+
           const updated: Project = {
             ...state.project,
-            webcamConfig: { ...state.project.webcamConfig, ...partial },
+            webcamConfig: merged,
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
           return { project: updated };
         }),
+
+      setPreviewLookId: (previewLookId) => set({ previewLookId }),
+      setShowSafeAreaGuides: (showSafeAreaGuides) => set({ showSafeAreaGuides }),
+
+      applyLook: (lookId) =>
+        set((state) => {
+          if (!state.project) return { previewLookId: null };
+          const recipe = findLookRecipe(lookId);
+          if (!recipe) return { previewLookId: null };
+          const updated = applyLookRecipe(state.project, recipe);
+          schedulePersist(updated);
+          return { project: updated, previewLookId: null };
+        }),
+
+      removeLook: () =>
+        set((state) => {
+          if (!state.project) return { previewLookId: null };
+          const updated = removeLookFromProject(state.project);
+          schedulePersist(updated);
+          return { project: updated, previewLookId: null };
+        }),
+
+      restorePreviousAppearance: () =>
+        set((state) => {
+          if (!state.project) return { previewLookId: null };
+          const updated = restoreProjectPreviousAppearance(state.project);
+          schedulePersist(updated);
+          return { project: updated, previewLookId: null };
+        }),
+
+      resetVisualAppearance: () =>
+        set((state) => {
+          if (!state.project) return { previewLookId: null };
+          const updated = resetProjectVisualAppearance(state.project);
+          schedulePersist(updated);
+          return { project: updated, previewLookId: null };
+        }),
+
+      setCompositionLayout: (mode) =>
+        set((state) => {
+          if (!state.project) return state;
+          const activeAspect = state.project.canvasStyle.aspectRatio;
+          const updated: Project = {
+            ...state.project,
+            canvasStyle: {
+              ...state.project.canvasStyle,
+              compositionLayout: mode,
+              compositionByAspect: {
+                ...(state.project.canvasStyle.compositionByAspect ?? {}),
+                [activeAspect]: mode,
+              },
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      resetCameraPosition: () =>
+        set((state) => {
+          if (!state.project) return state;
+          const activeAspect = state.project.canvasStyle.aspectRatio;
+          const prevWc = state.project.webcamConfig;
+          const nextWc: WebcamConfig = {
+            ...prevWc,
+            corner: DEFAULT_WEBCAM_CONFIG.corner,
+            customX: DEFAULT_WEBCAM_CONFIG.customX,
+            customY: DEFAULT_WEBCAM_CONFIG.customY,
+            sizePercent: DEFAULT_WEBCAM_CONFIG.sizePercent,
+          };
+          nextWc.aspectPlacements = {
+            ...(prevWc.aspectPlacements ?? {}),
+            [activeAspect]: createPlacementFromWebcam(nextWc),
+          };
+          const updated: Project = {
+            ...state.project,
+            webcamConfig: nextWc,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      resetCameraAppearance: () =>
+        set((state) => {
+          if (!state.project) return state;
+          const prevWc = state.project.webcamConfig;
+          const activeAspect = state.project.canvasStyle.aspectRatio;
+          const nextWc: WebcamConfig = {
+            ...prevWc,
+            shape: DEFAULT_WEBCAM_CONFIG.shape,
+            cornerRadius: DEFAULT_WEBCAM_CONFIG.cornerRadius,
+            borderWidth: DEFAULT_WEBCAM_CONFIG.borderWidth,
+            borderColor: DEFAULT_WEBCAM_CONFIG.borderColor,
+            shadowEnabled: DEFAULT_WEBCAM_CONFIG.shadowEnabled,
+            mirrored: DEFAULT_WEBCAM_CONFIG.mirrored,
+            autoShrinkOnZoom: DEFAULT_WEBCAM_CONFIG.autoShrinkOnZoom,
+            cropZoom: DEFAULT_WEBCAM_CONFIG.cropZoom,
+            cropOffsetY: DEFAULT_WEBCAM_CONFIG.cropOffsetY,
+            bgMode: DEFAULT_WEBCAM_CONFIG.bgMode,
+            bgBlurStrength: DEFAULT_WEBCAM_CONFIG.bgBlurStrength,
+            bgBackdropColor: DEFAULT_WEBCAM_CONFIG.bgBackdropColor,
+          };
+          nextWc.aspectPlacements = {
+            ...(prevWc.aspectPlacements ?? {}),
+            [activeAspect]: createPlacementFromWebcam(nextWc),
+          };
+          const updated: Project = {
+            ...state.project,
+            webcamConfig: nextWc,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      recoverLegacyLayouts: (mode = 'preset-only') =>
+        set((state) => {
+          if (!state.project) return state;
+          const nextSegments =
+            mode === 'all'
+              ? []
+              : (state.project.layoutSegments ?? []).filter((s) => !isPresetOriginLayoutSegment(s));
+          const updated: Project = {
+            ...state.project,
+            layoutSegments: nextSegments,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated, selectedLayoutId: null };
+        }),
+
+      resetCaptionStyling: () =>
+        set((state) => {
+          if (!state.project) return state;
+          const prevEnabled = state.project.captionConfig?.enabled ?? DEFAULT_CAPTION_CONFIG.enabled;
+          const updated: Project = {
+            ...state.project,
+            captionConfig: {
+              ...DEFAULT_CAPTION_CONFIG,
+              enabled: prevEnabled,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      applyPublishingPreset: (presetId, includeRecommendedComposition = false) => {
+        const preset = PUBLISHING_EXPORT_PRESETS.find((p) => p.id === presetId);
+        if (!preset) return;
+        get().updateCanvasStyle({
+          aspectRatio: preset.aspectRatio,
+          ...(includeRecommendedComposition && preset.recommendedComposition
+            ? { compositionLayout: preset.recommendedComposition }
+            : {}),
+        });
+      },
 
       updateAudioConfig: (partial) =>
         set((state) => {
@@ -601,12 +912,12 @@ export const useProjectStore = create<ProjectStore>()(
               }
             : { selectedCanvasItem: null }
         ),
-      setActiveInspectorTab: (activeInspectorTab) => set({ activeInspectorTab }),
+      setActiveInspectorTab: (activeInspectorTab) => set({ activeInspectorTab, previewLookId: null }),
       setTimelineZoom: (timelineZoom) =>
         set({ timelineZoom: Math.max(20, Math.min(360, timelineZoom)) }),
       setDetectedSilences: (detectedSilences) => set({ detectedSilences }),
       setWaveformPeaks: (waveformPeaks) => set({ waveformPeaks }),
-      setExportModalOpen: (isExportModalOpen) => set({ isExportModalOpen }),
+      setExportModalOpen: (isExportModalOpen) => set({ isExportModalOpen, previewLookId: null }),
       setShortcutsModalOpen: (isShortcutsModalOpen) => set({ isShortcutsModalOpen }),
       setExtensionModalOpen: (isExtensionModalOpen) => set({ isExtensionModalOpen }),
       setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),

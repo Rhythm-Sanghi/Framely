@@ -239,7 +239,25 @@ export function BrandTab() {
       </InspectorSection>
 
       {/* Corner Watermark */}
-      <InspectorSection title="Corner Brand Logo">
+      <InspectorSection
+        title="Corner Brand Logo"
+        action={
+          watermark.logoBlobId || watermark.enabled ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="remove-brand-logo-btn"
+              onClick={() => {
+                updateBrandWatermark({ ...DEFAULT_BRAND_WATERMARK, enabled: false, logoBlobId: undefined });
+                addToast('Removed brand watermark', 'info');
+              }}
+              title="Remove brand watermark logo"
+            >
+              Remove Logo
+            </Button>
+          ) : undefined
+        }
+      >
         <ToggleField
           label="Show Brand Logo"
           checked={watermark.enabled}

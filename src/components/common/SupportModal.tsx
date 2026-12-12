@@ -1,188 +1,121 @@
-import { useState } from 'react';
-import {
-  Check,
-  Coffee,
-  Copy,
-  ExternalLink,
-  Heart,
-  QrCode,
-  ShieldCheck,
-  Smartphone,
-} from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Check, ChevronDown, Copy, ExternalLink, Smartphone } from 'lucide-react';
 import { buildUpiPayUri, SUPPORT_CONFIG } from '../../config/support';
 import { useProjectStore } from '../../store/useProjectStore';
-import { Dialog } from '../ui';
+import { Button, Dialog } from '../ui';
 
-export function SupportModal() {
-  const open = useProjectStore((s) => s.isSupportModalOpen);
-  const setOpen = useProjectStore((s) => s.setSupportModalOpen);
-  const addToast = useProjectStore((s) => s.addToast);
+const actionLinkClass =
+  'inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] motion-safe:transition-colors';
 
-  const [copiedUpi, setCopiedUpi] = useState(false);
-  const [upiAppClicked, setUpiAppClicked] = useState(false);
+function SupportOptions() {
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const [qrOpen, setQrOpen] = useState(false);
+  const manualIdRef = useRef<HTMLInputElement>(null);
+  const qrId = useId();
 
-  const upiUri = buildUpiPayUri();
+  useEffect(() => {
+    if (copyStatus === 'manual') {
+      manualIdRef.current?.focus();
+      manualIdRef.current?.select();
+    }
+    if (copyStatus === 'copied') {
+      const timer = window.setTimeout(() => setCopyStatus('idle'), 2500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [copyStatus]);
 
-  const handleCopyUpi = async () => {
+  const copyUpiId = async () => {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(SUPPORT_CONFIG.upiId);
-      } else {
-        throw new Error('Clipboard API unavailable');
-      }
-      setCopiedUpi(true);
-      addToast(`Copied UPI ID: ${SUPPORT_CONFIG.upiId}`, 'success');
-      window.setTimeout(() => setCopiedUpi(false), 3000);
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(SUPPORT_CONFIG.upiId);
+      setCopyStatus('copied');
     } catch {
-      addToast(`Copy failed — manual UPI ID: ${SUPPORT_CONFIG.upiId}`, 'info');
+      if (manualIdRef.current) {
+        manualIdRef.current.focus();
+        manualIdRef.current.select();
+      }
+      setCopyStatus('manual');
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onClose={() => {
-        setUpiAppClicked(false);
-        setOpen(false);
-      }}
-      title="Support Framely"
-      description={SUPPORT_CONFIG.supportHeadline}
-      maxWidthClass="max-w-2xl"
-    >
-      <div className="space-y-5" data-testid="support-modal-content">
-        <div className="space-y-2">
-          <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
-            {SUPPORT_CONFIG.supportDescription}
-          </p>
-          <p className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-            <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />
-            <span>{SUPPORT_CONFIG.voluntaryNote}</span>
-          </p>
+    <div data-testid="support-modal-content" className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+      <section aria-labelledby="support-coffee-heading"
+        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-4">
+        <div className="space-y-1">
+          <h3 id="support-coffee-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+            Buy Me a Coffee
+          </h3>
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">Make a one-time contribution by card.</p>
+        </div>
+        <a href={SUPPORT_CONFIG.buyMeACoffeeUrl} target="_blank" rel="noreferrer"
+          data-testid="support-bmac-link" className={actionLinkClass}>
+          Contribute <ExternalLink className="size-3.5" aria-hidden="true" />
+        </a>
+      </section>
+
+      <section aria-labelledby="support-upi-heading" className="space-y-3 p-4">
+        <div className="space-y-1">
+          <h3 id="support-upi-heading" className="text-sm font-semibold text-[var(--text-primary)]">
+            UPI (India)
+          </h3>
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">Send a contribution to {SUPPORT_CONFIG.upiRecipientName}.</p>
+          {copyStatus === 'manual' ? (
+            <input ref={manualIdRef} readOnly aria-label="UPI ID" value={SUPPORT_CONFIG.upiId}
+              data-testid="support-upi-id"
+              className="block w-full max-w-64 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-panel)] px-2 py-1 font-mono text-xs text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]" />
+          ) : (
+            <p data-testid="support-upi-id" className="select-all break-all font-mono text-xs text-[var(--text-primary)]">
+              {SUPPORT_CONFIG.upiId}
+            </p>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-          {/* International / Card: Buy Me a Coffee */}
-          <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-col justify-between gap-4">
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
-                  <Coffee className="w-4 h-4 text-amber-300" />
-                  Buy Me a Coffee
-                </span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-[var(--radius-pill)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                  Global
-                </span>
-              </div>
-              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Support development with a one-time contribution via card, Apple Pay, or Google Pay.
-                Opens securely on buymeacoffee.com only when you choose.
-              </p>
-              <div className="rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-muted)] font-mono truncate">
-                buymeacoffee.com/framely
-              </div>
-            </div>
-
-            <a
-              href={SUPPORT_CONFIG.buyMeACoffeeUrl}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="support-bmac-link"
-              className="w-full h-10 px-4 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-            >
-              <Coffee className="w-4 h-4" />
-              <span>Support on Buy Me a Coffee</span>
-              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
-            </a>
-          </div>
-
-          {/* India / Instant Bank Transfer: Verified UPI */}
-          <div className="p-4 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-col justify-between gap-4">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
-                  <Heart className="w-4 h-4 text-[var(--text-accent)]" />
-                  UPI / Chai (India)
-                </span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-[var(--radius-pill)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
-                  <QrCode className="w-3 h-3" />
-                  Zero Fee
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3.5">
-                <div className="w-24 h-24 rounded-[var(--radius-sm)] bg-white p-1 border border-[var(--border-subtle)] shrink-0 overflow-hidden">
-                  <img
-                    src={SUPPORT_CONFIG.upiQrImagePath}
-                    alt={`UPI QR code for ${SUPPORT_CONFIG.upiRecipientName} (${SUPPORT_CONFIG.upiId})`}
-                    className="w-full h-full object-cover rounded-[2px]"
-                  />
-                </div>
-                <div className="min-w-0 space-y-1.5 text-xs">
-                  <div>
-                    <span className="block text-[11px] text-[var(--text-muted)]">Recipient</span>
-                    <span className="font-medium text-[var(--text-primary)]">
-                      {SUPPORT_CONFIG.upiRecipientName}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[11px] text-[var(--text-muted)]">UPI ID</span>
-                    <span
-                      data-testid="support-upi-id"
-                      className="font-mono text-[11px] text-[var(--text-accent)] break-all"
-                    >
-                      {SUPPORT_CONFIG.upiId}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
-                    Scan with any UPI app on your phone (GPay, PhonePe, Paytm, Samsung Wallet).
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  data-testid="copy-upi-btn"
-                  onClick={() => void handleCopyUpi()}
-                  className="h-9 px-3 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-interactive)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                >
-                  {copiedUpi ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy UPI ID</span>
-                    </>
-                  )}
-                </button>
-
-                <a
-                  href={upiUri}
-                  data-testid="open-upi-app-link"
-                  onClick={() => setUpiAppClicked(true)}
-                  className="h-9 px-3 rounded-[var(--radius-sm)] bg-[var(--bg-interactive)] hover:bg-[var(--border-control)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                >
-                  <Smartphone className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-                  <span>Open UPI App</span>
-                </a>
-              </div>
-
-              <div aria-live="polite" className="min-h-[16px] text-[11px] text-[var(--text-secondary)]">
-                {copiedUpi
-                  ? `UPI ID ${SUPPORT_CONFIG.upiId} copied to clipboard.`
-                  : upiAppClicked
-                  ? 'If no UPI app opened automatically on desktop, scan the QR code or copy the UPI ID into your mobile app.'
-                  : 'On desktop browsers without a UPI handler, scan the QR code from your phone.'}
-              </div>
-            </div>
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="lg" data-testid="copy-upi-btn"
+            iconLeft={copyStatus === 'copied' ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+            onClick={() => void copyUpiId()}>
+            {copyStatus === 'copied' ? 'Copied' : 'Copy UPI ID'}
+          </Button>
+          <a href={buildUpiPayUri()} data-testid="open-upi-app-link" className={actionLinkClass}>
+            <Smartphone className="size-3.5" aria-hidden="true" /> Open UPI app
+          </a>
         </div>
-      </div>
+        <div role="status" className="empty:absolute text-xs text-[var(--text-secondary)]">
+          {copyStatus === 'copied' ? 'UPI ID copied to clipboard.'
+            : copyStatus === 'manual' ? 'Clipboard unavailable. Copy the selected UPI ID manually.' : ''}
+        </div>
+
+        <button type="button" aria-expanded={qrOpen} aria-controls={qrId}
+          onClick={() => setQrOpen((open) => !open)}
+          className="inline-flex min-h-8 items-center gap-1.5 rounded-md text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)] cursor-pointer">
+          {qrOpen ? 'Hide QR code' : 'Show QR code'}
+          <ChevronDown className={`size-3.5 motion-safe:transition-transform ${qrOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+        </button>
+        <div id={qrId} hidden={!qrOpen}>
+          {qrOpen && (
+            <figure className="mx-auto w-full max-w-72 rounded-[var(--radius-md)] bg-white p-3">
+              <img src={SUPPORT_CONFIG.upiQrImagePath}
+                alt={`UPI QR code for ${SUPPORT_CONFIG.upiRecipientName}`}
+                data-testid="support-qr-img" width={264} height={264} className="block h-auto w-full" />
+            </figure>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export function SupportModal() {
+  const open = useProjectStore((s) => s.isSupportModalOpen);
+  const setOpen = useProjectStore((s) => s.setSupportModalOpen);
+  const close = useCallback(() => setOpen(false), [setOpen]);
+
+  return (
+    <Dialog open={open} onClose={close} title="Support Framely"
+      description="Framely is free, ad-free, and open source. Contributions are optional."
+      mobileSheet>
+      {open && <SupportOptions />}
     </Dialog>
   );
 }

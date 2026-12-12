@@ -125,6 +125,8 @@ export function OverlaysTab() {
           addToast(`Auto-placed ${proposals.length} privacy redaction box(es).`, 'success');
         }
       } finally {
+        video.removeAttribute('src');
+        video.load();
         URL.revokeObjectURL(url);
       }
     } catch (err) {

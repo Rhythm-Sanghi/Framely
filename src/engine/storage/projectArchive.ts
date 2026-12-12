@@ -1,4 +1,4 @@
-import { deleteMediaBlob, loadMediaBlob, saveMediaBlob, saveProject } from '../../db/database';
+import { deleteMediaBlob, loadMediaBlob, openDemoMedia, saveMediaBlob, saveProject, type MediaBlobRecord } from '../../db/database';
 import { sanitizeExportFilename } from '../export/filenameUtils';
 import { ensureProjectDefaults, type Project } from '../../types/project';
 import {
@@ -141,7 +141,10 @@ export async function exportFramelyArchive(
 /**
  * Imports a `.framely` store-mode ZIP archive back into IndexedDB and returns the hydrated Project.
  */
-export async function importFramelyArchive(file: File): Promise<Project> {
+export async function importFramelyArchive(
+  file: Blob,
+  options?: { demo?: boolean; signal?: AbortSignal }
+): Promise<Project> {
   if (file.size < 22) {
     throw new Error('Corrupted .framely archive: file is empty or truncated.');
   }
@@ -239,6 +242,7 @@ export async function importFramelyArchive(file: File): Promise<Project> {
   const now = Date.now();
   const blobIdMap = new Map<string, string>();
   const writtenBlobIds: string[] = [];
+  const temporaryRecords: MediaBlobRecord[] = [];
 
   try {
     let idx = 0;
@@ -251,8 +255,13 @@ export async function importFramelyArchive(file: File): Promise<Project> {
       const mimeType = mimeMap[oldId] || 'application/octet-stream';
       const copy = new Uint8Array(data.length);
       copy.set(data);
-      await saveMediaBlob(newId, new Blob([copy.buffer], { type: mimeType }), mimeType);
-      writtenBlobIds.push(newId);
+      const blob = new Blob([copy.buffer], { type: mimeType });
+      if (options?.demo) {
+        temporaryRecords.push({ id: newId, blob, mimeType, createdAt: now });
+      } else {
+        await saveMediaBlob(newId, blob, mimeType);
+        writtenBlobIds.push(newId);
+      }
     }
 
     const remap = (oldId?: string): string | undefined =>
@@ -293,7 +302,12 @@ export async function importFramelyArchive(file: File): Promise<Project> {
     };
 
     const hydrated = ensureProjectDefaults(remapped);
-    await saveProject(hydrated);
+    if (options?.demo) {
+      options.signal?.throwIfAborted();
+      openDemoMedia(temporaryRecords);
+    } else {
+      await saveProject(hydrated);
+    }
     return hydrated;
   } catch (err) {
     for (const id of writtenBlobIds) {

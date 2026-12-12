@@ -13,7 +13,7 @@
     "prebuild": "node scripts/zip-extension.mjs && node scripts/generate-brand-assets.mjs",
     "build": "tsc -b && vite build",
     "lint": "node scripts/lint-check.mjs",
-    "test:unit": "node --import ./scripts/ts-loader.mjs --test tests/unit/pureLogic.test.ts",
+    "test:unit": "node --import ./scripts/ts-loader.mjs --test tests/unit/pureLogic.test.ts tests/unit/creativeComposition.test.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test:e2e": "playwright test --project=chromium"

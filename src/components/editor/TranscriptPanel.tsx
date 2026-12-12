@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Download,
+  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
@@ -25,7 +26,8 @@ import {
   type CaptionPreset,
   type TranscriptWord,
 } from '../../types/project';
-import { Button, ColorSwatchPicker, InspectorSection, Progress, Select } from '../ui';
+import { getClipDurationMs, mapTimelineToSource } from '../../engine/compositor/timelineMath';
+import { Button, ColorSwatchPicker, InspectorSection, Progress, ScrubNumberField, Select } from '../ui';
 import { SliderField, ToggleField } from './InspectorControls';
 
 async function resampleTo16kMono(audioBuffer: AudioBuffer): Promise<Float32Array> {
@@ -41,10 +43,11 @@ async function resampleTo16kMono(audioBuffer: AudioBuffer): Promise<Float32Array
 }
 
 const CAPTION_PRESETS: { id: CaptionPreset; label: string }[] = [
-  { id: 'creator-pop', label: 'Creator Pop' },
+  { id: 'editorial-clean', label: 'Editorial Clean' },
   { id: 'apple-minimal', label: 'Apple Minimal' },
-  { id: 'highlighter', label: 'Highlighter' },
   { id: 'subtitle-classic', label: 'Subtitle Classic' },
+  { id: 'highlighter', label: 'Highlighter' },
+  { id: 'creator-pop', label: 'Creator Pop' },
   { id: 'karaoke-glow', label: 'Karaoke Glow' },
 ];
 
@@ -56,6 +59,7 @@ export function TranscriptPanel() {
   const updateTranscriptWord = useProjectStore((s) => s.updateTranscriptWord);
   const deleteTranscriptWordsAndCut = useProjectStore((s) => s.deleteTranscriptWordsAndCut);
   const updateCaptionConfig = useProjectStore((s) => s.updateCaptionConfig);
+  const resetCaptionStyling = useProjectStore((s) => s.resetCaptionStyling);
   const addToast = useProjectStore((s) => s.addToast);
 
   const [modelId, setModelId] = useState<
@@ -92,6 +96,11 @@ export function TranscriptPanel() {
   if (!project) return null;
   const transcript = project.transcript ?? [];
   const activeWords = transcript.filter((w) => !w.deleted);
+  const editingWord = activeWords.find((word) => word.id === editingWordId);
+  const phraseTiming = activeWords.some((word) => word.timing === 'phrase');
+  const timingLabel = phraseTiming ? 'phrase' : 'word';
+  const sourceTimeMs = mapTimelineToSource(project.clips, currentTimeMs)?.sourceTimeMs ?? 0;
+  const transcriptEndMs = Math.max(project.media.durationMs, activeWords.at(-1)?.endMs ?? 0);
   const fillerCount = activeWords.filter((w) => w.isFiller).length;
   const captionConfig = project.captionConfig ?? DEFAULT_CAPTION_CONFIG;
 
@@ -135,14 +144,19 @@ export function TranscriptPanel() {
         );
       });
 
-      setTranscript(words);
+      if (useProjectStore.getState().project?.id !== project.id) return;
       void refreshAiCache();
-      addToast(`Transcribed ${words.length} words locally!`, 'success');
+      if (words.length === 0) {
+        addToast('Whisper did not detect speech in this recording.', 'info');
+        return;
+      }
+      setEditingWordId(null);
+      setTranscript(words);
+      const unit = words.some((word) => word.timing === 'phrase') ? 'phrase' : 'word';
+      addToast(`Transcribed ${words.length} ${unit}${words.length === 1 ? '' : 's'} locally.`, 'success');
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Transcription failed';
-      const offlineHint =
-        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-        /fetch|network|offline|download|failed to load/i.test(rawMsg);
+      const offlineHint = !navigator.onLine;
       addToast(
         offlineHint
           ? 'Whisper AI weights unavailable offline — connect once to cache the model, or import an .srt/.vtt subtitle file.'
@@ -203,17 +217,141 @@ export function TranscriptPanel() {
     }
   };
 
+  const seekToWord = (startMs: number, endMs: number) => {
+    let timelineStartMs = 0;
+    for (const clip of project.clips) {
+      if (clip.isFreeze && clip.sourceStartMs >= startMs && clip.sourceStartMs < endMs) {
+        setCurrentTimeMs(timelineStartMs);
+        return;
+      }
+      const visibleStart = Math.max(startMs, clip.sourceStartMs);
+      if (!clip.isFreeze && visibleStart < Math.min(endMs, clip.sourceEndMs)) {
+        setCurrentTimeMs(timelineStartMs + (visibleStart - clip.sourceStartMs) / clip.speed);
+        return;
+      }
+      timelineStartMs += getClipDurationMs(clip);
+    }
+  };
+
   return (
     <div>
+      {/* Doc-Style Video Editor */}
+      {activeWords.length > 0 && (
+        <InspectorSection
+          title={`Transcript (${activeWords.length} ${timingLabel}${activeWords.length === 1 ? '' : 's'})`}
+          noBorder
+          action={
+            fillerCount > 0 ? (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={handleRemoveFillers}
+              >
+                Cut {fillerCount} Filler{fillerCount === 1 ? '' : 's'}
+              </Button>
+            ) : undefined
+          }
+        >
+          {phraseTiming && (
+            <p data-testid="caption-phrase-timing" className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              Phrase timing is editable. Automatic word highlighting is unavailable for this result.
+            </p>
+          )}
+          <div className="max-h-44 overflow-y-auto p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-wrap gap-1 leading-relaxed">
+            {activeWords.map((w) => {
+              const isActive = sourceTimeMs >= w.startMs && sourceTimeMs < w.endMs;
+              return (
+                <span key={w.id} className="group inline-flex items-center rounded-[var(--radius-xs)] bg-[var(--bg-elevated)]">
+                  <button
+                    type="button"
+                    data-testid="transcript-word"
+                    aria-pressed={editingWordId === w.id}
+                    onClick={() => {
+                      seekToWord(w.startMs, w.endMs);
+                      setEditingWordId(w.id);
+                    }}
+                    onDoubleClick={() => document.getElementById('caption-word-text')?.focus()}
+                    className={`px-2 py-1 rounded-[var(--radius-xs)] text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+                      editingWordId === w.id
+                        ? 'bg-[var(--bg-selected)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-focus)]'
+                        : isActive
+                        ? 'text-[var(--text-accent)] font-medium'
+                        : w.isFiller
+                        ? 'text-[var(--status-warning-text)]'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--bg-interactive)]'
+                    }`}
+                  >
+                    {w.word}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteTranscriptWordsAndCut([w.id])}
+                    aria-label={`Delete word ${w.word}`}
+                    className={`px-1.5 text-[var(--status-error-text)] hover:text-white cursor-pointer ${editingWordId === w.id ? 'inline-flex' : 'hidden group-hover:inline-flex'}`}
+                    title="Delete word & cut from video"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" strokeWidth={1.75} />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+
+          {editingWord && (
+            <div key={editingWord.id} className="space-y-2 border-l-2 border-[var(--border-focus)] pl-2.5">
+              <label className="block text-xs text-[var(--text-secondary)]" htmlFor="caption-word-text">
+                {editingWord.timing === 'phrase' ? 'Selected phrase' : 'Selected word'}
+              </label>
+              <input
+                id="caption-word-text"
+                defaultValue={editingWord.word}
+                onBlur={(event) => {
+                  const word = event.currentTarget.value.trim() || editingWord.word;
+                  event.currentTarget.value = word;
+                  if (word !== editingWord.word) updateTranscriptWord(editingWord.id, { word });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') event.currentTarget.value = editingWord.word;
+                  if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+                }}
+                className="h-8 w-full rounded-[var(--radius-xs)] border border-[var(--border-default)] bg-[var(--bg-input)] px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              />
+              <div aria-label="Caption timing in the source" role="group" className="flex flex-wrap gap-2">
+                <ScrubNumberField label="Start" ariaLabel="Caption start" value={editingWord.startMs / 1000} min={0} max={Math.max(0, (editingWord.endMs - 10) / 1000)} unit="s" step={0.01} precision={2}
+                  onChange={(seconds) => updateTranscriptWord(editingWord.id, { startMs: Math.round(seconds * 1000) })}
+                />
+                <ScrubNumberField label="End" ariaLabel="Caption end" value={editingWord.endMs / 1000} min={(editingWord.startMs + 10) / 1000} max={transcriptEndMs / 1000} unit="s" step={0.01} precision={2}
+                  onChange={(seconds) => updateTranscriptWord(editingWord.id, { endMs: Math.round(seconds * 1000) })}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button
+              variant="subtle"
+              size="sm"
+              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => downloadText(exportTranscriptToSrt(transcript, project.clips), 'srt')}
+            >
+              Export .SRT
+            </Button>
+            <Button
+              variant="subtle"
+              size="sm"
+              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => downloadText(exportTranscriptToVtt(transcript, project.clips), 'vtt')}
+            >
+              Export .VTT
+            </Button>
+          </div>
+        </InspectorSection>
+      )}
+
       {/* On-Device Whisper AI & Subtitles */}
       <InspectorSection
-        title="On-Device Whisper AI"
-        noBorder
-        action={
-          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--status-success)]/15 text-[var(--status-success-text)]">
-            WebGPU / WASM
-          </span>
-        }
+        title="Generate or import captions"
+        noBorder={activeWords.length === 0}
       >
         <Select
           aria-label="Whisper transcription model"
@@ -325,102 +463,25 @@ export function TranscriptPanel() {
         )}
       </InspectorSection>
 
-      {/* Doc-Style Video Editor */}
-      {activeWords.length > 0 && (
-        <InspectorSection
-          title={`Transcript (${activeWords.length} words)`}
-          action={
-            fillerCount > 0 ? (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={handleRemoveFillers}
-              >
-                Cut {fillerCount} Filler{fillerCount === 1 ? '' : 's'}
-              </Button>
-            ) : undefined
-          }
-        >
-          <div className="max-h-44 overflow-y-auto p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-wrap gap-1 leading-relaxed">
-            {activeWords.map((w) => {
-              const isActive = currentTimeMs >= w.startMs && currentTimeMs <= w.endMs;
-              if (editingWordId === w.id) {
-                return (
-                  <input
-                    key={w.id}
-                    autoFocus
-                    defaultValue={w.word}
-                    onBlur={(e) => {
-                      updateTranscriptWord(w.id, { word: e.target.value.trim() || w.word });
-                      setEditingWordId(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === 'Escape') {
-                        updateTranscriptWord(w.id, {
-                          word: e.currentTarget.value.trim() || w.word,
-                        });
-                        setEditingWordId(null);
-                      }
-                    }}
-                    className="w-20 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-input)] border border-[var(--border-focus)] text-xs text-[var(--text-primary)] outline-none"
-                  />
-                );
-              }
-              return (
-                <span
-                  key={w.id}
-                  onClick={() => setCurrentTimeMs(w.startMs)}
-                  onDoubleClick={() => setEditingWordId(w.id)}
-                  className={`group inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] text-xs cursor-pointer transition-colors ${
-                    isActive
-                      ? 'bg-[var(--action-primary)] text-white font-medium'
-                      : w.isFiller
-                      ? 'bg-[var(--status-warning)]/18 text-[var(--status-warning-text)] border border-[var(--status-warning)]/35'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-interactive)]'
-                  }`}
-                  title="Click to seek • Double-click to edit"
-                >
-                  <span>{w.word}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteTranscriptWordsAndCut([w.id]);
-                    }}
-                    aria-label={`Delete word ${w.word}`}
-                    className="hidden group-hover:inline text-[var(--status-error-text)] hover:text-white cursor-pointer"
-                    title="Delete word & cut from video"
-                  >
-                    <Trash2 className="w-2.5 h-2.5" strokeWidth={1.75} />
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            <Button
-              variant="subtle"
-              size="sm"
-              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={() => downloadText(exportTranscriptToSrt(transcript, project.clips), 'srt')}
-            >
-              Export .SRT
-            </Button>
-            <Button
-              variant="subtle"
-              size="sm"
-              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={() => downloadText(exportTranscriptToVtt(transcript, project.clips), 'vtt')}
-            >
-              Export .VTT
-            </Button>
-          </div>
-        </InspectorSection>
-      )}
-
       {/* Caption Styling */}
-      <InspectorSection title="Caption Styling">
+      <InspectorSection
+        title="Caption Styling"
+        action={
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="reset-caption-styling-btn"
+            iconLeft={<RotateCcw className="w-3 h-3" strokeWidth={1.75} />}
+            onClick={() => {
+              resetCaptionStyling();
+              addToast('Reset caption styling (transcript preserved)', 'info');
+            }}
+            title="Remove custom caption styling without deleting transcript text"
+          >
+            Reset Style
+          </Button>
+        }
+      >
         <ToggleField
           label="Show Burned-In Captions"
           checked={captionConfig.enabled}

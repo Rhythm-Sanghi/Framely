@@ -14,25 +14,39 @@ export type SpringPreset = 'snappy' | 'smooth' | 'bouncy' | 'custom';
 
 export type WebcamCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'custom';
 
-export type WebcamShape = 'circle' | 'rounded' | 'vertical';
+export type WebcamShape = 'circle' | 'rounded' | 'square' | 'vertical';
 
 export type WebcamBgMode = 'original' | 'blur' | 'cutout' | 'backdrop';
 
 export type SceneLayoutMode = 'pip' | 'split' | 'camera-focus' | 'screen-only';
 
+export type CompositionLayoutMode =
+  | 'floating'
+  | 'full-bleed'
+  | 'focused-crop'
+  | 'split'
+  | 'vertical-stack'
+  | 'presenter'
+  | 'camera-focus';
+
+export type WindowChromeTone = 'auto' | 'dark' | 'light';
+
 export type DeviceFrameType =
   | 'none'
+  | 'minimal'
   | 'macos-sonoma'
+  | 'windows-11'
   | 'minimal-browser'
   | 'macbook-pro'
   | 'iphone-16-pro'
   | 'glass-bezel';
 
 export type CaptionPreset =
-  | 'creator-pop'
+  | 'editorial-clean'
   | 'apple-minimal'
-  | 'highlighter'
   | 'subtitle-classic'
+  | 'highlighter'
+  | 'creator-pop'
   | 'karaoke-glow';
 
 export type CaptionFontFamily = 'sans' | 'geometric' | 'mono' | 'serif';
@@ -85,6 +99,40 @@ export const DEFAULT_SOURCE_CROP: SourceCropRect = {
   left: 0,
 };
 
+export interface AspectCameraPlacement {
+  visible: boolean;
+  corner: WebcamCorner;
+  customX: number; // normalized 0..1
+  customY: number; // normalized 0..1
+  sizePercent: number; // Percent of the canvas short edge.
+  shape: WebcamShape;
+}
+
+export interface LookAppearanceSnapshot {
+  backgroundType: BackgroundType;
+  gradientId: string;
+  solidColor: string;
+  customImageId?: string;
+  customImageBlur: number;
+  noiseEnabled: boolean;
+  paddingPercent: number;
+  borderRadius: number;
+  shadowIntensity: number;
+  insetBorder: boolean;
+  deviceFrame: DeviceFrameType;
+  macWindowChrome: boolean;
+  chromeTone?: WindowChromeTone;
+  animatedBackground?: boolean;
+  animationSpeed?: number;
+}
+
+export interface AppliedLookState {
+  lookId: string;
+  customized: boolean;
+  appliedAt: number;
+  previousAppearance?: LookAppearanceSnapshot;
+}
+
 export interface CanvasStyle {
   aspectRatio: AspectRatio;
   backgroundType: BackgroundType;
@@ -99,6 +147,8 @@ export interface CanvasStyle {
   insetBorder: boolean;
   macWindowChrome: boolean;
   macWindowTitle: string;
+  showWindowTitle?: boolean;
+  chromeTone?: WindowChromeTone;
   motionBlurEnabled: boolean;
   // V2.0 additions
   deviceFrame: DeviceFrameType;
@@ -110,6 +160,9 @@ export interface CanvasStyle {
   sourceCrop?: SourceCropRect;
   animatedBackground?: boolean;
   animationSpeed?: number; // 0.5 - 2.0
+  // Creative Composition additions
+  compositionLayout?: CompositionLayoutMode;
+  compositionByAspect?: Partial<Record<AspectRatio, CompositionLayoutMode>>;
 }
 
 export interface WebcamConfig {
@@ -117,17 +170,22 @@ export interface WebcamConfig {
   corner: WebcamCorner;
   customX: number; // normalized 0..1
   customY: number; // normalized 0..1
-  sizePercent: number; // 10 - 35 (% of canvas short edge)
+  sizePercent: number; // Percent of the canvas short edge.
   shape: WebcamShape;
+  cornerRadius?: number; // 0 - 50 (% of min side when shape === 'rounded')
   borderWidth: number; // 0 - 8px
   borderColor: string;
   shadowEnabled: boolean;
   mirrored: boolean;
   autoShrinkOnZoom: boolean;
+  cropZoom?: number; // 1.0 - 1.6 natural portrait framing zoom
+  cropOffsetY?: number; // -0.25 - 0.25 vertical framing offset
   // V2.0 AI Segmentation
   bgMode: WebcamBgMode;
   bgBlurStrength: number; // 4 - 24px
   bgBackdropColor: string;
+  // Non-destructive per-aspect-ratio overrides
+  aspectPlacements?: Partial<Record<AspectRatio, AspectCameraPlacement>>;
 }
 
 export interface AudioConfig {
@@ -167,6 +225,7 @@ export interface LayoutSegment {
   startTimeMs: number;
   endTimeMs: number;
   layout: SceneLayoutMode;
+  origin?: 'user' | 'preset';
 }
 
 export interface AnnotationSegment {
@@ -196,6 +255,8 @@ export interface TitleCardSegment {
 }
 
 export interface TranscriptWord {
+  /** A timed phrase is edited as one cue and has no individual word timing. */
+  timing?: 'phrase';
   id: string;
   word: string;
   startMs: number; // in source media ms (or aligned timeline ms)
@@ -296,6 +357,8 @@ export interface Project {
   canvasStyle: CanvasStyle;
   webcamConfig: WebcamConfig;
   audioConfig: AudioConfig;
+  // Creative look state (reversible, non-destructive)
+  appliedLook?: AppliedLookState | null;
   // V2.0 optional fields (populated cleanly via ensureProjectDefaults)
   telemetry?: TelemetryTrack;
   cursorConfig?: CursorConfig;
@@ -342,25 +405,29 @@ export const DEFAULT_SPRING_PHYSICS: CustomSpringPhysics = {
 export const DEFAULT_CANVAS_STYLE: CanvasStyle = {
   aspectRatio: '16:9',
   backgroundType: 'gradient',
-  gradientId: 'obsidian-aurora',
-  solidColor: '#111827',
+  gradientId: 'obsidian',
+  solidColor: '#0C0C0E',
   customImageBlur: 12,
-  noiseEnabled: true,
-  paddingPercent: 7,
-  borderRadius: 16,
-  shadowIntensity: 0.78,
+  noiseEnabled: false,
+  paddingPercent: 6,
+  borderRadius: 14,
+  shadowIntensity: 0.5,
   insetBorder: true,
-  macWindowChrome: true,
-  macWindowTitle: 'Screen Recording',
+  macWindowChrome: false,
+  macWindowTitle: '',
+  showWindowTitle: false,
+  chromeTone: 'auto',
   motionBlurEnabled: true,
-  deviceFrame: 'macos-sonoma',
-  browserUrl: 'app.framely.studio',
+  deviceFrame: 'none',
+  browserUrl: '',
   tiltIntensity: 0,
-  smartFollowCrop: true,
+  smartFollowCrop: false,
   springPhysics: { ...DEFAULT_SPRING_PHYSICS },
   sourceCrop: { ...DEFAULT_SOURCE_CROP },
   animatedBackground: false,
   animationSpeed: 1.0,
+  compositionLayout: 'floating',
+  compositionByAspect: {},
 };
 
 export const DEFAULT_WEBCAM_CONFIG: WebcamConfig = {
@@ -368,16 +435,20 @@ export const DEFAULT_WEBCAM_CONFIG: WebcamConfig = {
   corner: 'bottom-right',
   customX: 0.88,
   customY: 0.84,
-  sizePercent: 18,
-  shape: 'circle',
-  borderWidth: 3,
-  borderColor: 'rgba(255,255,255,0.22)',
+  sizePercent: 17,
+  shape: 'rounded',
+  cornerRadius: 18,
+  borderWidth: 2,
+  borderColor: 'rgba(255,255,255,0.24)',
   shadowEnabled: true,
   mirrored: true,
   autoShrinkOnZoom: true,
+  cropZoom: 1.0,
+  cropOffsetY: 0,
   bgMode: 'original',
   bgBlurStrength: 12,
-  bgBackdropColor: '#4f46e5',
+  bgBackdropColor: '#14161D',
+  aspectPlacements: {},
 };
 
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
@@ -392,13 +463,13 @@ export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
 
 export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
   enabled: true,
-  preset: 'creator-pop',
+  preset: 'apple-minimal',
   fontFamily: 'sans',
-  fontSize: 32,
-  verticalPosition: 82,
-  maxWordsPerLine: 4,
+  fontSize: 28,
+  verticalPosition: 85,
+  maxWordsPerLine: 5,
   textColor: '#ffffff',
-  highlightColor: '#6366f1',
+  highlightColor: '#596FC9',
 };
 
 export const DEFAULT_MUSIC_TRACK: MusicTrackConfig = {
@@ -421,8 +492,8 @@ export const DEFAULT_RETENTION_BAR: RetentionBarConfig = {
   enabled: false,
   position: 'bottom',
   heightPx: 6,
-  color: '#6366f1',
-  gradientColor: '#a855f7',
+  color: '#596FC9',
+  gradientColor: '#8FA2F2',
   segmentedByChapters: true,
 };
 
@@ -433,27 +504,64 @@ export const DEFAULT_LOWER_THIRD: LowerThirdConfig = {
   startTimeMs: 400,
   durationMs: 4000,
   position: 'bottom-left',
-  accentColor: '#6366f1',
+  accentColor: '#596FC9',
 };
 
+export function createPlacementFromWebcam(wc: WebcamConfig): AspectCameraPlacement {
+  return {
+    visible: wc.enabled,
+    corner: wc.corner,
+    customX: Number.isFinite(wc.customX) ? wc.customX : 0.88,
+    customY: Number.isFinite(wc.customY) ? wc.customY : 0.84,
+    sizePercent: clampWebcamSize(wc.sizePercent),
+    shape: wc.shape ?? 'rounded',
+  };
+}
+
+export const MIN_WEBCAM_SIZE_PERCENT = 10;
+// Existing projects could set sizes up to 42% using the on-canvas resize handle.
+export const MAX_WEBCAM_SIZE_PERCENT = 42;
+
+export function clampWebcamSize(sizePercent: number): number {
+  if (!Number.isFinite(sizePercent)) return DEFAULT_WEBCAM_CONFIG.sizePercent;
+  return Math.max(MIN_WEBCAM_SIZE_PERCENT, Math.min(MAX_WEBCAM_SIZE_PERCENT, sizePercent));
+}
+
 /**
- * Ensures any Phase 1-7 project loaded from IndexedDB has all V2.0 defaults hydrated safely.
+ * Ensures any legacy v1/v2.0.1 project loaded from IndexedDB or .framely archive
+ * has all composition defaults hydrated safely without destructive mutations.
  */
 export function ensureProjectDefaults(project: Project): Project {
+  const mergedCanvas: CanvasStyle = {
+    ...DEFAULT_CANVAS_STYLE,
+    ...project.canvasStyle,
+    springPhysics: {
+      ...DEFAULT_SPRING_PHYSICS,
+      ...project.canvasStyle?.springPhysics,
+    },
+    compositionByAspect: {
+      ...(project.canvasStyle?.compositionByAspect ?? {}),
+    },
+  };
+
+  const mergedWebcam: WebcamConfig = {
+    ...DEFAULT_WEBCAM_CONFIG,
+    ...project.webcamConfig,
+    sizePercent: clampWebcamSize(project.webcamConfig?.sizePercent ?? DEFAULT_WEBCAM_CONFIG.sizePercent),
+    aspectPlacements: {
+      ...(project.webcamConfig?.aspectPlacements ?? {}),
+    },
+  };
+
+  const activeAspect = mergedCanvas.aspectRatio;
+  if (!mergedWebcam.aspectPlacements![activeAspect]) {
+    mergedWebcam.aspectPlacements![activeAspect] = createPlacementFromWebcam(mergedWebcam);
+  }
+
   return {
     ...project,
-    canvasStyle: {
-      ...DEFAULT_CANVAS_STYLE,
-      ...project.canvasStyle,
-      springPhysics: {
-        ...DEFAULT_SPRING_PHYSICS,
-        ...project.canvasStyle?.springPhysics,
-      },
-    },
-    webcamConfig: {
-      ...DEFAULT_WEBCAM_CONFIG,
-      ...project.webcamConfig,
-    },
+    canvasStyle: mergedCanvas,
+    webcamConfig: mergedWebcam,
     audioConfig: {
       ...DEFAULT_AUDIO_CONFIG,
       ...project.audioConfig,
