@@ -1,27 +1,27 @@
 import { useRef } from 'react';
 import {
   ChevronLeft,
+  X,
   ChevronRight,
   Crop,
   Plus,
   RotateCcw,
-  Share2,
-  Sparkles,
   Trash2,
   Upload,
   ZoomIn,
 } from 'lucide-react';
 import { saveMediaBlob } from '../../db/database';
 import { GRADIENT_PRESETS } from '../../engine/compositor/backgrounds';
-import { applyLookRecipe, LOOK_RECIPES } from '../../engine/presets/lookRecipes';
-import { LookRecipePreview, SpringCurvePreview } from './InspectorVisuals';
-import { buildShareablePresetUrl } from '../../engine/presets/presetUrlCodec';
+import { SpringCurvePreview } from './InspectorVisuals';
+import { LookBrowser } from './LookBrowser';
 import { useProjectStore } from '../../store/useProjectStore';
 import {
+  DEFAULT_CANVAS_STYLE,
   DEFAULT_SOURCE_CROP,
   DEFAULT_SPRING_PHYSICS,
   type DeviceFrameType,
   type SpringPreset,
+  type WindowChromeTone,
 } from '../../types/project';
 import {
   Button,
@@ -29,8 +29,6 @@ import {
   EmptyState,
   IconButton,
   InspectorSection,
-  Popover,
-  PresetThumbnail,
   PropertyRow,
   ScrubNumberField,
   SegmentedControl,
@@ -48,13 +46,12 @@ import { TranscriptPanel } from './TranscriptPanel';
 
 const SOLID_COLOR_PRESETS = ['#0C0C0E', '#18181D', '#242429', '#596FC9', '#F7F7F5'];
 
-export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
+export function InspectorSidebar({ widthPx = 304, onClose, hidden }: { widthPx?: number; onClose: () => void; hidden?: boolean }) {
   const project = useProjectStore((s) => s.project);
   const activeTab = useProjectStore((s) => s.activeInspectorTab);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
 
-  const setActiveTab = useProjectStore((s) => s.setActiveInspectorTab);
   const updateCanvasStyle = useProjectStore((s) => s.updateCanvasStyle);
   const addZoomSegment = useProjectStore((s) => s.addZoomSegment);
   const updateZoomSegment = useProjectStore((s) => s.updateZoomSegment);
@@ -63,7 +60,6 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
   const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const isCroppingSource = useProjectStore((s) => s.isCroppingSource);
   const setIsCroppingSource = useProjectStore((s) => s.setIsCroppingSource);
-  const replaceProjectAtomic = useProjectStore((s) => s.replaceProjectAtomic);
   const addToast = useProjectStore((s) => s.addToast);
 
   const bgInputRef = useRef<HTMLInputElement>(null);
@@ -81,126 +77,62 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
     addToast('Custom wallpaper applied', 'success');
   };
 
-  const handleSharePreset = () => {
-    try {
-      const url = buildShareablePresetUrl(project, project.title);
-      if (navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(url).catch(() => {});
-      }
-      addToast('Copied shareable preset link.', 'success');
-    } catch {
-      addToast('Preset exceeds URL length cap', 'error');
-    }
-  };
-
-  const renderLooksGrid = (withHeader = true) => (
-    <div className="space-y-2.5">
-      {withHeader && (
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-semibold text-[var(--text-primary)]">Studio Looks</span>
-          <button
-            type="button"
-            onClick={handleSharePreset}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="Copy shareable preset URL for current look"
-          >
-            <Share2 className="w-3 h-3" strokeWidth={1.75} />
-            <span>Share</span>
-          </button>
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-2">
-        {LOOK_RECIPES.map((recipe) => (
-          <PresetThumbnail
-            key={recipe.id}
-            name={recipe.shortName}
-            swatchStyle={{ backgroundImage: recipe.swatchCss }}
-            preview={<LookRecipePreview recipeId={recipe.id} swatchCss={recipe.swatchCss} />}
-            onClick={() => {
-              replaceProjectAtomic(applyLookRecipe(project, recipe));
-              addToast(`Applied look: ${recipe.name}`, 'success');
-            }}
-          />
-        ))}
-      </div>
-    </div>
-  );
-
   return (
     <aside
       data-testid="inspector-sidebar"
       aria-label="Editing Inspector"
       style={{ '--inspector-w': `${widthPx}px` } as React.CSSProperties}
-      className="w-full md:w-[var(--inspector-w)] border-t md:border-t-0 md:border-l border-[var(--divider-subtle)] bg-[var(--bg-panel)] flex flex-col shrink-0 min-h-0"
+      hidden={hidden}
+      className={hidden ? "hidden" : "w-full md:w-[var(--inspector-w)] border-t md:border-t-0 md:border-l border-[var(--divider-subtle)] bg-[var(--bg-panel)] flex flex-col shrink-0 min-h-0 max-h-[48%] md:max-h-none"}
     >
       {/* Contextual Inspector Header (44px) */}
-      <div className="h-11 px-4 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)]/60 flex items-center justify-between gap-2 shrink-0">
+      <div className="h-10 md:h-11 px-3 md:px-4 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)]/60 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <ActiveToolIcon className="w-4 h-4 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />
+          <ActiveToolIcon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
           <h2 className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
             {activeTool.panelTitle}
           </h2>
         </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Popover
-            trigger={({ toggle, open }) => (
-              <Button
-                variant="subtle"
-                size="sm"
-                selected={open}
-                className="h-7 px-2.5"
-                onClick={toggle}
-                iconLeft={<Sparkles className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
-                title="Quick-apply Studio Looks & share preset URL"
-              >
-                Looks
-              </Button>
-            )}
-            content={<div className="w-72">{renderLooksGrid(true)}</div>}
-          />
-        </div>
+        <IconButton variant="ghost" size="sm" aria-label="Close inspector" onClick={onClose} className="md:hidden">
+          <X className="size-4" strokeWidth={1.75} />
+        </IconButton>
       </div>
 
-      {/* Contextual Active Zoom Quick Banner (when editing another tool) */}
-      {selectedZoom && activeTab !== 'zoom' && (
-        <div className="px-4 py-2 border-b border-[var(--divider-subtle)] bg-[var(--bg-selected)] flex items-center justify-between gap-2 text-xs">
-          <span className="text-[var(--text-primary)] font-medium tabular-nums truncate">
-            Zoom selected ({selectedZoom.scale.toFixed(1)}×)
-          </span>
-          <button
-            type="button"
-            onClick={() => setActiveTab('zoom')}
-            className="text-[var(--text-accent)] hover:text-[var(--text-primary)] font-medium underline underline-offset-2 shrink-0 cursor-pointer"
-          >
-            Edit zoom
-          </button>
-        </div>
-      )}
-
       {/* Inspector Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 text-[13px]">
+      <div key={activeTab} className="flex-1 overflow-y-auto overscroll-contain px-3 py-2.5 md:px-4 md:py-3.5 space-y-4 text-[13px]">
         {activeTab === 'background' && (
           <div className="space-y-5">
-            <InspectorSection
-              title="Studio Looks"
-              noBorder
-              action={
-                <button
-                  type="button"
-                  onClick={handleSharePreset}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] cursor-pointer"
-                  title="Copy shareable preset URL for current look"
-                >
-                  <Share2 className="w-3 h-3" strokeWidth={1.75} />
-                  <span>Share</span>
-                </button>
-              }
-            >
-              {renderLooksGrid(false)}
+            <InspectorSection title="Studio Looks" noBorder>
+                <p className="text-xs leading-relaxed text-[var(--text-secondary)] mb-3">
+                  Choose framing for what you’re making.
+                </p>
+              <LookBrowser />
             </InspectorSection>
 
-            <InspectorSection title="Canvas Backdrop">
+            <InspectorSection
+              title="Background"
+              action={
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  data-testid="reset-backdrop-btn"
+                  aria-label="Reset backdrop defaults"
+                  title="Reset backdrop to default surface"
+                  onClick={() =>
+                    updateCanvasStyle({
+                      backgroundType: DEFAULT_CANVAS_STYLE.backgroundType,
+                      gradientId: DEFAULT_CANVAS_STYLE.gradientId,
+                      solidColor: DEFAULT_CANVAS_STYLE.solidColor,
+                      customImageId: undefined,
+                      noiseEnabled: false,
+                      animatedBackground: false,
+                    })
+                  }
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              }
+            >
               <SegmentedControl
                 ariaLabel="Background fill type"
                 className="w-full grid grid-cols-3"
@@ -234,13 +166,16 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
                     ))}
                   </div>
                   <ToggleField
-                    label="Animate Background"
+                    label="Gradient motion"
                     checked={Boolean(canvasStyle.animatedBackground)}
                     onChange={(v) => updateCanvasStyle({ animatedBackground: v })}
                   />
+                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                    Moves the gradient’s highlights during playback and in the export.
+                  </p>
                   {canvasStyle.animatedBackground && (
                     <SliderField
-                      label="Motion Speed"
+                      label="Motion speed"
                       value={canvasStyle.animationSpeed ?? 1.0}
                       min={0.5}
                       max={2.0}
@@ -263,15 +198,34 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
 
               {canvasStyle.backgroundType === 'image' && (
                 <div className="space-y-3">
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    className="w-full border-dashed"
-                    iconLeft={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => bgInputRef.current?.click()}
-                  >
-                    Upload Custom Wallpaper
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      className="flex-1 border-dashed"
+                      iconLeft={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => bgInputRef.current?.click()}
+                    >
+                      {canvasStyle.customImageId ? 'Replace Wallpaper' : 'Upload Wallpaper'}
+                    </Button>
+                    {canvasStyle.customImageId && (
+                      <IconButton
+                        variant="subtle"
+                        size="md"
+                        data-testid="remove-bg-image-btn"
+                        aria-label="Remove background image"
+                        title="Remove background image"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            backgroundType: 'gradient',
+                            customImageId: undefined,
+                          })
+                        }
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-[var(--status-error-text)]" strokeWidth={1.75} />
+                      </IconButton>
+                    )}
+                  </div>
                   <input
                     ref={bgInputRef}
                     type="file"
@@ -304,15 +258,62 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
 
         {activeTab === 'frame' && (
           <div className="space-y-5">
-            <InspectorSection title="Stage Geometry" noBorder>
+            <InspectorSection
+              title="Stage Geometry"
+              noBorder
+              action={
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  data-testid="reset-frame-defaults-btn"
+                  aria-label="Reset frame defaults"
+                  title="Reset padding, corner radius, shadow, and window chrome"
+                  onClick={() =>
+                    updateCanvasStyle({
+                      paddingPercent: DEFAULT_CANVAS_STYLE.paddingPercent,
+                      borderRadius: DEFAULT_CANVAS_STYLE.borderRadius,
+                      shadowIntensity: DEFAULT_CANVAS_STYLE.shadowIntensity,
+                      insetBorder: DEFAULT_CANVAS_STYLE.insetBorder,
+                      deviceFrame: DEFAULT_CANVAS_STYLE.deviceFrame,
+                      macWindowChrome: DEFAULT_CANVAS_STYLE.macWindowChrome,
+                      chromeTone: DEFAULT_CANVAS_STYLE.chromeTone,
+                      tiltIntensity: 0,
+                    })
+                  }
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              }
+            >
               <SliderField
                 label="Canvas Padding"
                 value={canvasStyle.paddingPercent}
                 min={0}
-                max={20}
+                max={16}
+                step={0.5}
                 unit="%"
                 onChange={(v) => updateCanvasStyle({ paddingPercent: v })}
               />
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { label: '0% Bleed', val: 0 },
+                  { label: '3.5% Dense', val: 3.5 },
+                  { label: '6.5% Studio', val: 6.5 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => updateCanvasStyle({ paddingPercent: preset.val })}
+                    className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium cursor-pointer transition-colors ${
+                      Math.abs(canvasStyle.paddingPercent - preset.val) < 0.2
+                        ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
               <SliderField
                 label="Corner Radius"
                 value={canvasStyle.borderRadius}
@@ -322,9 +323,9 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
                 onChange={(v) => updateCanvasStyle({ borderRadius: v })}
               />
               <Select
-                label="Device Frame Mockup"
+                label="Window & Device Frame"
                 aria-label="Device Frame Mockup"
-                value={canvasStyle.deviceFrame ?? 'macos-sonoma'}
+                value={canvasStyle.deviceFrame ?? 'none'}
                 onChange={(e) => {
                   const df = e.target.value as DeviceFrameType;
                   updateCanvasStyle({
@@ -334,12 +335,55 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
                 }}
               >
                 <option value="none">None (Clean Screen)</option>
-                <option value="macos-sonoma">macOS Sonoma Window</option>
-                <option value="minimal-browser">Minimal Browser</option>
+                <option value="minimal">Minimal Hairline Frame</option>
+                <option value="macos-sonoma">macOS Window Frame</option>
+                <option value="windows-11">Windows 11 Frame</option>
+                <option value="minimal-browser">Browser Frame</option>
                 <option value="macbook-pro">MacBook Pro Mockup</option>
                 <option value="iphone-16-pro">iPhone 16 Pro Frame</option>
                 <option value="glass-bezel">Glassmorphism Bezel</option>
               </Select>
+              {(canvasStyle.deviceFrame === 'macos-sonoma' ||
+                canvasStyle.deviceFrame === 'windows-11' ||
+                canvasStyle.deviceFrame === 'minimal-browser') && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="space-y-1">
+                    <span className="block text-xs text-[var(--text-secondary)]">Chrome Polarity</span>
+                    <SegmentedControl
+                      ariaLabel="Window chrome polarity"
+                      className="w-full grid grid-cols-3"
+                      value={canvasStyle.chromeTone ?? 'auto'}
+                      onChange={(tone) => updateCanvasStyle({ chromeTone: tone as WindowChromeTone })}
+                      options={[
+                        { value: 'auto', label: 'Auto' },
+                        { value: 'light', label: 'Light' },
+                        { value: 'dark', label: 'Dark' },
+                      ]}
+                    />
+                  </div>
+                  <ToggleField
+                    label="Show Window Title"
+                    checked={Boolean(canvasStyle.showWindowTitle)}
+                    onChange={(v) => updateCanvasStyle({ showWindowTitle: v })}
+                  />
+                  {canvasStyle.showWindowTitle && canvasStyle.deviceFrame !== 'minimal-browser' && (
+                    <TextInput
+                      label="Window Title"
+                      placeholder="Optional title..."
+                      value={canvasStyle.macWindowTitle}
+                      onChange={(e) => updateCanvasStyle({ macWindowTitle: e.target.value })}
+                    />
+                  )}
+                  {canvasStyle.deviceFrame === 'minimal-browser' && (
+                    <TextInput
+                      label="Address Bar Text (Optional)"
+                      placeholder="Leave blank for clean pill"
+                      value={canvasStyle.browserUrl ?? ''}
+                      onChange={(e) => updateCanvasStyle({ browserUrl: e.target.value })}
+                    />
+                  )}
+                </div>
+              )}
               <SliderField
                 label="3D Perspective Tilt"
                 value={Math.round((canvasStyle.tiltIntensity ?? 0) * 100)}
@@ -451,7 +495,7 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
 
         {activeTab === 'zoom' && (
           <div className="space-y-5">
-            <Button
+            {!selectedZoom && <Button
               variant="primary"
               size="md"
               className="w-full"
@@ -468,7 +512,7 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
               }
             >
               Add Zoom at Playhead
-            </Button>
+            </Button>}
             {selectedZoom ? (() => {
               const orderedZooms = [...zoomSegments].sort((a, b) => a.startTimeMs - b.startTimeMs);
               const curIdx = orderedZooms.findIndex((z) => z.id === selectedZoom.id);
@@ -485,7 +529,7 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
               return (
                 <>
                   <InspectorSection
-                    title="Active Zoom Keyframe"
+                    title="Selected zoom"
                     noBorder
                     action={
                       <div className="flex items-center gap-0.5">
@@ -535,8 +579,43 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
                       </div>
                     }
                   >
+                    <PropertyRow label="Target">
+                      <ScrubNumberField
+                        label="X"
+                        ariaLabel="Zoom target X"
+                        value={Math.round(selectedZoom.targetX * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(pct) =>
+                          updateZoomSegment(selectedZoom.id, { targetX: pct / 100 })
+                        }
+                      />
+                      <ScrubNumberField
+                        label="Y"
+                        ariaLabel="Zoom target Y"
+                        value={Math.round(selectedZoom.targetY * 100)}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(pct) =>
+                          updateZoomSegment(selectedZoom.id, { targetY: pct / 100 })
+                        }
+                      />
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Reset focal point to center"
+                        title="Reset focal point (50%, 50%)"
+                        onClick={() =>
+                          updateZoomSegment(selectedZoom.id, { targetX: 0.5, targetY: 0.5 })
+                        }
+                      >
+                        <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
+                      </IconButton>
+                    </PropertyRow>
                     <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                      Drag the target reticle on the preview stage to reposition the focal point.
+                      Drag the target in the preview to adjust the focal point.
                     </p>
                     <SliderField
                       label="Magnification"
@@ -581,44 +660,9 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
                         }}
                       />
                     </PropertyRow>
-                    <PropertyRow
-                      label="Focal Point"
-                    >
-                      <ScrubNumberField
-                        label="X"
-                        value={Math.round(selectedZoom.targetX * 100)}
-                        min={0}
-                        max={100}
-                        unit="%"
-                        onChange={(pct) =>
-                          updateZoomSegment(selectedZoom.id, { targetX: pct / 100 })
-                        }
-                      />
-                      <ScrubNumberField
-                        label="Y"
-                        value={Math.round(selectedZoom.targetY * 100)}
-                        min={0}
-                        max={100}
-                        unit="%"
-                        onChange={(pct) =>
-                          updateZoomSegment(selectedZoom.id, { targetY: pct / 100 })
-                        }
-                      />
-                      <IconButton
-                        variant="ghost"
-                        size="sm"
-                        aria-label="Reset focal point to center"
-                        title="Reset focal point (50%, 50%)"
-                        onClick={() =>
-                          updateZoomSegment(selectedZoom.id, { targetX: 0.5, targetY: 0.5 })
-                        }
-                      >
-                        <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
-                      </IconButton>
-                    </PropertyRow>
                   </InspectorSection>
 
-                  <InspectorSection title="Spring Physics">
+                  <InspectorSection title="Zoom easing" collapsible defaultOpen={false}>
                     <div className="grid grid-cols-4 gap-1">
                       {(['snappy', 'smooth', 'bouncy', 'custom'] as SpringPreset[]).map((preset) => (
                         <button
@@ -724,7 +768,10 @@ export function InspectorSidebar({ widthPx = 304 }: { widthPx?: number }) {
                     <button
                       key={z.id}
                       type="button"
-                      onClick={() => setSelectedZoomId(z.id)}
+                      onClick={() => {
+                        setSelectedZoomId(z.id);
+                        setCurrentTimeMs(z.startTimeMs + Math.min(350, (z.endTimeMs - z.startTimeMs) / 2));
+                      }}
                       aria-pressed={z.id === selectedZoomId}
                       className={`w-full px-3 py-2 rounded-[var(--radius-sm)] border text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
                         z.id === selectedZoomId

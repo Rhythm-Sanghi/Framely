@@ -25,9 +25,17 @@ function attachRuntimeGuards(page: Page) {
 
 async function openDemoInEditor(page: Page) {
   await page.goto('/');
-  await page.getByRole('button', { name: /Explore the demo/i }).first().click();
+  await page.getByRole('button', { name: /Try the demo/i }).first().click();
   await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 25_000 });
+}
+
+async function openAudioFixtureInEditor(page: Page) {
+  await page.goto('/');
+  const fixture = path.resolve('tests', 'fixtures', 'export-with-audio.mp4');
+  await page.locator('input[type="file"][accept*=".framely"]').setInputFiles(fixture);
+  await expect(page.getByRole('button', { name: 'Export Video' })).toBeVisible();
+  await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible();
 }
 
 test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
@@ -40,10 +48,16 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.goto('/');
 
     await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /Start Recording/i }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /Explore the demo/i }).first()).toBeVisible();
-    await expect(page.getByTestId('before-after-toggle')).toBeVisible();
-    await expect(page.getByRole('region', { name: /Core studio capabilities/i })).toBeVisible();
+    const recordAction = page.getByRole('button', { name: 'Start recording', exact: true });
+    if (await page.evaluate(() => typeof navigator.mediaDevices?.getDisplayMedia === 'function')) {
+      await expect(recordAction).toBeVisible();
+    } else {
+      await expect(recordAction).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Import video', exact: true }).first()).toBeVisible();
+    }
+    await expect(page.getByRole('button', { name: /Try the demo/i }).first()).toBeVisible();
+    await expect(page.getByRole('tablist', { name: 'Framely examples' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'See what the editor can do' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
 
     const overflow = await page.evaluate(
@@ -56,9 +70,25 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
   test('Test 2: Interactive demo launches Editor, renders non-blank canvas, plays and scrubs cleanly', async ({
     page,
+    browserName,
   }) => {
     const guards = attachRuntimeGuards(page);
-    await openDemoInEditor(page);
+    if (browserName === 'webkit') {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Try the demo', exact: true }).click();
+      const playable = page.locator('canvas[data-media-ready="true"]').first();
+      const unsupportedCodec = page.getByTestId('preview-error-overlay')
+        .filter({ hasText: 'This browser cannot decode the project video codec.' });
+      await expect(playable.or(unsupportedCodec)).toBeVisible({ timeout: 30_000 });
+      if (await unsupportedCodec.isVisible()) {
+        await page.getByRole('button', { name: 'Back to Projects', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Try the demo', exact: true })).toBeVisible();
+        guards.assertClean();
+        return;
+      }
+    } else {
+      await openDemoInEditor(page);
+    }
 
     const canvas = page.locator('canvas').first();
     await expect(canvas).toBeVisible();
@@ -86,6 +116,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     expect(canvasCheck.ok, JSON.stringify(canvasCheck)).toBe(true);
 
+    // Scrubbing a paused preview must decode a different source frame.
+    await expect(canvas).toHaveAttribute('aria-busy', 'false');
+    const frameBeforeSeek = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+    await page.getByTestId('timeline-ruler').click();
+    await expect(canvas).toHaveAttribute('aria-busy', 'false');
+    await expect.poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL()))
+      .not.toBe(frameBeforeSeek);
+
     // Play briefly & pause via Space shortcut
     await page.keyboard.press('Space');
     await page.waitForTimeout(350);
@@ -97,6 +135,16 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByRole('button', { name: 'Collapse Inspector Panel' }).click();
     await expect(page.getByRole('button', { name: 'Expand Inspector Panel' })).toBeVisible();
     await page.getByRole('button', { name: 'Expand Inspector Panel' }).click();
+
+    const zoom = page.getByRole('button', { name: /^Zoom at/ }).first();
+    await zoom.press('Enter');
+    await expect(page.getByTestId('zoom-target-reticle')).toBeVisible();
+    const magnification = page.getByRole('slider', { name: 'Magnification' });
+    const previousScale = Number(await magnification.inputValue());
+    await magnification.press('ArrowLeft');
+    const nextScale = Number(await magnification.inputValue());
+    expect(nextScale).toBeLessThan(previousScale);
+    expect(nextScale).toBeGreaterThanOrEqual(previousScale - 0.11);
 
     guards.assertClean();
   });
@@ -217,7 +265,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     page,
   }) => {
     const guards = attachRuntimeGuards(page);
-    await openDemoInEditor(page);
+    await openAudioFixtureInEditor(page);
 
     const ruler = page.getByTestId('timeline-ruler');
     const box = await ruler.boundingBox();
@@ -365,58 +413,68 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     guards.assertClean();
   });
 
-  test('Test 9: Landing Before/After slider & 6 Look Recipes with 1-step Undo', async ({
+  test('Test 9: Landing example selector & Studio Looks with 1-step Undo', async ({
     page,
   }) => {
     const guards = attachRuntimeGuards(page);
     await page.goto('/');
 
-    const toggle = page.getByTestId('before-after-toggle');
-    await expect(toggle).toBeVisible();
-    const rawTab = toggle.getByRole('tab', { name: /Raw recording/i });
-    const framelyTab = toggle.getByRole('tab', { name: /Framely output/i });
-    await expect(framelyTab).toHaveAttribute('aria-selected', 'true');
-    await framelyTab.focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect(rawTab).toHaveAttribute('aria-selected', 'true');
-    await page.keyboard.press('ArrowRight');
-    await expect(framelyTab).toHaveAttribute('aria-selected', 'true');
+    const gallery = page.getByRole('tablist', { name: 'Framely examples' });
+    const zoom = gallery.getByRole('tab', { name: 'Zoom and cursor' });
+    const captions = gallery.getByRole('tab', { name: 'Captions', exact: true });
+    const timeline = gallery.getByRole('tab', { name: 'Timeline split' });
+    await expect(zoom).toHaveAttribute('aria-selected', 'true');
+    await zoom.press('ArrowRight');
+    await expect(captions).toBeFocused();
+    await expect(captions).toHaveAttribute('aria-selected', 'true');
+    await captions.press('End');
+    await expect(timeline).toBeFocused();
+    await expect(page.getByRole('tabpanel', { name: 'Timeline split' })).toBeVisible();
+    await expect(page).toHaveURL(/#example-timeline$/);
 
-    // Launch Demo and verify 6 Look Recipes
     await openDemoInEditor(page);
-    for (const label of [
-      'Product Hunt',
-      'Viral Feed',
-      'Docs / GitHub',
-      'YouTube',
-      '9:16 Shorts',
-      'Raw Clean',
+    for (const lookId of ['product-demo', 'tutorial', 'minimal', 'original']) {
+      await expect(page.getByTestId(`look-card-${lookId}`)).toBeVisible();
+    }
+    await page.getByText('Classic Looks', { exact: true }).click();
+    for (const lookId of [
+      'original',
+      'porcelain',
+      'obsidian',
+      'periwinkle',
+      'graphite',
+      'sandstone',
+      'glacier',
+      'midnight',
+      'aurora',
+      'espresso',
     ]) {
-      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+      await expect(page.getByTestId(`look-card-${lookId}`)).toBeVisible();
     }
 
-    // Apply 9:16 Shorts look and confirm canvas dims become vertical
-    await page.getByRole('button', { name: '9:16 Shorts', exact: true }).click();
-    const isVerticalAfterShorts = await page.evaluate(() => {
-      const c = document.querySelector('canvas');
-      return Boolean(c && c.height > c.width);
-    });
-    expect(isVerticalAfterShorts).toBe(true);
-
-    // Apply Product Hunt Launch look, then Ctrl+Z back to 9:16 Shorts in 1 step
-    await page.getByRole('button', { name: 'Product Hunt', exact: true }).click();
-    const isHorizontalAfterPH = await page.evaluate(() => {
+    // Applying a framing Look preserves the output ratio.
+    await page.getByTestId('look-card-product-demo').click();
+    await expect(page.getByTestId('applied-look-badge')).toHaveText('Applied');
+    const stillHorizontalAfterLook = await page.evaluate(() => {
       const c = document.querySelector('canvas');
       return Boolean(c && c.width > c.height);
     });
-    expect(isHorizontalAfterPH).toBe(true);
+    expect(stillHorizontalAfterLook).toBe(true);
 
-    await page.keyboard.press('Control+z');
-    const revertedToVertical = await page.evaluate(() => {
+    // Switch output format explicitly to 9:16 via EditorToolbar, then Ctrl+Z reverts in 1 step
+    await page.getByRole('group', { name: 'Output aspect ratio' }).getByRole('button', { name: '9:16', exact: true }).click();
+    const isVerticalAfterFormat = await page.evaluate(() => {
       const c = document.querySelector('canvas');
       return Boolean(c && c.height > c.width);
     });
-    expect(revertedToVertical).toBe(true);
+    expect(isVerticalAfterFormat).toBe(true);
+
+    await page.keyboard.press('Control+z');
+    const revertedToHorizontal = await page.evaluate(() => {
+      const c = document.querySelector('canvas');
+      return Boolean(c && c.width > c.height);
+    });
+    expect(revertedToHorizontal).toBe(true);
 
     guards.assertClean();
   });
@@ -427,8 +485,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
 
-    // Apply Viral Feed look & generate shareable #preset=v1 link inside Brand tab
-    await page.getByRole('button', { name: 'Viral Feed', exact: true }).click();
+    // Apply Periwinkle look & generate shareable #preset=v1 link inside Brand tab
+    await page.getByText('Classic Looks', { exact: true }).click();
+    await page.getByTestId('look-card-periwinkle').click();
     await page.getByRole('button', { name: 'Brand' }).click();
     await page.getByRole('button', { name: /Copy Shareable Preset Link/i }).click();
 
@@ -444,7 +503,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Open Engine Status modal & verify pre-filled GitHub Bug Report URL inside modal
     await page.getByRole('button', { name: /Engine Status/i }).click();
-    const bugLink = page.getByRole('link', { name: /Report Bug/i }).last();
+    const diagnostics = page.getByRole('dialog', { name: 'Local Engine Diagnostics' });
+    await expect(diagnostics.getByText('WebCodecs H.264 (1080p60 MP4)', { exact: true })).toBeVisible();
+    const bugLink = diagnostics.getByRole('link', { name: /Report Bug/i });
     await expect(bugLink).toBeVisible();
     const href = await bugLink.getAttribute('href');
     expect(href).toContain('/issues/new');
@@ -497,7 +558,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     });
 
     await page.goto('/');
-    await page.getByRole('button', { name: /Cursor tracking extension/i }).last().click();
+    await page.getByRole('button', { name: 'Studio tools and companion options' }).click();
+    await page.getByRole('menuitem', { name: 'Cursor tracking extension' }).click();
     await page.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
     await page.getByRole('button', { name: /Connect \/ Test Bridge/i }).click();
     await expect(page.getByRole('button', { name: /Connected · 2560x1440/i })).toBeVisible();
@@ -539,7 +601,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Bg tab -> Enable Animate Background and confirm canvas renders cleanly across timestamps
     await page.getByRole('button', { name: 'Style', exact: true }).click();
-    await page.getByLabel('Animate Background').click();
+    await page.getByLabel('Gradient motion').click();
     await page.waitForTimeout(120);
     const frame0 = await sampleCanvasChecksum();
     expect(frame0).toBeGreaterThan(0);
@@ -775,12 +837,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth
     );
     expect(mobileOverflow).toBe(false);
-    await expect(page.getByTestId('before-after-toggle')).toBeVisible();
+    await expect(page.getByRole('tablist', { name: 'Framely examples' })).toBeVisible();
     await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
-    await expect(page.getByRole('region', { name: /Core studio capabilities/i })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /A better way to show your work\./i })).toBeVisible();
+    if (await page.evaluate(() => Boolean(navigator.mediaDevices?.getDisplayMedia))) {
+      await expect(page.getByTestId('mobile-showcase-cta').getByRole('button').first()).toHaveText('Start recording');
+    }
+    await expect(page.getByRole('region', { name: 'See what the editor can do' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
-    await page.getByTestId('mobile-copy-link-btn').click();
+    await expect(page.getByTestId('mobile-copy-link-btn')).toHaveCount(0);
 
     // 2. Social OG image (1200x630), PWA PNG icons, companion ZIPs, and Cloudflare _headers
     const ogRes = await page.request.get('/og-image.png');
@@ -809,7 +873,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await openDemoInEditor(page);
 
-    await page.getByRole('button', { name: 'Interactive SaaS Demo' }).click();
+    await page.getByTestId('editor-project-title').click();
     const titleInput = page.locator('header input').first();
     await expect(titleInput).toBeVisible();
     await titleInput.fill('My Launch: v1/2?* Demo');
@@ -833,8 +897,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 1. Create a saved project, seed orphaned recording chunks, run Clean Cache & Delete Project -> chunks must remain intact
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
     await page.getByTitle('Back to Projects').click();
-    await expect(page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' })).toBeVisible();
+    await expect(page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Publish a Framely release clip' })).toBeVisible();
 
     await page.evaluate(async () => {
       await new Promise<void>((resolve, reject) => {
@@ -898,8 +964,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     guards.assertClean();
 
     // 2. Two-tab active recording lock + crash recovery with real MediaRecorder chunks
-    const browser = await chromium.launch({
+    // Use a normal disk-backed Chrome profile for persistence across renderer
+    // crashes. Browser.newContext() creates an off-the-record storage partition.
+    const ctx = await chromium.launchPersistentContext('', {
       headless: true,
+      permissions: ['camera', 'microphone'],
+      viewport: { width: 1366, height: 768 },
       args: [
         '--use-fake-ui-for-media-stream',
         '--use-fake-device-for-media-stream',
@@ -910,12 +980,74 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       ],
     });
     try {
-      const ctx = await browser.newContext({
-        permissions: ['camera', 'microphone'],
-        viewport: { width: 1366, height: 768 },
-      });
-      const tab1 = await ctx.newPage();
+      const tab1 = ctx.pages()[0];
       const tab2 = await ctx.newPage();
+      const storageEvents: string[] = [];
+      for (const tab of [tab1, tab2]) {
+        tab.on('console', (message) => {
+          if (message.text().startsWith('Recovery storage:')) storageEvents.push(message.text());
+        });
+        await tab.addInitScript(() => {
+          for (const method of ['delete', 'clear'] as const) {
+            const original = IDBObjectStore.prototype[method] as (...values: unknown[]) => IDBRequest;
+            IDBObjectStore.prototype[method] = function (this: IDBObjectStore, ...values: unknown[]) {
+              if (this.name === 'recordingChunks') {
+                console.log('Recovery storage:', method, new Error().stack);
+              }
+              return original.apply(this, values);
+            };
+          }
+          const deleteCursor = IDBCursor.prototype.delete;
+          IDBCursor.prototype.delete = function (this: IDBCursor) {
+            const store = this.source instanceof IDBObjectStore ? this.source : this.source.objectStore;
+            if (store.name === 'recordingChunks') {
+              console.log('Recovery storage: cursor.delete', this.primaryKey, new Error().stack);
+            }
+            return deleteCursor.call(this);
+          };
+        });
+      }
+      const readChunkCount = () => tab2.evaluate(() => new Promise<number>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('recordingChunks', 'readonly');
+          const count = tx.objectStore('recordingChunks').count();
+          tx.oncomplete = () => {
+            db.close();
+            resolve(count.result);
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }));
+      const readSessionChunkState = (sessionId: string) => tab2.evaluate((id) =>
+        new Promise<{ count: number; bytes: number; indexes: number[] }>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction('recordingChunks', 'readonly');
+            const chunks = tx.objectStore('recordingChunks')
+              .index('[sessionId+track]')
+              .getAll([id, 'screen']);
+            tx.oncomplete = () => {
+              db.close();
+              const nonemptyChunks = chunks.result.filter(
+                ({ blob }) => blob instanceof Blob && blob.size > 0
+              );
+              resolve({
+                count: nonemptyChunks.length,
+                bytes: nonemptyChunks.reduce((total, chunk) => total + chunk.blob.size, 0),
+                indexes: nonemptyChunks.map(({ index }) => index).sort((a, b) => a - b),
+              });
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          };
+        }), sessionId);
 
       await tab1.goto(baseURL!);
       await tab1.getByRole('button', { name: /Start Recording/i }).click();
@@ -943,15 +1075,113 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await tab2.waitForTimeout(500);
       await expect(tab2.getByText('Recover Unsaved Recording')).toBeHidden();
 
-      // Simulate Tab 1 crashing / closing mid-recording without Stop cleanup
+      // A normal tab close can end screen sharing and let the recorder save a
+      // finished project. Crash the renderer to exercise persisted recovery.
+      const captureLock = await tab1.evaluate(async () =>
+        (await navigator.locks.query()).held?.find(({ name }) => name?.startsWith('framely_recording_'))?.name
+      );
+      expect(captureLock).toBeTruthy();
+      const sessionId = captureLock!.slice('framely_recording_'.length);
+      let sessionChunksBeforeCrash = await readSessionChunkState(sessionId);
+      // A live heartbeat proves only that the session is active. Crash only
+      // after multiple nonempty chunks are visible to another tab.
+      await expect.poll(async () => {
+        sessionChunksBeforeCrash = await readSessionChunkState(sessionId);
+        return sessionChunksBeforeCrash.count;
+      }, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+      expect(
+        sessionChunksBeforeCrash.count,
+        `Expected multiple persisted screen chunks before renderer crash: ${JSON.stringify({
+          sessionChunksBeforeCrash,
+          storageEvents,
+          heartbeat: await tab2.evaluate(() => localStorage.getItem('framely_active_recording_sessions_v1')),
+        })}`
+      ).toBeGreaterThanOrEqual(2);
+      const crash = tab1.waitForEvent('crash');
+      const recorderTarget = await ctx.newCDPSession(tab1);
+      void recorderTarget.send('Page.crash').catch(() => {});
+      await crash;
       await tab1.close({ runBeforeUnload: false });
-      await tab2.waitForTimeout(400);
+      await tab2.waitForFunction(async (name) =>
+        !(await navigator.locks.query()).held?.some((lock) => lock.name === name), captureLock
+      );
+      const sessionChunksBeforeReload = await readSessionChunkState(sessionId);
+      const countBeforeReload = await readChunkCount();
+      expect(
+        sessionChunksBeforeReload.count,
+        `Screen chunks disappeared after renderer crash: ${JSON.stringify(sessionChunksBeforeReload)}`
+      ).toBeGreaterThanOrEqual(sessionChunksBeforeCrash.count);
+      expect(sessionChunksBeforeReload.bytes).toBeGreaterThanOrEqual(sessionChunksBeforeCrash.bytes);
       await tab2.reload();
-      await expect(tab2.getByText('Recover Unsaved Recording')).toBeVisible({ timeout: 10_000 });
+      const recoveryBanner = tab2.getByText('Recover Unsaved Recording');
+      try {
+        await expect(recoveryBanner).toBeVisible({ timeout: 12_000 });
+      } catch (error) {
+        const recoveryState = await tab2.evaluate(async () => {
+          const locks = await navigator.locks.query();
+          const counts = await new Promise<{ chunks: number; projects: number }>((resolve, reject) => {
+            const req = indexedDB.open('ScreenStudioWebDB');
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(['recordingChunks', 'projects'], 'readonly');
+              const chunks = tx.objectStore('recordingChunks').count();
+              const projects = tx.objectStore('projects').count();
+              tx.oncomplete = () => {
+                db.close();
+                resolve({ chunks: chunks.result, projects: projects.result });
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+          });
+          return { counts, locks, heartbeat: localStorage.getItem('framely_active_recording_sessions_v1') };
+        });
+        await test.info().attach('recording-recovery-state', {
+          body: JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, countBeforeReload, storageEvents }, null, 2),
+          contentType: 'application/json',
+        });
+        throw new Error(`Recording recovery state: ${JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, countBeforeReload, storageEvents })}`, { cause: error });
+      }
+      const sessionChunksAfterReload = await readSessionChunkState(sessionId);
+      expect(
+        sessionChunksAfterReload.count,
+        `Recovery banner appeared without screen chunks: ${JSON.stringify(sessionChunksAfterReload)}`
+      ).toBeGreaterThan(0);
       await tab2.getByRole('button', { name: 'Recover Project' }).click();
-      await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+      try {
+        await expect(tab2.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+      } catch (error) {
+        const recoveryState = await tab2.evaluate(async (id) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          const state = await new Promise<{ chunks: number; projects: number }>((resolve, reject) => {
+            req.onerror = () => reject(req.error);
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(['recordingChunks', 'projects'], 'readonly');
+              const chunks = tx.objectStore('recordingChunks').count();
+              const projects = tx.objectStore('projects').count();
+              tx.oncomplete = () => {
+                db.close();
+                resolve({ chunks: chunks.result, projects: projects.result });
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+          });
+          return {
+            ...state,
+            recoveryMessage: document.body.innerText.match(/No playable chunks found in session\.|Recovery failed[^\n]*|Recovered unsaved recording session\./)?.[0] ?? null,
+            sessionId: id,
+            heartbeat: localStorage.getItem('framely_active_recording_sessions_v1'),
+          };
+        }, sessionId);
+        await test.info().attach('recording-recovery-after-click', {
+          body: JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, sessionChunksAfterReload, countBeforeReload, storageEvents }, null, 2),
+          contentType: 'application/json',
+        });
+        throw new Error(`Recording recovery after click: ${JSON.stringify({ ...recoveryState, sessionChunksBeforeCrash, sessionChunksBeforeReload, sessionChunksAfterReload, countBeforeReload, storageEvents })}`, { cause: error });
+      }
     } finally {
-      await browser.close();
+      await ctx.close();
     }
   });
 
@@ -960,6 +1190,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
   }) => {
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
 
     // Move playhead to interior (~2s) then press Ctrl+S: must NOT split Clip 1 into Clip 2
     const ruler = page.getByTestId('timeline-ruler');
@@ -985,7 +1217,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByTitle('Back to Projects').click();
     await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
     await page.reload();
-    await page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' }).first().click();
+    await page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Publish a Framely release clip' }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Overlays', exact: true }).click();
     await page.getByRole('button', { name: 'Retention & Chapters' }).click();
@@ -999,11 +1231,13 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     await page.getByTitle('Back to Projects').click();
     await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
-    await page.getByRole('button', { name: /Explore the demo/i }).first().click();
+    await page.getByRole('button', { name: /Try the demo/i }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
     await page.getByTitle('Back to Projects').click();
     await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
-    const demoCards = page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Interactive SaaS Demo' });
+    const demoCards = page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Publish a Framely release clip' });
     await expect(demoCards).toHaveCount(2);
 
     await page.reload();
@@ -1023,6 +1257,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
   }, testInfo) => {
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
 
     const archivePromise = page.waitForEvent('download', { timeout: 30_000 });
     await page.getByRole('button', { name: '.framely', exact: true }).click();
@@ -1172,8 +1408,36 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       });
       expect(liveAfterFastBack).toBe(0);
 
-      // 3. Real recording stopped externally via browser "Stop sharing" ended event must save & release ALL tracks
+      // 3. A recorder can reject a MIME type even after reporting it as supported.
+      // A total start failure should release capture and keep setup available.
+      await page.evaluate(() => {
+        const win = window as unknown as { __rejectedRecorderTracks: Set<MediaStreamTrack> };
+        win.__rejectedRecorderTracks = new Set();
+        const start = MediaRecorder.prototype.start;
+        MediaRecorder.prototype.start = function (timeslice) {
+          if (sessionStorage.getItem('test-reject-all-recorders') || this.mimeType.includes('vp9')) {
+            this.stream.getTracks().forEach((track) => win.__rejectedRecorderTracks.add(track));
+            throw new DOMException('Recorder could not start', 'NotSupportedError');
+          }
+          return start.call(this, timeslice);
+        };
+        sessionStorage.setItem('test-reject-all-recorders', '1');
+      });
       await page.getByRole('button', { name: /Start Recording/i }).click();
+      await page.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await expect(page.getByText(/Recording could not start/)).toBeVisible();
+      await expect(page.getByRole('button', { name: /Select Screen & Record/i })).toBeEnabled();
+      expect(await page.evaluate(() => {
+        const win = window as unknown as {
+          __screenTrack: MediaStreamTrack;
+          __rejectedRecorderTracks: Set<MediaStreamTrack>;
+        };
+        return win.__screenTrack.readyState === 'ended' &&
+          [...win.__rejectedRecorderTracks].every((track) => track.readyState === 'ended');
+      })).toBe(true);
+      await page.evaluate(() => sessionStorage.removeItem('test-reject-all-recorders'));
+
+      // 4. Retrying after the failure uses VP8. External Stop Sharing saves & releases all tracks.
       await page.getByRole('button', { name: /Select Screen & Record/i }).click();
       await page.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
       await page.waitForTimeout(1600);
@@ -1297,7 +1561,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
   }, testInfo) => {
     test.setTimeout(180_000);
     const guards = attachRuntimeGuards(page);
-    await openDemoInEditor(page);
+    await openAudioFixtureInEditor(page);
     await page.getByRole('button', { name: /Export Video/i }).click();
 
     // 1. PNG Frame (1920x1080 IHDR check)
@@ -1446,6 +1710,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     test.setTimeout(120_000);
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
     await page.getByRole('button', { name: /Export Video/i }).click();
 
     // 1. Cancel MP4 export mid-flight & retry
@@ -1755,6 +2021,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
   }) => {
     const guards = attachRuntimeGuards(page);
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
 
     // 1. Export modal has role=dialog, accessible close button, and closes on Escape
     await page.getByRole('button', { name: /Export Video/i }).click();
@@ -1780,7 +2048,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 4. Extension modal & Diagnostics modal both support role=dialog + Escape
     await page.getByTitle('Back to Projects').click();
-    await page.getByRole('button', { name: /Cursor tracking extension/i }).last().click();
+    await page.getByRole('button', { name: 'Studio tools and companion options' }).click();
+    await page.getByRole('menuitem', { name: 'Cursor tracking extension' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
@@ -1819,7 +2088,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await noCapPage.setViewportSize({ width: 390, height: 844 });
     await expect(noCapPage.getByTestId('mobile-showcase-cta')).toBeVisible();
     await expect(noCapPage.getByTestId('mobile-showcase-cta').getByRole('button', { name: /Start recording/i })).toHaveCount(0);
-    await expect(noCapPage.getByText(/Demo exploration and clip imports work here/i)).toBeVisible();
+    await expect(noCapPage.getByText(/Try the demo or import a clip here/i)).toBeVisible();
+    await noCapPage.getByTestId('mobile-copy-link-btn').click();
     await noCapCtx.close();
 
     // 2. Non-video file drop gives clear supported-formats error message
@@ -1866,7 +2136,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       expect(overflow, `Landing overflow at ${vp.width}x${vp.height}`).toBe(false);
     }
 
-    // Check Editor + ExportModal fit cleanly on desktop, laptop (1280x720), and tablet (768x1024)
+    // Check the editor with its default open inspector across desktop and narrow layouts.
     await page.setViewportSize({ width: 1366, height: 768 });
     await openDemoInEditor(page);
 
@@ -1874,6 +2144,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       { width: 1920, height: 1080 },
       { width: 1280, height: 720 },
       { width: 768, height: 1024 },
+      { width: 390, height: 844 },
     ]) {
       await page.setViewportSize(vp);
       const exportBtn = page.getByRole('button', { name: /Export Video/i });
@@ -1882,6 +2153,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       expect(box).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width + 1);
+      const preview = await page.getByTestId('preview-stage-frame').boundingBox();
+      expect(preview?.height ?? 0).toBeGreaterThan(60);
 
       const editorOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
@@ -1914,7 +2187,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 2. React mounts cleanly without errors on top of pre-rendered content
     await page.goto('/');
-    await expect(page.getByRole('button', { name: /Explore the demo/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Try the demo/i }).first()).toBeVisible();
 
     // 3. Version parity across package.json, extension, diagnostics, and error boundary
     const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));
@@ -2029,51 +2302,70 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
 
-    // 1. Homepage header Navigation -> Support modal
-    await page.getByTestId('nav-support-btn').click();
-    const supportDialog = page.getByRole('dialog', { name: /Support Framely/i });
+    const headerSupport = page.getByTestId('nav-support-btn');
+    const footerSupport = page.getByTestId('footer-support-btn');
+    const supportDialog = page.getByRole('dialog', { name: 'Support Framely' });
+    await headerSupport.press('Enter');
     await expect(supportDialog).toBeVisible();
-    await expect(supportDialog.getByText('Good tools should be accessible to everyone.')).toBeVisible();
+    await expect(supportDialog.getByRole('button', { name: 'Close Support Framely' })).toBeFocused();
+    await expect(supportDialog.getByText(/free, ad-free, and open source/i)).toBeVisible();
     await expect(supportDialog.getByTestId('support-bmac-link')).toHaveAttribute(
       'href',
       'https://buymeacoffee.com/framely'
     );
-    await expect(supportDialog.getByText('RHYTHM SANGHI', { exact: true })).toBeVisible();
     await expect(supportDialog.getByTestId('support-upi-id')).toHaveText('rhythmsanghi06@pingpay');
-
     const upiHref = await supportDialog.getByTestId('open-upi-app-link').getAttribute('href');
     expect(upiHref).toContain('upi://pay?');
     expect(upiHref).toContain('pa=rhythmsanghi06%40pingpay');
     expect(upiHref).toContain('pn=RHYTHM+SANGHI');
 
-    // Verify local UPI QR image loads cleanly without broken dimensions
-    const qrImgOk = await supportDialog.locator('img').evaluate((img) => {
-      const el = img as HTMLImageElement;
-      return el.complete && el.naturalWidth > 100 && el.naturalHeight > 100;
-    });
-    expect(qrImgOk).toBe(true);
-
-    // Copy UPI ID gives accessible live confirmation
-    await supportDialog.getByTestId('copy-upi-btn').click();
-    await expect(supportDialog.getByTestId('copy-upi-btn')).toContainText('Copied');
-    await expect(
-      supportDialog.getByText('UPI ID rhythmsanghi06@pingpay copied to clipboard.')
-    ).toBeVisible();
-
-    // Dialog Tab focus trap stays inside modal & Escape closes cleanly
-    await page.keyboard.press('Tab');
-    const activeInsideDialog = await page.evaluate(() => {
-      const dlg = document.querySelector('[role="dialog"]');
-      return Boolean(dlg && document.activeElement && dlg.contains(document.activeElement));
-    });
-    expect(activeInsideDialog).toBe(true);
+    const qr = supportDialog.getByTestId('support-qr-img');
+    await expect(qr).toHaveCount(0);
+    await supportDialog.getByRole('button', { name: 'Show QR code' }).press('Enter');
+    await expect(supportDialog.getByRole('button', { name: 'Hide QR code' })).toBeFocused();
+    await qr.evaluate((image: HTMLImageElement) => image.decode());
+    expect((await qr.boundingBox())!.width).toBeGreaterThanOrEqual(250);
     await page.keyboard.press('Escape');
     await expect(supportDialog).toHaveCount(0);
+    await expect(headerSupport).toBeFocused();
 
-    // 2. Homepage Footer -> Support modal
-    await page.getByTestId('footer-support-btn').click();
-    await expect(supportDialog).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 480 });
+    await expect(headerSupport).toBeInViewport();
+    await footerSupport.click();
+    const sheet = (await supportDialog.boundingBox())!;
+    expect(sheet.y + sheet.height).toBeCloseTo(480, 0);
+    await expect(qr).toHaveCount(0);
+    await supportDialog.getByRole('button', { name: 'Show QR code' }).click();
+    expect((await qr.boundingBox())!.width).toBeGreaterThanOrEqual(224);
+    await qr.scrollIntoViewIfNeeded();
+    await expect(qr).toBeInViewport();
+    await supportDialog.getByRole('button', { name: 'Hide QR code' }).click();
+
+    const copyButton = supportDialog.getByTestId('copy-upi-btn');
+    await copyButton.click();
+    await expect(copyButton).toHaveText('Copied');
+    await expect(supportDialog.getByRole('status')).toHaveText('UPI ID copied to clipboard.');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('rhythmsanghi06@pingpay');
+    await page.evaluate(() => {
+      const writeText = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = () => {
+        navigator.clipboard.writeText = writeText;
+        return Promise.reject(new Error('Permission denied'));
+      };
+    });
+    await copyButton.click();
+    const manualId = supportDialog.getByRole('textbox', { name: 'UPI ID' });
+    await expect(manualId).toBeFocused();
+    await expect(manualId).toHaveValue('rhythmsanghi06@pingpay');
+    const selection = await manualId.evaluate((input: HTMLInputElement) =>
+      input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0));
+    expect(selection).toBe('rhythmsanghi06@pingpay');
+
+    await page.keyboard.press('Tab');
+    await expect(supportDialog.getByTestId('copy-upi-btn')).toBeFocused();
     await page.keyboard.press('Escape');
+    await expect(footerSupport).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // 3. Editor Help menu -> Quick Studio Tour + Support Framely
     await openDemoInEditor(page);
@@ -2102,6 +2394,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Create demo project and inject a simulated cached Whisper model cache entry
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
 
     // Verify adaptive preview quality cycles cleanly while keeping canvas valid
     const canvas = page.locator('canvas').first();
@@ -2209,7 +2503,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     guards.assertClean();
   });
 
-  test('Test 36: Public SEO endpoints (robots.txt, sitemap.xml, canonical) & Export Support flow', async ({
+  test('Test 36: Public SEO endpoints (robots.txt, sitemap.xml, canonical) & focused export completion', async ({
     page,
   }) => {
     const guards = attachRuntimeGuards(page);
@@ -2227,13 +2521,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const canonicalHref = await page.locator('link[rel="canonical"]').getAttribute('href');
     expect(canonicalHref).toBe('https://framely.works/');
 
-    // Fast animated GIF export shows results + understated Support card opening SupportModal
     await page.getByRole('button', { name: /Export Video/i }).click();
     await page.getByRole('button', { name: /^GIF$/i }).click();
     await page.getByRole('button', { name: /Export Animated GIF/i }).click();
-    await expect(page.getByTestId('export-support-card')).toBeVisible({ timeout: 45_000 });
-    await page.getByTestId('export-open-support-modal').click();
-    await expect(page.getByRole('dialog', { name: /Support Framely/i })).toBeVisible();
+    const result = page.getByRole('dialog', { name: 'Export Complete' });
+    await expect(result).toBeVisible({ timeout: 90_000 });
+    await expect(result.getByRole('button', { name: 'Download Again' })).toBeVisible();
+    await expect(result.getByRole('button', { name: 'New Export' })).toBeVisible();
+    await expect(result.getByTestId('export-support-card')).toHaveCount(0);
     await page.keyboard.press('Escape');
 
     guards.assertClean();
@@ -2269,6 +2564,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 3. Export demo to .framely, import twice -> creates distinct non-overwriting copy (2 projects)
     await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
     const dlPromise = page.waitForEvent('download', { timeout: 25_000 });
     await page.getByRole('button', { name: /\.framely/i }).click();
     const archiveDl = await dlPromise;
@@ -2326,9 +2623,15 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openDemoInEditor(page);
 
-    // Add 2s Freeze Frame (F) -> ~10s edited timeline
+    // The release sample is shorter than the previous fixture. Verify the freeze adds two seconds.
+    const totalTime = page.getByTestId('transport-total-time');
+    const seconds = async () => {
+      const [minutes, remainder] = (await totalTime.innerText()).split(':').map(Number);
+      return minutes * 60 + remainder;
+    };
+    const originalDuration = await seconds();
     await page.keyboard.press('f');
-    await expect(page.getByTestId('transport-total-time')).toHaveText('00:10.0', { timeout: 10_000 });
+    await expect.poll(seconds).toBeCloseTo(originalDuration + 2, 1);
 
     // Import SRT captions
     await fs.mkdir(testInfo.outputDir, { recursive: true });
@@ -2419,7 +2722,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
   test('Test 39: Audio encoding fallback exports 2-track Opus MP4 when AAC is unsupported and warns cleanly when no audio encoder exists', async ({
     page,
   }, testInfo) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const guards = attachRuntimeGuards(page);
 
     // 1. Force AudioEncoder.isConfigSupported to reject proprietary AAC while allowing Opus
@@ -2435,7 +2738,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       };
     });
 
-    await openDemoInEditor(page);
+    await openAudioFixtureInEditor(page);
     await page.getByRole('button', { name: /Export Video/i }).click();
     await expect(page.getByTestId('export-opus-audio-notice')).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: 'MP4 Video', exact: true }).click();
@@ -2504,7 +2807,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await silentPage.goto('/');
     await silentPage
       .locator('[data-testid^="project-card-"]')
-      .filter({ hasText: 'Interactive SaaS Demo' })
+      .filter({ hasText: 'export-with-audio' })
       .first()
       .click();
     await silentPage.waitForSelector('button:has-text("Export Video")', { timeout: 20_000 });
@@ -2588,6 +2891,51 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.locator('[role="menu"]')).toHaveCount(0);
     await expect(toolsBtn).toBeFocused();
 
+    await toolsBtn.click();
+    const tools = page.getByRole('menu', { name: 'Tools' });
+    await expect(tools.getByText('Support', { exact: true })).toHaveCount(0);
+    await page.mouse.click(8, 250);
+    await expect(tools).toHaveCount(0);
+    await expect(toolsBtn).toBeFocused();
+
+    await page.evaluate(() => {
+      const installEvent = new Event('beforeinstallprompt', { cancelable: true });
+      Object.assign(installEvent, {
+        prompt: async () => { document.body.dataset.installPrompted = 'true'; },
+        userChoice: Promise.resolve({ outcome: 'accepted' }),
+      });
+      window.dispatchEvent(installEvent);
+    });
+    await toolsBtn.click();
+    await tools.getByRole('menuitem', { name: 'Install desktop app' }).press('Enter');
+    await expect(page.locator('body')).toHaveAttribute('data-install-prompted', 'true');
+    await toolsBtn.click();
+    await expect(tools.getByRole('menuitem', { name: 'Install desktop app' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.setViewportSize({ width: 390, height: 280 });
+    const mobileTrigger = page.getByRole('button', { name: 'Open navigation menu' });
+    await mobileTrigger.press('Enter');
+    const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' });
+    await expect(mobileNav.getByRole('link', { name: 'Examples' })).toBeFocused();
+    await expect(mobileNav.getByRole('heading', { name: 'Tools' })).toBeVisible();
+    await expect(mobileNav.getByRole('button', { name: 'Cursor tracking extension' })).toBeAttached();
+    const menuSize = await mobileNav.evaluate((nav) => ({
+      bottom: nav.getBoundingClientRect().bottom,
+      viewport: window.innerHeight,
+      scrollable: nav.scrollHeight > nav.clientHeight,
+    }));
+    expect(menuSize.bottom).toBeLessThanOrEqual(menuSize.viewport);
+    expect(menuSize.scrollable).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(mobileTrigger).toBeFocused();
+    await mobileTrigger.click();
+    await mobileNav.getByRole('button', { name: 'Engine diagnostics' }).click();
+    await expect(page.getByRole('dialog', { name: /engine diagnostics/i })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(mobileTrigger).toBeFocused();
+    await page.setViewportSize({ width: 1366, height: 768 });
+
     // 4. Dialog focus placement, body scroll lock, aria-labelledby, and Escape focus restoration
     const badgeBtn = page.getByTestId('upload-audit-badge');
     await badgeBtn.click();
@@ -2652,14 +3000,371 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     }
     await page.keyboard.press('Escape');
 
-    // On browsers lacking both VideoEncoder and MediaRecorder (e.g., Windows Playwright WebKit),
-    // launching demo must surface an honest capability alert rather than crashing or hanging
+    // The demo opens a prerecorded archive. Decoding it doesn't require an encoder.
     if (!caps.hasVideoEncoder && !caps.hasMediaRecorder) {
-      await page.getByRole('button', { name: /Explore the demo/i }).first().click();
-      await expect(
-        page.getByText(/Media encoding \(WebCodecs and MediaRecorder\) is unavailable/i)
-      ).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('button', { name: /Try the demo/i }).first().click();
+      const playable = page.locator('canvas[data-media-ready="true"]').first();
+      const unsupportedCodec = page.getByTestId('preview-error-overlay')
+        .filter({ hasText: 'This browser cannot decode the project video codec.' });
+      await expect(playable.or(unsupportedCodec)).toBeVisible({ timeout: 25_000 });
+      await page.getByRole('button', { name: 'Back to Projects', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Try the demo', exact: true })).toBeVisible();
     }
+
+    guards.assertClean();
+  });
+
+  test('Test 42: Camera layout isolation across 16:9 <-> 9:16 switching, hide/restore, and PNG/MP4 parity', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const guards = attachRuntimeGuards(page);
+    await page.setViewportSize({ width: 1366, height: 860 });
+    await page.goto('/');
+
+    // Seed a real deterministic project with both screen + webcam video tracks in IndexedDB
+    await page.evaluate(async () => {
+      const makeClipBlob = async (color: string, label: string) => {
+        const c = document.createElement('canvas');
+        c.width = 640;
+        c.height = 360;
+        const ctx = c.getContext('2d')!;
+        const stream = c.captureStream(15);
+        const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
+        const chunks: Blob[] = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data);
+        };
+        rec.start();
+        for (let i = 0; i < 6; i++) {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText(`${label} ${i}`, 40, 80);
+          await new Promise((r) => setTimeout(r, 45));
+        }
+        await new Promise<void>((res) => {
+          rec.onstop = () => res();
+          rec.stop();
+        });
+        return new Blob(chunks, { type: 'video/webm' });
+      };
+
+      const screenBlob = await makeClipBlob('#1D2432', 'SCREEN');
+      const webcamBlob = await makeClipBlob('#596FC9', 'WEBCAM');
+      const now = Date.now();
+      const proj = {
+        id: 'proj_cam_regression_test',
+        title: 'Cam Regression Deterministic',
+        createdAt: now,
+        updatedAt: now,
+        media: {
+          screenBlobId: 'scr_cam_reg',
+          webcamBlobId: 'cam_cam_reg',
+          durationMs: 1200,
+          width: 1280,
+          height: 720,
+          hasAudio: false,
+        },
+        clips: [
+          {
+            id: 'clip_1',
+            sourceBlobId: 'scr_cam_reg',
+            sourceStartMs: 0,
+            sourceEndMs: 1200,
+            speed: 1,
+          },
+        ],
+        zoomSegments: [],
+        annotations: [],
+        keystrokes: [],
+        transcript: [],
+        captionConfig: {
+          enabled: false,
+          preset: 'editorial-clean',
+          fontSize: 34,
+          verticalPosition: 84,
+          accentColor: '#596FC9',
+          fontFamily: 'sans',
+        },
+        webcamConfig: {
+          enabled: true,
+          shape: 'circle',
+          corner: 'bottom-right',
+          sizePercent: 18,
+          borderRadius: 18,
+          borderColor: 'rgba(255,255,255,0.22)',
+          borderWidth: 2,
+          bgMode: 'original',
+          backdropColor: '#0C0C0E',
+          mirror: false,
+        },
+        canvasStyle: {
+          aspectRatio: '16:9',
+          backgroundType: 'gradient',
+          gradientId: 'obsidian',
+          solidColor: '#0C0C0E',
+          paddingPercent: 8,
+          borderRadius: 16,
+          shadowIntensity: 0.55,
+          insetBorder: true,
+          deviceFrame: 'none',
+          macWindowChrome: false,
+          macWindowTitle: '',
+        },
+        cursorConfig: {
+          enabled: true,
+          size: 1.0,
+          smoothness: 'smooth',
+          highlightClicks: true,
+          clickColor: '#596FC9',
+          hideWhenIdle: false,
+          motionBlur: false,
+        },
+        audioConfig: {
+          gainDb: 0,
+          noiseSuppression: false,
+          duckingAmount: 0.45,
+          muteScreenAudio: false,
+          muteMicAudio: false,
+        },
+      };
+
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['projects', 'mediaBlobs'], 'readwrite');
+          tx.objectStore('mediaBlobs').put({
+            id: 'scr_cam_reg',
+            blob: screenBlob,
+            mimeType: 'video/webm',
+            createdAt: now,
+          });
+          tx.objectStore('mediaBlobs').put({
+            id: 'cam_cam_reg',
+            blob: webcamBlob,
+            mimeType: 'video/webm',
+            createdAt: now,
+          });
+          tx.objectStore('projects').put(proj);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    });
+
+    await page.reload();
+    await page.locator('[data-testid="project-card-proj_cam_regression_test"], article').filter({
+      hasText: 'Cam Regression Deterministic',
+    }).first().click();
+
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 15_000 });
+    const camBox169Before = await page.locator('[title*="Drag Webcam PiP"]').boundingBox();
+    expect(camBox169Before).not.toBeNull();
+
+    // Open Camera tab, confirm 16:9 default floating placement, switch to 9:16 and customize
+    await page.getByRole('button', { name: 'Camera', exact: true }).click();
+    const arGroup = page.getByRole('group', { name: 'Output aspect ratio' });
+    await arGroup.getByRole('button', { name: '9:16', exact: true }).click();
+
+    // Change 9:16 composition independently to Vertical Stack, then back to Floating Top Left
+    await page.getByTestId('composition-mode-vertical-stack').click();
+    await page.getByTestId('composition-mode-floating').click();
+    await page.getByRole('button', { name: 'Top Left', exact: true }).click();
+
+    // Repeated aspect switching 6x must NOT accumulate camera scaling or lose 16:9 placement
+    for (let i = 0; i < 3; i++) {
+      await arGroup.getByRole('button', { name: '16:9', exact: true }).click();
+      await arGroup.getByRole('button', { name: '9:16', exact: true }).click();
+    }
+    await arGroup.getByRole('button', { name: '16:9', exact: true }).click();
+
+    const camBox169After = await page.locator('[title*="Drag Webcam PiP"]').boundingBox();
+    expect(camBox169After).not.toBeNull();
+    expect(Math.abs(camBox169After!.width - camBox169Before!.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(camBox169After!.x - camBox169Before!.x)).toBeLessThanOrEqual(2);
+
+    // Hide camera -> handle disappears, camera source preserved -> restore brings it back
+    await page.getByLabel(/Show Camera Layer/i).click();
+    await expect(page.locator('[title*="Drag Webcam PiP"]')).toHaveCount(0);
+    await page.getByLabel(/Show Camera Layer/i).click();
+    await expect(page.locator('[title*="Drag Webcam PiP"]')).toBeVisible();
+
+    const webcamBlobIdAfterHide = await page.evaluate(async () => {
+      return await new Promise<string | undefined>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const get = db.transaction('projects', 'readonly').objectStore('projects').get('proj_cam_regression_test');
+          get.onsuccess = () => {
+            db.close();
+            resolve(get.result?.media?.webcamBlobId);
+          };
+        };
+      });
+    });
+    expect(webcamBlobIdAfterHide).toBe('cam_cam_reg');
+
+    // A PiP keyframe overrides the aspect's split composition. Hiding a camera
+    // during a split keyframe must bring the screen recording back to full width.
+    const stagePixel = () => page.locator('canvas[data-media-ready="true"]').first().evaluate((canvas: HTMLCanvasElement) =>
+      Array.from(canvas.getContext('2d')!.getImageData(canvas.width * 0.76, canvas.height * 0.5, 1, 1).data)
+    );
+    const screenPixel = await stagePixel();
+    await page.getByTestId('composition-mode-split').click();
+    await page.getByRole('button', { name: 'PiP Corner', exact: true }).click();
+    await expect(page.locator('[title*="Drag Webcam PiP"]')).toBeVisible({ timeout: 3000 });
+    await expect.poll(stagePixel).toEqual(screenPixel);
+    await page.getByRole('button', { name: 'Clear All', exact: true }).click();
+    await page.getByRole('button', { name: 'Split Screen', exact: true }).last().click();
+    await page.getByLabel(/Show Camera Layer/i).click();
+    await expect.poll(stagePixel).toEqual(screenPixel);
+    await page.getByRole('button', { name: 'Clear All', exact: true }).click();
+    await page.getByLabel(/Show Camera Layer/i).click();
+    await page.getByTestId('composition-mode-floating').click();
+
+    // PNG frame export + MP4 video export succeed cleanly
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    const [pngDlPromise] = [page.waitForEvent('download')];
+    await page.getByRole('button', { name: /PNG Frame/i }).click();
+    const pngDl = await pngDlPromise;
+    expect(pngDl.suggestedFilename()).toMatch(/\.png$/i);
+
+    await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+    await expect(page.getByText(/Measured output:/i)).toBeVisible({ timeout: 45_000 });
+    await page.keyboard.press('Escape');
+
+    guards.assertClean();
+  });
+
+  test('Test 43: Legacy v2.0.1 Shorts layout recovery & Publishing Export Preset disclosure', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
+
+    // Inject a legacy v2.0.1 Shorts split layout segment via IndexedDB reload
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('projects', 'readwrite');
+          const store = tx.objectStore('projects');
+          const allReq = store.getAll();
+          allReq.onsuccess = () => {
+            const latest = allReq.result.sort((a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt)[0];
+            latest.layoutSegments = [
+              { id: 'lay_shorts_legacy_01', startTimeMs: 0, endTimeMs: latest.media.durationMs, layout: 'split' },
+            ];
+            store.put(latest);
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    });
+
+    await page.reload();
+    await page.locator('[data-testid^="project-card-"]').first().click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 15_000 });
+
+    // Recovery banner surfaces explicitly in Camera & Layout tab and restores cleanly
+    await page.getByRole('button', { name: 'Camera', exact: true }).click();
+    await expect(page.getByTestId('camera-layout-recovery-banner')).toBeVisible();
+    await page.getByTestId('restore-floating-camera-btn').click();
+    await expect(page.getByTestId('camera-layout-recovery-banner')).toHaveCount(0);
+
+    // Publishing Presets disclose changes before modifying optional composition
+    await page.getByRole('button', { name: /Export Video/i }).click();
+    await page.getByTestId('export-preset-shorts-9x16').click();
+    await expect(page.getByTestId('export-preset-disclosure')).toBeVisible();
+    await expect(page.getByTestId('export-preset-disclosure')).toContainText('9:16');
+    await page.keyboard.press('Escape');
+
+    guards.assertClean();
+  });
+
+  test('Test 44: Studio Looks preview/cancel, atomic undo, Original vs Restore Previous vs Reset, and ProjectLibrary CRUD', async ({
+    page,
+  }) => {
+    const guards = attachRuntimeGuards(page);
+    await openDemoInEditor(page);
+    await page.getByRole('button', { name: 'Keep a copy' }).click();
+    await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
+
+    // 0. Customize framing to 3.5% Dense before applying any Studio Look
+    await page.getByTestId('look-card-original').click();
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    await page.getByRole('button', { name: '3.5% Dense', exact: true }).click();
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
+
+    // 1. Apply Product Demo look
+    await page.getByTestId('look-card-product-demo').click();
+    await expect(page.getByTestId('applied-look-badge')).toHaveText('Applied');
+
+    // 2. Hover-preview Tutorial without committing, then Cancel Preview -> restores Product Demo & adds 0 undo steps
+    await page.getByTestId('look-card-tutorial').hover();
+    await expect(page.getByTestId('look-preview-banner')).toBeVisible();
+    await page.getByTestId('cancel-look-preview-btn').click();
+    await expect(page.getByTestId('look-preview-banner')).toHaveCount(0);
+    await expect(page.getByTestId('applied-look-badge')).toHaveText('Applied');
+
+    // 3. Apply Tutorial -> 1 undo step restores Product Demo; redo restores Tutorial
+    await page.getByTestId('look-card-tutorial').click();
+    await page.keyboard.press('Control+z');
+    await expect(page.getByTestId('look-card-product-demo')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Control+Shift+z');
+    await expect(page.getByTestId('look-card-tutorial')).toHaveAttribute('aria-selected', 'true');
+
+    // 4. Customizing a look property (e.g. padding in Frame tab) marks look as Customized
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    await page.getByRole('button', { name: '0% Bleed', exact: true }).click();
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
+    await expect(page.getByTestId('applied-look-badge')).toHaveText('Customized');
+
+    // 5. Restore Previous Appearance restores pre-look 3.5% Dense appearance (appliedLook cleared)
+    await page.getByTestId('restore-previous-appearance-btn').click();
+    await expect(page.getByTestId('applied-look-badge')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Frame', exact: true }).click();
+    await expect(page.getByRole('button', { name: '3.5% Dense', exact: true })).toHaveClass(/bg-\[var\(--bg-selected\)\]/);
+    await page.getByRole('button', { name: 'Style', exact: true }).click();
+
+    // 6. Apply Minimal, then Remove Look strips look styling to Original (0% padding) cleanly
+    await page.getByTestId('look-card-minimal').click();
+    await page.getByTestId('look-card-original').click();
+    await expect(page.getByTestId('applied-look-badge')).toHaveCount(0);
+    await expect(page.getByTestId('look-card-original')).toHaveAttribute('aria-selected', 'true');
+
+    // 7. Reset Visuals button & category Reset Backdrop button work
+    await page.getByTestId('reset-backdrop-btn').click();
+    await page.getByTestId('reset-visual-appearance-btn').click();
+
+    // 8. Return to LandingPage -> ProjectLibrary displays project card with inline rename & Archive button
+    await page.getByRole('button', { name: /Back to projects/i }).click();
+    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    const renameBtn = page.getByRole('button', { name: /^Rename /i }).first();
+    await renameBtn.click();
+    const renameInput = page.locator('[data-testid^="project-card-"] input').first();
+    await renameInput.fill('Refined Studio Project');
+    await renameInput.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Refined Studio Project' })).toBeVisible();
+
+    const archiveBtn = page.getByRole('button', { name: /Archive/i }).first();
+    await expect(archiveBtn).toBeVisible();
 
     guards.assertClean();
   });

@@ -77,7 +77,7 @@ export function InspectorSection({
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
-            className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] rounded-[var(--radius-xs)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors cursor-pointer"
           >
             {open ? (
               <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" />

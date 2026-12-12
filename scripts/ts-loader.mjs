@@ -31,7 +31,7 @@ registerHooks({
   load(url, context, nextLoad) {
     if (url.endsWith('.ts') || url.endsWith('.tsx')) {
       const source = fs.readFileSync(fileURLToPath(url), 'utf8');
-      const stripped = stripTypeScriptTypes(source, { mode: 'transform' });
+      const stripped = stripTypeScriptTypes(source);
       return {
         format: 'module',
         source: stripped,

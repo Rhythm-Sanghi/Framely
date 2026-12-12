@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -8,22 +10,57 @@ const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json')
   version: string;
 };
 
+// Ship the exact runtime installed with Transformers. Compress the binary so
+// the larger Asyncify build fits Cloudflare Pages' 25 MiB asset limit.
+const requireFromTransformers = createRequire(createRequire(import.meta.url).resolve('@huggingface/transformers'));
+const ortDist = dirname(requireFromTransformers.resolve('onnxruntime-web'));
+const { version: ortVersion } = JSON.parse(readFileSync(resolve(ortDist, '../package.json'), 'utf8')) as { version: string };
+const speechRuntimePath = `speech-runtime/${ortVersion}/`;
+
+function serveWhisperRuntime(): Plugin {
+  const assets = new Map<string, { contents: Buffer; mime: string }>();
+  for (const suffix of ['', '.asyncify']) {
+    const stem = `ort-wasm-simd-threaded${suffix}`;
+    const factory = readFileSync(resolve(ortDist, `${stem}.mjs`));
+    const binary = gzipSync(readFileSync(resolve(ortDist, `${stem}.wasm`)));
+    if (binary.byteLength >= 25 * 1024 * 1024) {
+      throw new Error(`Whisper runtime exceeds the static host asset limit: ${stem}`);
+    }
+    assets.set(`${speechRuntimePath}${stem}.mjs`, { contents: factory, mime: 'text/javascript' });
+    // Avoid .gz, which static servers may transparently decode before fetch returns.
+    assets.set(`${speechRuntimePath}${stem}.wasm.bin`, { contents: binary, mime: 'application/octet-stream' });
+  }
+  return {
+    name: 'serve-whisper-runtime',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = req.url?.split('?')[0]?.slice(1) ?? '';
+        const asset = assets.get(name);
+        if (!asset) return next();
+        res.setHeader('Content-Type', asset.mime);
+        res.setHeader('Content-Length', asset.contents.byteLength);
+        res.end(asset.contents);
+      });
+    },
+    generateBundle() {
+      for (const [fileName, { contents }] of assets) {
+        this.emitFile({ type: 'asset', fileName, source: contents });
+      }
+    },
+  };
+}
+
 /**
- * Cloudflare Pages enforces a 25 MiB per-file limit.
- * Strip any >20 MiB ONNX WASM assets from dist/ since whisperWorker loads them from jsDelivr CDN.
+ * Skip unused oversized binaries emitted by dependencies. The app loads the
+ * versioned speech runtime above instead.
  */
 function stripOversizedWasmForCloudflarePages(): Plugin {
   return {
     name: 'strip-oversized-wasm',
     generateBundle(_options, bundle) {
-      const limitBytes = 20 * 1024 * 1024;
       for (const [fileName, asset] of Object.entries(bundle)) {
-        if (
-          fileName.endsWith('.wasm') &&
-          asset.type === 'asset' &&
-          asset.source instanceof Uint8Array &&
-          asset.source.byteLength > limitBytes
-        ) {
+        if (fileName.endsWith('.wasm') && asset.type === 'asset' &&
+          asset.source instanceof Uint8Array && asset.source.byteLength > 20 * 1024 * 1024) {
           delete bundle[fileName];
         }
       }
@@ -53,7 +90,7 @@ function generateOfflineServiceWorker(): Plugin {
       ]);
 
       for (const fileName of Object.keys(bundle)) {
-        if (fileName.endsWith('.map')) continue;
+        if (fileName.endsWith('.map') || fileName.startsWith(speechRuntimePath)) continue;
         precacheUrls.add(`/${fileName}`);
       }
 
@@ -88,7 +125,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/speech-runtime/')) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(
@@ -150,11 +187,13 @@ function injectProductionOgUrls(): Plugin {
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __WHISPER_RUNTIME_PATH__: JSON.stringify(speechRuntimePath),
   },
   plugins: [
     react(),
     tailwindcss(),
     stripOversizedWasmForCloudflarePages(),
+    serveWhisperRuntime(),
     generateOfflineServiceWorker(),
     injectProductionOgUrls(),
   ],

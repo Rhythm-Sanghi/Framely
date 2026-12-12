@@ -22,7 +22,7 @@ import {
   Heart,
 } from 'lucide-react';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
-import { applyLookRecipe, LOOK_RECIPES } from '../../engine/presets/lookRecipes';
+import { LOOK_RECIPES } from '../../engine/presets/lookRecipes';
 import { exportFramelyArchive } from '../../engine/storage/projectArchive';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import type { InspectorTab } from '../../types/project';
@@ -352,20 +352,36 @@ export function CommandPalette() {
       },
     ];
 
-    const recipes: PaletteItem[] = LOOK_RECIPES.map((r) => ({
-      id: `look-${r.id}`,
-      category: 'Look Recipe',
-      label: `Apply Look: ${r.name}`,
-      description: r.tagline,
-      keywords: `recipe preset look theme ${r.shortName} ${r.tagline}`,
-      icon: Sparkles,
-      run: () => {
-        const st = useProjectStore.getState();
-        if (!st.project) return;
-        st.replaceProjectAtomic(applyLookRecipe(st.project, r));
-        st.addToast(`Applied "${r.name}" look`, 'success');
+    const recipes: PaletteItem[] = [
+      ...LOOK_RECIPES.map((r) => ({
+        id: `look-${r.id}`,
+        category: 'Look Recipe' as const,
+        label: `Apply Look: ${r.name}`,
+        description: r.tagline,
+        keywords: `recipe preset look theme ${r.shortName} ${r.tagline}`,
+        icon: Sparkles,
+        run: () => {
+          const st = useProjectStore.getState();
+          if (!st.project) return;
+          st.applyLook(r.id);
+          st.addToast(`Applied "${r.name}" look`, 'success');
+        },
+      })),
+      {
+        id: 'look-remove',
+        category: 'Look Recipe' as const,
+        label: 'Remove Applied Studio Look',
+        description: 'Return to clean Original framing while preserving media, timeline, and camera',
+        keywords: 'remove reset look clear styling',
+        icon: Sparkles,
+        run: () => {
+          const st = useProjectStore.getState();
+          if (!st.project) return;
+          st.removeLook();
+          st.addToast('Removed Studio Look styling', 'info');
+        },
       },
-    }));
+    ];
 
     const tabs: PaletteItem[] = INSPECTOR_TAB_LIST.map((t) => ({
       id: `tab-${t.id}`,

@@ -41,6 +41,32 @@ class ScreenStudioDatabase extends Dexie {
 }
 
 export const db = new ScreenStudioDatabase();
+let demoMedia: Map<string, MediaBlobRecord> | null = null;
+
+export function openDemoMedia(records: MediaBlobRecord[]): void {
+  demoMedia = new Map(records.map((record) => [record.id, record]));
+}
+
+export function discardDemoMedia(): void {
+  demoMedia = null;
+}
+
+export async function keepDemoMediaAndProject(project: Project): Promise<void> {
+  const records = demoMedia;
+  if (!records) throw new Error('The demo is no longer open.');
+
+  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+    await putProject(project);
+    // Include any media the user added while the first writes were in flight.
+    let savedCount = 0;
+    while (savedCount !== records.size) {
+      savedCount = records.size;
+      await db.mediaBlobs.bulkPut([...records.values()]);
+    }
+  });
+  if (demoMedia === records) demoMedia = null;
+  notifyDataSync('projects-changed');
+}
 
 export async function saveBrandPreset(preset: BrandPreset): Promise<void> {
   await db.brandPresets.put(preset);
@@ -56,13 +82,17 @@ export async function deleteBrandPreset(id: string): Promise<void> {
 
 let lastMonotonicProjectTs = 0;
 
-export async function saveProject(project: Project): Promise<void> {
+async function putProject(project: Project): Promise<void> {
   const now = Date.now();
   lastMonotonicProjectTs = Math.max(now, lastMonotonicProjectTs + 1);
   await db.projects.put({
     ...project,
     updatedAt: lastMonotonicProjectTs,
   });
+}
+
+export async function saveProject(project: Project): Promise<void> {
+  await putProject(project);
   notifyDataSync('projects-changed');
 }
 
@@ -255,19 +285,22 @@ export async function getProjectStorageBreakdown(): Promise<StorageBreakdownRepo
 }
 
 export async function saveMediaBlob(id: string, blob: Blob, mimeType: string): Promise<void> {
-  await db.mediaBlobs.put({
+  const record = {
     id,
     blob,
     mimeType,
     createdAt: Date.now(),
-  });
+  };
+  if (demoMedia) demoMedia.set(id, record);
+  else await db.mediaBlobs.put(record);
 }
 
 export async function loadMediaBlob(id: string): Promise<MediaBlobRecord | undefined> {
-  return db.mediaBlobs.get(id);
+  return demoMedia?.get(id) ?? db.mediaBlobs.get(id);
 }
 
 export async function deleteMediaBlob(id: string): Promise<void> {
+  if (demoMedia?.delete(id)) return;
   await db.mediaBlobs.delete(id);
 }
 
@@ -277,12 +310,15 @@ export async function appendRecordingChunk(
   index: number,
   blob: Blob
 ): Promise<void> {
-  await db.recordingChunks.add({
-    sessionId,
-    track,
-    index,
-    blob,
-    timestamp: Date.now(),
+  await db.open();
+  const record: RecordingChunkRecord = { sessionId, track, index, blob, timestamp: Date.now() };
+  // These chunks are the only copy before Stop & Edit. Default durability can
+  // acknowledge a write before the backing store has flushed it.
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.backendDB().transaction('recordingChunks', 'readwrite', { durability: 'strict' });
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error('Recording chunk write was interrupted.'));
+    transaction.objectStore('recordingChunks').add(record);
   });
 }
 

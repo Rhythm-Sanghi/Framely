@@ -8,6 +8,7 @@ export interface DialogProps {
   description?: string;
   closeLabel?: string;
   maxWidthClass?: string;
+  mobileSheet?: boolean;
   footer?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -15,20 +16,16 @@ export interface DialogProps {
 let openDialogCount = 0;
 let savedBodyOverflow: string | null = null;
 
-export function Dialog({
-  open,
-  onClose,
-  title,
-  description,
-  closeLabel,
-  maxWidthClass = 'max-w-lg',
-  footer,
-  children,
-}: DialogProps) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  const descId = useId();
+export function useDialogFocus(
+  open: boolean,
+  onClose: () => void,
+  dialogRef: React.RefObject<HTMLDivElement | null>,
+  closeRef: React.RefObject<HTMLButtonElement | null>
+) {
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -46,7 +43,7 @@ export function Dialog({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
@@ -87,13 +84,33 @@ export function Dialog({
         prevFocus.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open, dialogRef, closeRef]);
+
+}
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  closeLabel,
+  maxWidthClass = 'max-w-lg',
+  mobileSheet = false,
+  footer,
+  children,
+}: DialogProps) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const descId = useId();
+
+  useDialogFocus(open, onClose, dialogRef, closeRef);
 
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      className={`fixed inset-0 z-50 flex justify-center bg-black/75 backdrop-blur-xs ${mobileSheet ? 'items-end sm:items-center sm:p-4' : 'items-center p-4'}`}
       onClick={onClose}
     >
       <div
@@ -104,7 +121,7 @@ export function Dialog({
         aria-describedby={description ? descId : undefined}
         onClick={(e) => e.stopPropagation()}
         style={{ boxShadow: 'var(--shadow-dialog)' }}
-        className={`w-full ${maxWidthClass} max-h-[calc(100vh-2rem)] flex flex-col rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden transition-opacity duration-[var(--dur-dialog)]`}
+        className={`w-full ${maxWidthClass} flex flex-col bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden motion-safe:transition-opacity duration-[var(--dur-dialog)] ${mobileSheet ? 'max-h-[calc(100dvh-1rem)] rounded-t-[var(--radius-lg)] sm:max-h-[calc(100dvh-2rem)] sm:rounded-[var(--radius-lg)]' : 'max-h-[calc(100vh-2rem)] rounded-[var(--radius-lg)]'}`}
       >
         <div className="px-5 py-4 border-b border-[var(--divider-subtle)] flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
@@ -122,12 +139,12 @@ export function Dialog({
             type="button"
             onClick={onClose}
             aria-label={closeLabel ?? `Close ${title}`}
-            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)] cursor-pointer shrink-0"
+            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)] cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto min-h-0 flex-1">{children}</div>
+        <div className={`p-5 overflow-y-auto min-h-0 flex-1 ${mobileSheet ? 'overscroll-contain max-sm:pb-[max(1.25rem,env(safe-area-inset-bottom))]' : ''}`}>{children}</div>
         {footer && (
           <div className="px-5 py-3 border-t border-[var(--divider-subtle)] bg-[var(--bg-elevated)] flex items-center justify-end gap-2 shrink-0">
             {footer}
@@ -203,6 +220,8 @@ export interface MenuItem {
   id: string;
   label: string;
   shortcut?: string;
+  icon?: React.ReactNode;
+  description?: string;
   danger?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -211,11 +230,16 @@ export interface MenuItem {
 function MenuSurface({
   items,
   onClose,
+  label,
+  maxHeight,
 }: {
   items: readonly MenuItem[];
   onClose: () => void;
+  label?: string;
+  maxHeight?: number;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const itemId = useId();
 
   useEffect(() => {
     const enabled = menuRef.current?.querySelectorAll<HTMLButtonElement>(
@@ -258,27 +282,38 @@ function MenuSurface({
     <div
       ref={menuRef}
       role="menu"
+      aria-label={label}
       onKeyDown={handleKeyDown}
-      style={{ boxShadow: 'var(--shadow-menu)' }}
-      className="min-w-44 max-h-[calc(100vh-2rem)] overflow-y-auto py-1 rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+      style={{ boxShadow: 'var(--shadow-menu)', maxHeight }}
+      className={`max-w-[calc(100vw-2rem)] max-h-[min(65dvh,26rem)] overflow-y-auto overscroll-contain rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] ${label ? 'w-80 p-1.5' : 'w-max min-w-44 p-1'}`}
     >
       {items.map((item) => (
         <button
           key={item.id}
           type="button"
           role="menuitem"
+          aria-labelledby={`${itemId}-${item.id}`}
+          aria-describedby={item.description ? `${itemId}-${item.id}-description` : undefined}
           disabled={item.disabled}
           onClick={() => {
-            item.onSelect();
             onClose();
+            item.onSelect();
           }}
-          className={`w-full px-3 py-1.5 text-left text-[13px] flex items-center justify-between gap-4 transition-colors duration-[var(--dur-menu)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus-visible:bg-[var(--bg-interactive)] ${
+          className={`w-full rounded-md px-2.5 text-left text-[13px] flex items-center justify-between gap-4 motion-safe:transition-colors duration-[var(--dur-menu)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus-visible:bg-[var(--bg-interactive)] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] ${label ? 'min-h-11 py-2.5' : 'min-h-9 py-1.5'} ${
             item.danger
               ? 'text-[var(--status-error-text)] hover:bg-[var(--status-error)]/15'
               : 'text-[var(--text-primary)] hover:bg-[var(--bg-interactive)]'
           }`}
         >
-          <span>{item.label}</span>
+          <span className="flex min-w-0 items-start gap-2.5">
+            {item.icon && <span aria-hidden="true" className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-[var(--text-secondary)]">{item.icon}</span>}
+            <span className="min-w-0 break-words">
+              <span id={`${itemId}-${item.id}`} className={label ? 'block font-medium' : undefined}>{item.label}</span>
+              {item.description && (
+                <span id={`${itemId}-${item.id}-description`} className="mt-0.5 block text-xs leading-snug text-[var(--text-secondary)]">{item.description}</span>
+              )}
+            </span>
+          </span>
           {item.shortcut && (
             <kbd className="font-mono text-xs text-[var(--text-muted)]">{item.shortcut}</kbd>
           )}
@@ -291,13 +326,18 @@ function MenuSurface({
 export function DropdownMenu({
   trigger,
   items,
+  label,
+  placement = 'auto',
 }: {
   trigger: (props: { open: boolean; toggle: () => void }) => React.ReactNode;
   items: readonly MenuItem[];
+  label?: string;
+  placement?: 'auto' | 'above';
 }) {
   const [open, setOpen] = useState(false);
   const [alignLeft, setAlignLeft] = useState(false);
   const [openAbove, setOpenAbove] = useState(false);
+  const [maxHeight, setMaxHeight] = useState<number>();
   const rootRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -308,21 +348,38 @@ export function DropdownMenu({
       rootRef.current?.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])') ??
       null;
     if (target && target.isConnected) {
-      requestAnimationFrame(() => target.focus());
+      target.focus({ preventScroll: true });
     }
   };
 
   useLayoutEffect(() => {
     if (!open || !rootRef.current) return;
-    const rect = rootRef.current.getBoundingClientRect();
-    setAlignLeft(rect.right < 190);
-    setOpenAbove(window.innerHeight - rect.bottom < 220 && rect.top > 220);
-  }, [open]);
+    const position = () => {
+      if (!rootRef.current) return;
+      const rect = rootRef.current.getBoundingClientRect();
+      setAlignLeft(rect.right < 220 && window.innerWidth - rect.left > rect.right);
+      setOpenAbove(placement === 'above' || (window.innerHeight - rect.bottom < 220 && rect.top > 220));
+      if (placement === 'above') {
+        setMaxHeight(Math.min(Math.floor(window.innerHeight * 0.65), Math.max(0, rect.top - 12)));
+      }
+    };
+    position();
+    if (placement === 'above') {
+      window.addEventListener('resize', position);
+      return () => window.removeEventListener('resize', position);
+    }
+  }, [open, placement]);
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      setOpen(false);
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) {
+          returnFocusRef.current?.focus({ preventScroll: true });
+        }
+      });
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -330,10 +387,10 @@ export function DropdownMenu({
         closeAndRestoreFocus();
       }
     };
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
     window.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('pointerdown', onDown);
       window.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -344,7 +401,10 @@ export function DropdownMenu({
         open,
         toggle: () => {
           if (!open) {
-            returnFocusRef.current = document.activeElement as HTMLElement | null;
+            const focused = document.activeElement;
+            returnFocusRef.current = focused instanceof HTMLElement && rootRef.current?.contains(focused)
+              ? focused
+              : rootRef.current?.querySelector('button') ?? null;
           }
           setOpen((v) => !v);
         },
@@ -355,7 +415,7 @@ export function DropdownMenu({
             openAbove ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           }`}
         >
-          <MenuSurface items={items} onClose={closeAndRestoreFocus} />
+          <MenuSurface items={items} onClose={closeAndRestoreFocus} label={label} maxHeight={maxHeight} />
         </div>
       )}
     </div>

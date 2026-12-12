@@ -1,31 +1,46 @@
 /// <reference lib="webworker" />
 import { pipeline, env } from '@huggingface/transformers';
-import type { TranscriptWord } from '../types/project';
+import { readWhisperTimings, isWordTimingUnsupported, type WhisperOutput } from '../engine/compositor/whisperTimings';
+
+declare const __WHISPER_RUNTIME_PATH__: string;
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
-if (env.backends?.onnx?.wasm) {
-  env.backends.onnx.wasm.wasmPaths =
-    'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/';
-  // Standard static hosts (e.g. Cloudflare Pages without COOP/COEP) lack SharedArrayBuffer;
-  // force single-threaded WASM so ONNX Runtime never crashes.
-  if (!self.crossOriginIsolated) {
-    env.backends.onnx.wasm.numThreads = 1;
-  }
+// Framely caches its own versioned runtime, separate from downloaded model weights.
+env.useWasmCache = false;
+
+async function fetchRuntimeAsset(url: string) {
+  const cache = typeof caches === 'undefined'
+    ? undefined
+    : await caches.open('framely-whisper-runtime').catch(() => undefined);
+  const cached = await cache?.match(url).catch(() => undefined);
+  if (cached) return cached;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Whisper runtime download failed (HTTP ${response.status}). Try Generate AI Captions again.`);
+  await cache?.put(url, response.clone()).catch(() => undefined);
+  return response;
 }
 
-const FILLER_WORDS = new Set([
-  'um',
-  'umm',
-  'uh',
-  'uhh',
-  'er',
-  'erm',
-  'ah',
-  'ahh',
-  'hmm',
-  'hm',
-]);
+let runtimeReady = false;
+async function prepareRuntime() {
+  const wasm = env.backends?.onnx?.wasm;
+  if (runtimeReady || !wasm) return;
+  const libraryPaths = wasm.wasmPaths;
+  const suffix = typeof libraryPaths === 'object' && String(libraryPaths.mjs).endsWith('ort-wasm-simd-threaded.mjs')
+    ? ''
+    : '.asyncify';
+  const stem = `${import.meta.env.BASE_URL}${__WHISPER_RUNTIME_PATH__}ort-wasm-simd-threaded${suffix}`;
+  const [factory, binary] = await Promise.all([
+    fetchRuntimeAsset(new URL(`${stem}.mjs`, self.location.origin).href),
+    fetchRuntimeAsset(new URL(`${stem}.wasm.bin`, self.location.origin).href),
+  ]);
+  const stream = binary.body?.pipeThrough(new DecompressionStream('gzip'));
+  if (!stream) throw new Error('Whisper runtime download did not contain a binary.');
+  wasm.wasmBinary = new Uint8Array(await new Response(stream).arrayBuffer());
+  wasm.wasmPaths = { mjs: URL.createObjectURL(new Blob([await factory.text()], { type: 'text/javascript' })) };
+  if (!self.crossOriginIsolated) wasm.numThreads = 1;
+  runtimeReady = true;
+}
 
 interface TranscribeRequest {
   type: 'TRANSCRIBE';
@@ -34,13 +49,7 @@ interface TranscribeRequest {
   language?: string;
 }
 
-type AsrPipeline = (
-  audio: Float32Array,
-  options?: Record<string, unknown>
-) => Promise<{
-  text?: string;
-  chunks?: { text: string; timestamp: [number, number | null] }[];
-}>;
+type AsrPipeline = (audio: Float32Array, options: Record<string, unknown>) => Promise<WhisperOutput>;
 
 let cachedPipe: AsrPipeline | null = null;
 let cachedModelId: string | null = null;
@@ -59,15 +68,6 @@ async function detectDevice(): Promise<'webgpu' | 'wasm'> {
   return 'wasm';
 }
 
-function cleanWord(text: string): string {
-  return text.trim();
-}
-
-function isFillerToken(word: string): boolean {
-  const normalized = word.toLowerCase().replace(/[^a-z]/g, '');
-  return FILLER_WORDS.has(normalized);
-}
-
 self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
   const msg = event.data;
   if (!msg || msg.type !== 'TRANSCRIBE') return;
@@ -76,6 +76,7 @@ self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
     const device = await detectDevice();
     self.postMessage({ type: 'STATUS', status: `Initializing Whisper (${device.toUpperCase()})...`, device });
 
+    await prepareRuntime();
     if (!cachedPipe || cachedModelId !== msg.modelId || cachedDevice !== device) {
       const created = await pipeline('automatic-speech-recognition', msg.modelId, {
         device,
@@ -98,99 +99,33 @@ self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
     self.postMessage({ type: 'STATUS', status: 'Transcribing audio locally...', device });
 
     const isMultilingual = msg.modelId === 'onnx-community/whisper-base';
-    const output = await cachedPipe(msg.audio16k, {
-      return_timestamps: 'word',
+    const options = {
       chunk_length_s: 30,
       stride_length_s: 5,
       ...(isMultilingual ? { language: msg.language || 'en', task: 'transcribe' } : {}),
-    });
-
-    const words: TranscriptWord[] = [];
-    if (Array.isArray(output.chunks) && output.chunks.length > 0) {
-      let lastAcceptedStartMs = 0;
-      let lastAcceptedEndMs = 0;
-      const recentWindow: { norm: string; startMs: number }[] = [];
-
-      for (let i = 0; i < output.chunks.length; i++) {
-        const chunk = output.chunks[i];
-        const wordText = cleanWord(chunk.text);
-        if (!wordText) continue;
-
-        const rawStart = chunk.timestamp?.[0];
-        const startSec =
-          typeof rawStart === 'number' && Number.isFinite(rawStart)
-            ? rawStart
-            : lastAcceptedEndMs / 1000;
-
-        // Fall back cleanly when backend/model returns null or reversed word end-time
-        let rawEnd = chunk.timestamp?.[1];
-        if (typeof rawEnd !== 'number' || !Number.isFinite(rawEnd) || rawEnd <= startSec) {
-          const nextStart = output.chunks[i + 1]?.timestamp?.[0];
-          rawEnd =
-            typeof nextStart === 'number' && Number.isFinite(nextStart) && nextStart > startSec
-              ? nextStart
-              : startSec + 0.35;
-        }
-
-        let startMs = Math.max(0, Math.round(startSec * 1000));
-        const endMsRaw = Math.max(startMs + 100, Math.round(rawEnd * 1000));
-        const norm = wordText.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-        // Deduplicate words repeated across overlapping 5s stride boundaries
-        const isStrideDuplicate =
-          norm.length > 0 &&
-          startMs < lastAcceptedEndMs - 180 &&
-          recentWindow.some((r) => r.norm === norm && Math.abs(r.startMs - startMs) <= 650);
-        if (isStrideDuplicate) {
-          continue;
-        }
-
-        if (startMs < lastAcceptedStartMs) {
-          startMs = lastAcceptedStartMs;
-        }
-        const endMs = Math.max(startMs + 100, endMsRaw);
-
-        lastAcceptedStartMs = startMs;
-        lastAcceptedEndMs = Math.max(lastAcceptedEndMs, endMs);
-        recentWindow.push({ norm, startMs });
-        if (recentWindow.length > 14) recentWindow.shift();
-
-        words.push({
-          id: `w_${i}_${Math.random().toString(36).slice(2, 7)}`,
-          word: wordText,
-          startMs,
-          endMs,
-          isFiller: isFillerToken(wordText),
-        });
+    };
+    const durationMs = Math.round(msg.audio16k.length / 16);
+    let fallbackReason: string | undefined;
+    try {
+      const output = await cachedPipe(msg.audio16k, { ...options, return_timestamps: 'word' });
+      const words = readWhisperTimings(output, durationMs, 'word');
+      if (words) {
+        self.postMessage({ type: 'DONE', words, device, timing: 'word' });
+        return;
       }
-    } else if (output.text) {
-      // Fallback uniform word split if model returned sentence-level only
-      const tokens = output.text.trim().split(/\s+/).filter(Boolean);
-      const totalMs = Math.round((msg.audio16k.length / 16000) * 1000);
-      const step = totalMs / Math.max(1, tokens.length);
-      tokens.forEach((t, i) => {
-        words.push({
-          id: `w_${i}_${Math.random().toString(36).slice(2, 7)}`,
-          word: t,
-          startMs: Math.round(i * step),
-          endMs: Math.round((i + 1) * step),
-          isFiller: isFillerToken(t),
-        });
-      });
+      fallbackReason = 'The model returned incomplete word timings.';
+    } catch (error) {
+      if (!isWordTimingUnsupported(error)) throw error;
+      fallbackReason = error instanceof Error ? error.message : String(error);
     }
 
-    self.postMessage({ type: 'DONE', words, device });
+    self.postMessage({ type: 'STATUS', status: 'Generating phrase timings locally...', device });
+    const output = await cachedPipe(msg.audio16k, { ...options, return_timestamps: true });
+    const phrases = readWhisperTimings(output, durationMs, 'phrase');
+    if (!phrases) throw new Error('Whisper returned speech without complete phrase timings.');
+    self.postMessage({ type: 'DONE', words: phrases, device, timing: 'phrase', fallbackReason });
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : 'Whisper transcription failed.';
-    const isOfflineFailure =
-      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
-      /failed to fetch|networkerror|load failed|cache/i.test(rawMsg);
-
-    self.postMessage({
-      type: 'ERROR',
-      error: isOfflineFailure
-        ? 'You appear to be offline and this Whisper model is not yet cached locally. Connect to the internet once to download & cache it (~40MB), then it works 100% offline.'
-        : rawMsg,
-    });
+    self.postMessage({ type: 'ERROR', error: rawMsg });
   }
 };

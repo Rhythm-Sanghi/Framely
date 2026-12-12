@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, X } from 'lucide-react';
 
 interface FieldFrameProps {
@@ -132,16 +132,25 @@ export function ScrubNumberField({
   const decimals = precision ?? (Number.isInteger(step) ? 0 : 1);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value.toFixed(decimals));
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
   const dragRef = useRef<{ startX: number; startVal: number; moved: boolean } | null>(null);
 
   useEffect(() => {
     if (!editing) setDraft(value.toFixed(decimals));
   }, [value, decimals, editing]);
 
+  useLayoutEffect(() => {
+    if (!editing && returnFocus.current) {
+      buttonRef.current?.focus();
+      returnFocus.current = false;
+    }
+  }, [editing]);
+
   const clampAndSnap = (n: number) => {
     const clamped = Math.max(min, Math.min(max, n));
     const snapped = Math.round(clamped / step) * step;
-    return Number(snapped.toFixed(decimals));
+    return Math.max(min, Math.min(max, Number(snapped.toFixed(decimals))));
   };
 
   const commitDraft = () => {
@@ -194,6 +203,10 @@ export function ScrubNumberField({
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commitDraft}
           onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === 'Escape') {
+              e.preventDefault();
+              returnFocus.current = true;
+            }
             if (e.key === 'Enter') commitDraft();
             if (e.key === 'Escape') {
               setEditing(false);
@@ -205,11 +218,15 @@ export function ScrubNumberField({
       ) : (
         <button
           type="button"
+          ref={buttonRef}
           disabled={disabled}
           onPointerDown={onPointerDown}
+          onClick={(event) => {
+            if (event.detail === 0) setEditing(true);
+          }}
           aria-label={ariaLabel ?? label ?? 'Scrub or edit numeric value'}
           title="Drag horizontally to scrub, or click to type an exact value"
-          className="h-7 min-w-[64px] px-2 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] font-mono text-xs tabular-nums text-right text-[var(--text-accent)] cursor-ew-resize disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          className="h-7 min-w-[64px] px-2 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] font-mono text-xs tabular-nums text-right text-[var(--text-accent)] cursor-ew-resize disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors"
         >
           {value.toFixed(decimals)}
           {unit}

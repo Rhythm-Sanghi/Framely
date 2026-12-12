@@ -101,13 +101,14 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
+    <div className={`bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col ${view === 'editor' ? 'h-dvh overflow-hidden' : 'min-h-screen'}`}>
+      <PwaUpdateToast />
       {view === 'landing' && <LandingPage />}
       <Suspense fallback={<StudioFallback />}>
         {(view === 'recording-setup' || view === 'recording') && <RecordingStudio />}
         {view === 'editor' && (
           <EditorWorkspace
-            timelineSlot={<TimelineDock />}
+            timelineSlot={(openTool) => <TimelineDock onOpenTool={openTool} />}
             exportModalSlot={<ExportModal />}
           />
         )}
@@ -126,7 +127,6 @@ export function App() {
         </Suspense>
       )}
       <ToastContainer />
-      <PwaUpdateToast />
     </div>
   );
 }

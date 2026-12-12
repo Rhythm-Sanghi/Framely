@@ -113,8 +113,8 @@ export function StageViewport({
       data-view-mode={viewMode}
       className={`relative flex-1 w-full min-h-0 flex ${
         viewMode === 'actual'
-          ? 'overflow-auto p-4 sm:p-6 items-start justify-start'
-          : 'overflow-hidden p-2 sm:p-4 items-center justify-center'
+          ? 'overflow-auto p-3 xl:p-4 items-start justify-start'
+          : 'overflow-hidden p-2 sm:p-3 xl:p-4 items-center justify-center'
       }`}
     >
       <div
@@ -124,7 +124,7 @@ export function StageViewport({
           height: `${stageDims.height}px`,
           visibility: stageDims.ready ? 'visible' : 'hidden',
         }}
-        className={`relative shrink-0 rounded-[var(--radius-md)] ring-1 ring-[var(--border-subtle)] shadow-[0_18px_52px_rgba(0,0,0,0.55)] ${
+        className={`relative shrink-0 rounded-[var(--radius-md)] ring-1 ring-[var(--border-subtle)] shadow-[0_10px_36px_rgba(0,0,0,0.42)] ${
           viewMode === 'actual' ? 'm-auto' : ''
         }`}
       >

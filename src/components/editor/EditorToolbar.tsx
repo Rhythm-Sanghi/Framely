@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -62,12 +62,22 @@ export function EditorToolbar({
   const setWalkthroughOpen = useProjectStore((s) => s.setWalkthroughOpen);
   const addToast = useProjectStore((s) => s.addToast);
   const saveStatus = useProjectStore((s) => s.saveStatus);
+  const isDemo = useProjectStore((s) => s.isDemo);
 
   const pastStates = useStore(useProjectStore.temporal, (s) => s.pastStates);
   const futureStates = useStore(useProjectStore.temporal, (s) => s.futureStates);
   const { undo, redo } = useProjectStore.temporal.getState();
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [compactToolbar, setCompactToolbar] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches
+  );
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 639px)');
+    const update = (event: MediaQueryListEvent) => setCompactToolbar(event.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   if (!project) return null;
 
@@ -104,6 +114,31 @@ export function EditorToolbar({
   ];
 
   const overflowItems = [
+    ...(!isDemo ? [{
+      id: 'ov-save',
+      label: saveStatus === 'error' ? 'Retry local save' : 'Save locally',
+      onSelect: onFlushSave,
+    }] : []),
+    ...(compactToolbar ? [
+      {
+        id: 'ov-undo',
+        label: 'Undo',
+        disabled: !pastStates.length,
+        onSelect: () => undo(),
+      },
+      {
+        id: 'ov-redo',
+        label: 'Redo',
+        disabled: !futureStates.length,
+        onSelect: () => redo(),
+      },
+      {
+        id: 'ov-polish',
+        label: isPolishing ? 'Polishing...' : 'Magic Polish',
+        disabled: isPolishing,
+        onSelect: onMagicPolish,
+      },
+    ] : []),
     {
       id: 'ov-commands',
       label: 'Command Palette',
@@ -121,14 +156,15 @@ export function EditorToolbar({
   return (
     <header
       data-testid="editor-toolbar"
-      className="h-11 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2.5 sm:px-3.5 flex items-center justify-between gap-2 shrink-0 z-20"
+      className="h-12 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2.5 sm:px-3.5 flex items-center justify-between gap-2 shrink-0 z-20"
     >
       {/* Left: Back Navigation, Brand, Project Title, Single-line Save State, Undo/Redo */}
-      <div className="flex items-center gap-1.5 min-w-0 flex-1 lg:flex-initial">
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
         <IconButton
           variant="ghost"
           size="sm"
           disabled={isReturning}
+          className="shrink-0"
           onClick={onBack}
           aria-label="Back to Projects"
           title="Back to Projects"
@@ -136,8 +172,8 @@ export function EditorToolbar({
           <ArrowLeft className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="shrink-0 flex items-center">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+          <span className="hidden sm:flex shrink-0 items-center">
             <BrandIcon size={20} tone="obsidian" />
           </span>
           {isEditingTitle ? (
@@ -150,14 +186,14 @@ export function EditorToolbar({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === 'Escape') setIsEditingTitle(false);
               }}
-              className="h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--action-primary)] text-[13px] font-semibold text-[var(--text-primary)] focus:outline-none w-48 sm:w-56"
+              className="h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--action-primary)] text-[13px] font-semibold text-[var(--text-primary)] focus:outline-none min-w-0 w-full sm:w-56"
             />
           ) : (
             <button
               type="button"
               onClick={() => setIsEditingTitle(true)}
               data-testid="editor-project-title"
-              className="text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate min-w-[84px] sm:min-w-[116px] max-w-[190px] lg:max-w-[240px] 2xl:max-w-[300px] cursor-text rounded-[var(--radius-xs)] px-1.5 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className="text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate min-w-0 sm:min-w-[116px] max-w-[190px] lg:max-w-[240px] 2xl:max-w-[300px] cursor-text rounded-[var(--radius-xs)] px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
               title={`${project.title} — Click to rename`}
             >
               {project.title}
@@ -165,7 +201,7 @@ export function EditorToolbar({
           )}
         </div>
 
-        <button
+        {!isDemo && <button
           type="button"
           onClick={onFlushSave}
           data-testid="save-status-indicator"
@@ -189,11 +225,11 @@ export function EditorToolbar({
               <span className="hidden xl:inline">Saved locally</span>
             </>
           )}
-        </button>
+        </button>}
 
         <div className="h-4 w-px bg-[var(--divider-subtle)] mx-0.5 hidden sm:block shrink-0" />
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="hidden sm:flex items-center gap-0.5 shrink-0">
           <IconButton
             variant="ghost"
             size="sm"
@@ -218,7 +254,8 @@ export function EditorToolbar({
       </div>
 
       {/* Center: Canvas Aspect Ratio */}
-      <div className="flex items-center justify-center shrink-0">
+      <div className="flex items-center justify-center gap-2 shrink-0">
+        <span className="hidden lg:inline text-xs text-[var(--text-secondary)]">Output format</span>
         <div
           role="group"
           aria-label="Output aspect ratio"
@@ -248,7 +285,7 @@ export function EditorToolbar({
           <DropdownMenu
             items={ASPECT_RATIOS.map((ar) => ({
               id: `ar-${ar.value}`,
-              label: `${project.canvasStyle.aspectRatio === ar.value ? '● ' : ''}${ar.label}`,
+              label: `${ar.label}${project.canvasStyle.aspectRatio === ar.value ? ' (current)' : ''}`,
               onSelect: () => updateCanvasStyle({ aspectRatio: ar.value }),
             }))}
             trigger={({ open, toggle }) => (
@@ -256,10 +293,10 @@ export function EditorToolbar({
                 active={open}
                 onClick={toggle}
                 aria-label="Output aspect ratio"
-                title="Output aspect ratio"
+                title="Output format"
                 className="h-7 px-2 text-xs tabular-nums border border-[var(--border-subtle)] bg-[var(--bg-canvas)] whitespace-nowrap"
               >
-                {project.canvasStyle.aspectRatio.toUpperCase()}
+                <span className="hidden sm:inline">Format </span>{project.canvasStyle.aspectRatio.toUpperCase()}
               </ToolbarButton>
             )}
           />
@@ -267,7 +304,7 @@ export function EditorToolbar({
       </div>
 
       {/* Right: Commands, Secondary Utilities, Overflow & Primary Export */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex flex-1 items-center justify-end gap-1 sm:gap-1.5 min-w-0 shrink-0 max-sm:flex-none">
         <button
           type="button"
           data-testid="command-palette-trigger"
@@ -283,17 +320,18 @@ export function EditorToolbar({
           </kbd>
         </button>
 
-        <Button
+        {!compactToolbar && <Button
           variant="subtle"
           size="sm"
           loading={isPolishing}
           onClick={onMagicPolish}
+          aria-label={isPolishing ? 'Polishing' : 'Magic Polish'}
           iconLeft={!isPolishing ? <Wand2 className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} /> : undefined}
           className="whitespace-nowrap border-transparent"
           title="Auto-trim silences, add smart zooms & apply studio styling (Ctrl+Z to undo)"
         >
           {isPolishing ? 'Polishing...' : 'Magic Polish'}
-        </Button>
+        </Button>}
 
         <div className="hidden xl:flex shrink-0">
           <Button
@@ -381,7 +419,7 @@ export function EditorToolbar({
           variant="primary"
           size="sm"
           aria-label="Export Video"
-          className="h-7 px-2.5 lg:px-3 whitespace-nowrap shrink-0"
+          className="h-9 px-2.5 lg:px-3.5 whitespace-nowrap shrink-0"
           onClick={() => setExportModalOpen(true)}
           iconLeft={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
         >

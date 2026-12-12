@@ -62,7 +62,7 @@ export function ToolRail({
     <nav
       aria-label="Editor tools"
       data-testid="editor-tool-rail"
-      className="w-full md:w-[70px] md:h-full border-b md:border-b-0 md:border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex md:flex-col items-center justify-start md:py-1 px-2 md:px-1 gap-1 md:gap-[2px] overflow-x-auto md:overflow-x-hidden md:overflow-y-auto shrink-0 select-none"
+      className="w-full md:w-[68px] md:h-full border-b md:border-b-0 md:border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex md:flex-col items-center justify-start md:py-2 px-2 md:px-1.5 gap-1 md:gap-[2px] overflow-x-auto md:overflow-x-hidden md:overflow-y-auto shrink-0 select-none"
     >
       {EDITOR_TOOLS.map((tool, idx) => {
         const Icon = tool.icon;
@@ -80,20 +80,20 @@ export function ToolRail({
               if (!inspectorOpen) onOpenInspector();
             }}
             onKeyDown={(e) => handleKeyDown(e, idx)}
-            className={`relative shrink-0 md:w-full px-2.5 md:px-0.5 py-1.5 md:py-[5px] rounded-[var(--radius-sm)] border flex md:flex-col items-center justify-center gap-1.5 md:gap-[3px] text-xs md:text-[10.5px] font-medium transition-colors duration-[var(--dur-hover)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+            className={`relative shrink-0 min-h-11 md:min-h-0 md:w-full px-2.5 md:px-0.5 py-1.5 md:py-[5px] rounded-[var(--radius-sm)] border flex md:flex-col items-center justify-center gap-1.5 md:gap-[3px] text-xs md:text-[11px] font-medium transition-colors duration-[var(--dur-hover)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] ${
               active
-                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)]/45 text-[var(--text-primary)]'
+                ? 'bg-[var(--bg-selected)] border-[var(--border-focus)]/35 text-[var(--text-primary)]'
                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
             }`}
           >
             {active && (
               <span
                 aria-hidden="true"
-                className="hidden md:block absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--brand-periwinkle)]"
+                className="hidden md:block absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-[var(--brand-periwinkle)]"
               />
             )}
             <Icon
-              className={`w-[16px] h-[16px] shrink-0 ${
+              className={`size-4 shrink-0 ${
                 active ? 'text-[var(--text-accent)]' : 'opacity-85'
               }`}
               strokeWidth={1.75}

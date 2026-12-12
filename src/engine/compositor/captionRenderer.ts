@@ -25,6 +25,14 @@ function buildCaptionGroups(
   let current: TranscriptWord[] = [];
 
   for (const word of activeWords) {
+    if (word.timing === 'phrase') {
+      if (current.length) {
+        groups.push({ words: current, startMs: current[0].startMs, endMs: current[current.length - 1].endMs });
+        current = [];
+      }
+      groups.push({ words: [word], startMs: word.startMs, endMs: word.endMs });
+      continue;
+    }
     const prev = current[current.length - 1];
     const gap = prev ? word.startMs - prev.endMs : 0;
     if (
@@ -58,19 +66,22 @@ export function drawCaptions(
   canvasHeight: number,
   sourceTimeMs: number,
   transcript: TranscriptWord[] | undefined,
-  config: CaptionConfig | undefined
+  config: CaptionConfig | undefined,
+  avoidBox?: { x: number; y: number; width: number; height: number } | null
 ): void {
   if (!config || !config.enabled || !transcript || transcript.length === 0) return;
 
   const groups = buildCaptionGroups(transcript, Math.max(1, config.maxWordsPerLine));
   const activeGroup = groups.find(
-    (g) => sourceTimeMs >= g.startMs - 80 && sourceTimeMs <= g.endMs + 160
+    (g) => g.words[0].timing === 'phrase'
+      ? sourceTimeMs >= g.startMs && sourceTimeMs < g.endMs
+      : sourceTimeMs >= g.startMs - 80 && sourceTimeMs <= g.endMs + 160
   );
   if (!activeGroup) return;
 
   const scaleUnit = canvasHeight / 720;
   const fontSize = Math.round(config.fontSize * scaleUnit);
-  const centerY = (canvasHeight * config.verticalPosition) / 100;
+  let centerY = (canvasHeight * config.verticalPosition) / 100;
 
   ctx.save();
   const isBoldPreset =
@@ -78,30 +89,32 @@ export function drawCaptions(
     config.preset === 'highlighter' ||
     config.preset === 'karaoke-glow';
   const fontStack = CAPTION_FONT_STACKS[config.fontFamily ?? 'sans'] ?? CAPTION_FONT_STACKS.sans;
-  ctx.font = `${isBoldPreset ? '800' : '600'} ${fontSize}px ${fontStack}`;
+  ctx.font = `${isBoldPreset ? '700' : '600'} ${fontSize}px ${fontStack}`;
   ctx.textBaseline = 'middle';
 
   const isVertical = canvasHeight > canvasWidth;
   const maxContentW = canvasWidth * (isVertical ? 0.8 : 0.84); // 10% inset on 9:16, 8% inset on 16:9
-  const spaceW = ctx.measureText(' ').width * (config.preset === 'creator-pop' ? 1.25 : 1.15);
+  const spaceW = ctx.measureText(' ').width * (config.preset === 'creator-pop' ? 1.2 : 1.12);
 
   interface WordMetric {
-    word: TranscriptWord;
+    text: string;
     width: number;
     extraPad: number;
     isActive: boolean;
   }
 
-  const wordMetrics: WordMetric[] = activeGroup.words.map((w) => {
-    const width = ctx.measureText(w.word).width;
-    const isActive = sourceTimeMs >= w.startMs && sourceTimeMs <= w.endMs + 80;
-    const extraPad = config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.065) : 0;
-    return {
-      word: w,
-      width,
-      extraPad,
-      isActive,
-    };
+  const wordMetrics: WordMetric[] = activeGroup.words.flatMap((cue) => {
+    const words = cue.timing === 'phrase' ? cue.word.trim().split(/\s+/) : [cue.word];
+    const isActive = cue.timing !== 'phrase' && sourceTimeMs >= cue.startMs && sourceTimeMs <= cue.endMs + 80;
+    return words.map((text) => {
+      const width = ctx.measureText(text).width;
+      return {
+        text,
+        width,
+        extraPad: config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.05) : 0,
+        isActive,
+      };
+    });
   });
 
   const measureLine = (items: WordMetric[]) =>
@@ -132,23 +145,57 @@ export function drawCaptions(
     lines.push(wordMetrics.slice(0, bestSplit), wordMetrics.slice(bestSplit));
   }
 
-  const lineMetrics = lines.map((items) => ({ items, width: measureLine(items) }));
-  const maxLineW = Math.max(...lineMetrics.map((l) => l.width));
-  const lineGap = fontSize * 1.24;
-  const blockH = fontSize + (lines.length - 1) * lineGap;
+  const widestLine = Math.max(...lines.map(measureLine));
+  const fit = Math.min(1, maxContentW / Math.max(widestLine, 1));
+  const fittedFontSize = fontSize * fit;
+  if (fit < 1) ctx.font = `${isBoldPreset ? '700' : '600'} ${fittedFontSize}px ${fontStack}`;
+  const lineMetrics = lines.map((items) => ({
+    items: fit === 1 ? items : items.map((item) => ({
+      ...item,
+      width: item.width * fit,
+      extraPad: item.extraPad * fit,
+    })),
+    width: measureLine(items) * fit,
+  }));
+  const maxLineW = widestLine * fit;
+  const lineGap = fittedFontSize * 1.24;
+  const blockH = fittedFontSize + (lines.length - 1) * lineGap;
   const padX = 18 * scaleUnit;
   const padY = 10 * scaleUnit;
 
-  // Background pill for Apple Minimal or Subtitle Classic
-  if (config.preset === 'apple-minimal' || config.preset === 'subtitle-classic') {
-    const pillW = Math.min(maxContentW + padX * 2, maxLineW + padX * 2);
-    const pillH = blockH + padY * 2;
+  // Safe camera overlap avoidance when camera occupies the same horizontal band
+  const pillW = Math.min(maxContentW + padX * 2, maxLineW + padX * 2);
+  const pillH = blockH + padY * 2;
+  if (avoidBox) {
+    const capLeft = (canvasWidth - pillW) / 2;
+    const capRight = capLeft + pillW;
+    const capTop = centerY - pillH / 2;
+    const capBot = centerY + pillH / 2;
+    const overlapX = capLeft < avoidBox.x + avoidBox.width + 8 * scaleUnit && capRight > avoidBox.x - 8 * scaleUnit;
+    const overlapY = capTop < avoidBox.y + avoidBox.height + 8 * scaleUnit && capBot > avoidBox.y - 8 * scaleUnit;
+    if (overlapX && overlapY) {
+      const aboveY = avoidBox.y - pillH / 2 - 14 * scaleUnit;
+      if (aboveY >= canvasHeight * 0.14) {
+        centerY = aboveY;
+      }
+    }
+  }
+  centerY = Math.max(pillH / 2 + 12 * scaleUnit, Math.min(canvasHeight - pillH / 2 - 12 * scaleUnit, centerY));
+
+  // Background pill for Apple Minimal, Subtitle Classic, and Editorial Clean (contrast protection)
+  if (
+    config.preset === 'apple-minimal' ||
+    config.preset === 'subtitle-classic' ||
+    config.preset === 'editorial-clean'
+  ) {
     const pillX = (canvasWidth - pillW) / 2;
     const pillY = centerY - pillH / 2;
 
     ctx.fillStyle =
       config.preset === 'apple-minimal'
-        ? 'rgba(24, 24, 27, 0.78)'
+        ? 'rgba(20, 21, 26, 0.78)'
+        : config.preset === 'editorial-clean'
+        ? 'rgba(12, 12, 14, 0.66)'
         : 'rgba(9, 9, 11, 0.86)';
     ctx.beginPath();
     ctx.roundRect(
@@ -156,11 +203,13 @@ export function drawCaptions(
       pillY,
       pillW,
       pillH,
-      config.preset === 'apple-minimal' && lines.length === 1 ? 999 : 12 * scaleUnit
+      (config.preset === 'apple-minimal' || config.preset === 'editorial-clean') && lines.length === 1
+        ? 999
+        : 12 * scaleUnit
     );
     ctx.fill();
-    if (config.preset === 'apple-minimal') {
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    if (config.preset === 'apple-minimal' || config.preset === 'editorial-clean') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
       ctx.lineWidth = Math.max(1, scaleUnit);
       ctx.stroke();
     }
@@ -180,13 +229,13 @@ export function drawCaptions(
       if (config.preset === 'highlighter' && item.isActive) {
         const hPadX = 8 * scaleUnit;
         const hPadY = 4 * scaleUnit;
-        ctx.fillStyle = config.highlightColor || '#6366f1';
+        ctx.fillStyle = config.highlightColor || '#596FC9';
         ctx.beginPath();
         ctx.roundRect(
           wordX - hPadX,
-          lineY - fontSize / 2 - hPadY,
+          lineY - fittedFontSize / 2 - hPadY,
           item.width + hPadX * 2,
-          fontSize + hPadY * 2,
+          fittedFontSize + hPadY * 2,
           8 * scaleUnit
         );
         ctx.fill();
@@ -194,39 +243,48 @@ export function drawCaptions(
 
       if (config.preset === 'creator-pop' && item.isActive) {
         ctx.translate(wordCenterX, lineY);
-        ctx.scale(1.13, 1.13);
+        ctx.scale(1.08, 1.08);
         ctx.translate(-wordCenterX, -lineY);
       }
 
       if (config.preset === 'karaoke-glow' && item.isActive) {
-        ctx.shadowColor = config.highlightColor || '#6366f1';
-        ctx.shadowBlur = 18 * scaleUnit;
-      } else {
-        // Multi-pass contrast shadow + stroke so captions stay crisp over pure white & dark UIs
-        ctx.shadowColor = 'rgba(0,0,0,0.88)';
-        ctx.shadowBlur = 10 * scaleUnit;
+        ctx.shadowColor = config.highlightColor || '#596FC9';
+        ctx.shadowBlur = 12 * scaleUnit;
+      } else if (
+        config.preset === 'creator-pop' ||
+        config.preset === 'highlighter' ||
+        config.preset === 'karaoke-glow'
+      ) {
+        // Restrained crisp drop shadow + subtle backing scrim (no thick cartoon outline)
+        ctx.shadowColor = 'rgba(0,0,0,0.62)';
+        ctx.shadowBlur = 8 * scaleUnit;
         ctx.shadowOffsetY = 2 * scaleUnit;
-        if (config.preset === 'creator-pop' || config.preset === 'highlighter' || config.preset === 'karaoke-glow') {
-          ctx.lineWidth = 4.2 * scaleUnit;
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.strokeText(item.word.word, wordX, lineY);
-        }
+        ctx.lineWidth = 2.0 * scaleUnit;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(0,0,0,0.48)';
+        ctx.strokeText(item.text, wordX, lineY);
+      } else {
+        ctx.shadowColor = 'rgba(0,0,0,0.38)';
+        ctx.shadowBlur = 4 * scaleUnit;
+        ctx.shadowOffsetY = 1 * scaleUnit;
       }
 
-      if (item.isActive && config.preset !== 'highlighter') {
-        ctx.fillStyle = config.highlightColor || '#6366f1';
-      } else if (config.preset === 'apple-minimal' && !item.isActive) {
-        ctx.fillStyle = 'rgba(255,255,255,0.74)';
+      if (item.isActive && config.preset !== 'highlighter' && config.preset !== 'editorial-clean') {
+        ctx.fillStyle = config.highlightColor || '#8FA2F2';
+      } else if (
+        (config.preset === 'apple-minimal' || config.preset === 'editorial-clean') &&
+        !item.isActive
+      ) {
+        ctx.fillStyle = 'rgba(255,255,255,0.78)';
       } else {
         ctx.fillStyle = config.textColor || '#ffffff';
       }
 
       ctx.textAlign = 'left';
-      ctx.fillText(item.word.word, wordX, lineY);
+      ctx.fillText(item.text, wordX, lineY);
       ctx.restore();
 
-      cursorX += item.width + item.extraPad * 2 + spaceW;
+      cursorX += item.width + item.extraPad * 2 + spaceW * fit;
     }
   });
 

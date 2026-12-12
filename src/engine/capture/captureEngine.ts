@@ -59,8 +59,8 @@ export async function listInputDevices(): Promise<{
   return { cameras, microphones };
 }
 
-export function pickSupportedMimeType(hasAudio: boolean): string {
-  const candidates = hasAudio
+function recordingMimeTypes(hasAudio: boolean): string[] {
+  return hasAudio
     ? [
         'video/webm;codecs=vp9,opus',
         'video/webm;codecs=vp8,opus',
@@ -68,13 +68,39 @@ export function pickSupportedMimeType(hasAudio: boolean): string {
         'video/webm',
       ]
     : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+}
 
-  for (const mime of candidates) {
+export function pickSupportedMimeType(hasAudio: boolean): string {
+  for (const mime of recordingMimeTypes(hasAudio)) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
       return mime;
     }
   }
   return 'video/webm';
+}
+
+function startChunkRecorder(
+  stream: MediaStream,
+  options: MediaRecorderOptions,
+  onChunk: (blob: Blob) => void
+): { recorder: MediaRecorder; mimeType: string } {
+  const candidates = recordingMimeTypes(stream.getAudioTracks().length > 0);
+  let startError: unknown;
+  // A reported MIME type can still fail to start on the selected tracks.
+  for (const mimeType of candidates) {
+    if (!MediaRecorder.isTypeSupported(mimeType)) continue;
+    try {
+      const recorder = new MediaRecorder(stream, { ...options, mimeType });
+      recorder.ondataavailable = ({ data }) => {
+        if (data.size > 0) onChunk(data);
+      };
+      recorder.start(1000);
+      return { recorder, mimeType: recorder.mimeType || mimeType };
+    } catch (error) {
+      startError = error;
+    }
+  }
+  throw startError ?? new Error('No supported recording format is available.');
 }
 
 export class StudioRecorderSession {
@@ -274,7 +300,7 @@ export class StudioRecorderSession {
     this.pendingChunkWrites.add(write);
   }
 
-  startRecording(): void {
+  startRecording(): { webcamError?: string } {
     if (!this.mixedStream) throw new Error('Streams are not prepared');
 
     if (!this.sessionLock) {
@@ -282,42 +308,42 @@ export class StudioRecorderSession {
     }
 
     const hasAudio = this.mixedStream.getAudioTracks().length > 0;
-    this.screenMime = pickSupportedMimeType(hasAudio);
     this.screenChunkIdx = 0;
     this.webcamChunkIdx = 0;
     this.chunkWriteError = null;
 
-    this.screenRecorder = new MediaRecorder(this.mixedStream, {
-      mimeType: this.screenMime,
-      videoBitsPerSecond: 10_000_000,
-      audioBitsPerSecond: hasAudio ? 192_000 : undefined,
-    });
+    const screen = startChunkRecorder(
+      this.mixedStream,
+      {
+        videoBitsPerSecond: 10_000_000,
+        audioBitsPerSecond: hasAudio ? 192_000 : undefined,
+      },
+      (blob) => this.trackChunkWrite('screen', this.screenChunkIdx++, blob)
+    );
+    this.screenRecorder = screen.recorder;
+    this.screenMime = screen.mimeType;
 
-    this.screenRecorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) {
-        this.trackChunkWrite('screen', this.screenChunkIdx++, e.data);
-      }
-    };
-
-    this.screenRecorder.start(1000);
-
+    let webcamError: string | undefined;
     if (this.webcamStream && this.webcamStream.getVideoTracks().length > 0) {
-      this.webcamMime = pickSupportedMimeType(false);
-      this.webcamRecorder = new MediaRecorder(this.webcamStream, {
-        mimeType: this.webcamMime,
-        videoBitsPerSecond: 3_500_000,
-      });
-      this.webcamRecorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) {
-          this.trackChunkWrite('webcam', this.webcamChunkIdx++, e.data);
-        }
-      };
-      this.webcamRecorder.start(1000);
+      try {
+        const webcam = startChunkRecorder(
+          this.webcamStream,
+          { videoBitsPerSecond: 3_500_000 },
+          (blob) => this.trackChunkWrite('webcam', this.webcamChunkIdx++, blob)
+        );
+        this.webcamRecorder = webcam.recorder;
+        this.webcamMime = webcam.mimeType;
+      } catch (error) {
+        webcamError = error instanceof Error ? error.message : 'Camera recorder could not start.';
+        this.webcamStream.getTracks().forEach((track) => track.stop());
+        this.webcamStream = null;
+      }
     }
 
     this.accumulatedMs = 0;
     this.startTimestamp = performance.now();
     this.isPaused = false;
+    return { webcamError };
   }
 
   pause(): void {
@@ -337,13 +363,22 @@ export class StudioRecorderSession {
   }
 
   async discardAndCleanup(): Promise<void> {
+    await this.stopWithoutProject(true);
+  }
+
+  async preserveForRecovery(): Promise<void> {
+    if (this.isStopping) return;
+    await this.stopWithoutProject(false);
+  }
+
+  private async stopWithoutProject(discardChunks: boolean): Promise<void> {
     this.isStopping = true;
     this.stopMediaRecordersQuietly();
     await Promise.allSettled(Array.from(this.pendingChunkWrites));
     this.pendingChunkWrites.clear();
     this.releaseStreams();
     try {
-      await clearSessionChunks(this.sessionId, { force: true });
+      if (discardChunks) await clearSessionChunks(this.sessionId, { force: true });
     } finally {
       this.sessionLock?.release();
       this.sessionLock = null;

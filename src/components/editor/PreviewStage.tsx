@@ -4,10 +4,10 @@ import {
   Pause,
   SkipBack,
   SkipForward,
-  ZoomIn,
   Crosshair,
   Maximize2,
   Minimize2,
+  Scan,
 } from 'lucide-react';
 import { IconButton, ToolbarButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
@@ -17,6 +17,8 @@ import {
   computeScreenFrameRect,
   renderFrame,
 } from '../../engine/compositor/renderFrame';
+import { captureLookThumbnailSource } from '../../engine/compositor/lookThumbnailRenderer';
+import { applyLookRecipe, findLookRecipe } from '../../engine/presets/lookRecipes';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
 import {
   getCanvasDimensions,
@@ -36,20 +38,25 @@ function formatTimecode(ms: number): string {
 
 export function PreviewStage({
   onScreenVideoReady,
+  portraitFocused,
+  onTogglePortraitFocus,
 }: {
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
+  portraitFocused: boolean;
+  onTogglePortraitFocus?: () => void;
 }) {
   const project = useProjectStore((s) => s.project);
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const isPlaying = useProjectStore((s) => s.isPlaying);
-  const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
+  const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
   const previewQuality = useProjectStore((s) => s.previewQuality);
+  const showSafeAreaGuides = useProjectStore((s) => s.showSafeAreaGuides);
   const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
   const setPreviewQuality = useProjectStore((s) => s.setPreviewQuality);
+  const setShowSafeAreaGuides = useProjectStore((s) => s.setShowSafeAreaGuides);
   const togglePlay = useProjectStore((s) => s.togglePlay);
-  const addZoomSegment = useProjectStore((s) => s.addZoomSegment);
   const updateZoomSegment = useProjectStore((s) => s.updateZoomSegment);
   const updateAnnotation = useProjectStore((s) => s.updateAnnotation);
 
@@ -118,7 +125,8 @@ export function PreviewStage({
 
   const [mediaReady, setMediaReady] = useState(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
-  const [isDraggingTarget, setIsDraggingTarget] = useState(false);
+  const [seekPending, setSeekPending] = useState(false);
+  const seekPendingRef = useRef(false);
   const [canvasViewMode, setCanvasViewMode] = useState<'fit' | 'actual'>('fit');
 
   // Load screen & webcam blobs from IndexedDB into hidden <video> elements
@@ -178,7 +186,9 @@ export function PreviewStage({
         webcamVideoRef.current = null;
       }
 
-      if (!cancelled) setMediaReady(true);
+      if (!cancelled) {
+        setMediaReady(true);
+      }
     };
 
     void loadMedia();
@@ -341,26 +351,6 @@ export function PreviewStage({
       sv.volume = Math.max(0, Math.min(1, project.audioConfig.volume));
     }
   }, [project?.audioConfig, mediaReady, isPlaying]);
-
-  // Sync video seek position when paused or scrubbed (coalesced to prevent Chrome decoder stalls)
-  useEffect(() => {
-    if (!project || !mediaReady || isPlaying) return;
-    const sv = screenVideoRef.current;
-    const wv = webcamVideoRef.current;
-    if (!sv) return;
-
-    const mapping = mapTimelineToSource(project.clips, currentTimeMs);
-    if (!mapping) return;
-    const activeSv =
-      (mapping.clip.sourceBlobId ? extraVideosRef.current.get(mapping.clip.sourceBlobId) : null) ??
-      sv;
-    const targetSec = mapping.sourceTimeMs / 1000;
-
-    requestCoalescedSeek(activeSv, targetSec);
-    if (wv) {
-      requestCoalescedSeek(wv, targetSec);
-    }
-  }, [project, currentTimeMs, isPlaying, mediaReady, requestCoalescedSeek]);
 
   // Keep canvas intrinsic pixel dimensions synchronized immediately on mount, aspect-ratio, and preview-quality changes
   useLayoutEffect(() => {
@@ -574,9 +564,40 @@ export function PreviewStage({
           ? extraVideosRef.current.get(activeMapping.clip.sourceBlobId)
           : null) ?? sv;
 
+      let pending = false;
+      if (!isPlaying && activeMapping) {
+        const sourceSec = activeMapping.sourceTimeMs / 1000;
+        const seek = (video: HTMLVideoElement | null) => {
+          if (!video || video.error) return false;
+          requestCoalescedSeek(video, sourceSec);
+          return video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+        };
+        const waitingForScreen = seek(activeScreenVid);
+        const waitingForWebcam = latestProject.webcamConfig.enabled && seek(wv);
+        pending = waitingForScreen || waitingForWebcam;
+      }
+      if (pending !== seekPendingRef.current) {
+        seekPendingRef.current = pending;
+        setSeekPending(pending);
+      }
+      if (pending) {
+        // Retain the last complete frame until the media for the new playhead is decoded.
+        rafId = requestAnimationFrame(drawLoop);
+        return;
+      }
+
+      const state = useProjectStore.getState();
+      if (!isPlaying && state.activeInspectorTab === 'background') {
+        captureLookThumbnailSource(latestProject.media.screenBlobId, activeScreenVid, activeTimeMs);
+      }
+      const previewLookId = state.previewLookId;
+      const previewRecipe = previewLookId ? findLookRecipe(previewLookId) : undefined;
+      const renderTarget = previewRecipe ? applyLookRecipe(latestProject, previewRecipe) : latestProject;
+      const guidesOn = useProjectStore.getState().showSafeAreaGuides;
+
       renderFrame(
         ctx,
-        latestProject,
+        renderTarget,
         activeTimeMs,
         {
           screenVideo: activeScreenVid,
@@ -586,7 +607,8 @@ export function PreviewStage({
           brandLogoImage: brandLogoRef.current,
         },
         canvas.width,
-        canvas.height
+        canvas.height,
+        guidesOn && !isPlaying ? { showSafeAreaGuides: true } : undefined
       );
 
       rafId = requestAnimationFrame(drawLoop);
@@ -605,6 +627,7 @@ export function PreviewStage({
     project?.id,
     project?.canvasStyle.aspectRatio,
     previewQuality,
+    requestCoalescedSeek,
     setCurrentTimeMs,
     setIsPlaying,
   ]);
@@ -642,21 +665,23 @@ export function PreviewStage({
     (project?.annotations ?? []).find((a) => a.id === selectedAnnotationId) ?? null;
 
   const dragOriginRef = useRef<
-    | { type: 'zoom'; id: string; targetX: number; targetY: number; lastX: number; lastY: number }
-    | { type: 'ann'; id: string; x: number; y: number; lastX: number; lastY: number }
+    | { type: 'zoom'; id: string; pointerId: number; targetX: number; targetY: number; lastX: number; lastY: number }
+    | { type: 'ann'; id: string; pointerId: number; x: number; y: number; lastX: number; lastY: number }
     | null
   >(null);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!project) return;
+    if (!project || isPlaying || seekPending || dragOriginRef.current || !e.isPrimary || e.button !== 0) return;
     const coords = pointerToVideoCoords(e.clientX, e.clientY);
     if (!coords) return;
 
     if (selectedZoom) {
-      setIsDraggingTarget(true);
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
       dragOriginRef.current = {
         type: 'zoom',
         id: selectedZoom.id,
+        pointerId: e.pointerId,
         targetX: selectedZoom.targetX,
         targetY: selectedZoom.targetY,
         lastX: coords.x,
@@ -673,10 +698,10 @@ export function PreviewStage({
         0,
         Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)
       );
-      setIsDraggingTarget(true);
       dragOriginRef.current = {
         type: 'ann',
         id: selectedAnnotation.id,
+        pointerId: e.pointerId,
         x: selectedAnnotation.x,
         y: selectedAnnotation.y,
         lastX: nextX,
@@ -688,16 +713,15 @@ export function PreviewStage({
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!isDraggingTarget) return;
+    const origin = dragOriginRef.current;
+    if (!origin || origin.pointerId !== e.pointerId) return;
     const coords = pointerToVideoCoords(e.clientX, e.clientY);
     if (!coords) return;
-    if (selectedZoom) {
-      if (dragOriginRef.current?.type === 'zoom') {
-        dragOriginRef.current.lastX = coords.x;
-        dragOriginRef.current.lastY = coords.y;
-      }
+    if (origin.type === 'zoom' && selectedZoom?.id === origin.id) {
+      origin.lastX = coords.x;
+      origin.lastY = coords.y;
       updateZoomSegment(selectedZoom.id, { targetX: coords.x, targetY: coords.y });
-    } else if (selectedAnnotation) {
+    } else if (origin.type === 'ann' && selectedAnnotation?.id === origin.id) {
       const nextX = Math.max(
         0,
         Math.min(1 - selectedAnnotation.width, coords.x - selectedAnnotation.width / 2)
@@ -706,37 +730,32 @@ export function PreviewStage({
         0,
         Math.min(1 - selectedAnnotation.height, coords.y - selectedAnnotation.height / 2)
       );
-      if (dragOriginRef.current?.type === 'ann') {
-        dragOriginRef.current.lastX = nextX;
-        dragOriginRef.current.lastY = nextY;
-      }
+      origin.lastX = nextX;
+      origin.lastY = nextY;
       updateAnnotation(selectedAnnotation.id, { x: nextX, y: nextY });
     }
   };
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const origin = dragOriginRef.current;
+    if (!origin || origin.pointerId !== event.pointerId) return;
     dragOriginRef.current = null;
-    if (isDraggingTarget && origin) {
-      if (origin.type === 'zoom') {
-        try {
-          updateZoomSegment(origin.id, { targetX: origin.targetX, targetY: origin.targetY });
-        } finally {
-          useProjectStore.temporal.getState().resume();
-        }
-        updateZoomSegment(origin.id, { targetX: origin.lastX, targetY: origin.lastY });
-      } else {
-        try {
-          updateAnnotation(origin.id, { x: origin.x, y: origin.y });
-        } finally {
-          useProjectStore.temporal.getState().resume();
-        }
-        updateAnnotation(origin.id, { x: origin.lastX, y: origin.lastY });
+    const history = useProjectStore.temporal.getState();
+    if (origin.type === 'zoom') {
+      try {
+        updateZoomSegment(origin.id, { targetX: origin.targetX, targetY: origin.targetY });
+      } finally {
+        history.resume();
       }
+      updateZoomSegment(origin.id, { targetX: origin.lastX, targetY: origin.lastY });
     } else {
-      useProjectStore.temporal.getState().resume();
+      try {
+        updateAnnotation(origin.id, { x: origin.x, y: origin.y });
+      } finally {
+        history.resume();
+      }
+      updateAnnotation(origin.id, { x: origin.lastX, y: origin.lastY });
     }
-    setIsDraggingTarget(false);
   };
 
   useEffect(() => {
@@ -776,28 +795,39 @@ export function PreviewStage({
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-stage)] relative overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
       {/* Canvas Stage */}
-      <StageViewport canvasRef={canvasRef} viewMode={canvasViewMode}>
+      <StageViewport canvasRef={canvasRef} viewMode={portraitFocused ? 'fit' : canvasViewMode}>
         {() => (
           <>
             <canvas
               ref={canvasRef}
               data-media-ready={mediaReady ? 'true' : 'false'}
+              aria-busy={seekPending}
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
-              onPointerLeave={handleCanvasPointerUp}
+              onLostPointerCapture={handleCanvasPointerUp}
+              onPointerLeave={selectedZoom ? undefined : handleCanvasPointerUp}
               className={`block w-full h-full rounded-[var(--radius-md)] ${
-                selectedZoom ? 'cursor-crosshair' : ''
+                selectedZoom && !isPlaying ? 'cursor-crosshair touch-none' : ''
               }`}
             />
 
-            <CanvasOverlayController stageElement={canvasRef.current} isPlaying={isPlaying} />
+            <CanvasOverlayController stageElement={canvasRef.current} isPlaying={isPlaying || seekPending} />
+
+            {mediaReady && seekPending && (
+              <div
+                role="status"
+                className="pointer-events-none absolute z-20 left-1/2 bottom-3 -translate-x-1/2 whitespace-nowrap rounded-[var(--radius-sm)] bg-[var(--bg-canvas)]/90 px-3 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                Seeking frame…
+              </div>
+            )}
 
             {/* Signature Framely Zoom Target Reticle */}
-            {selectedZoom && crosshairStyle && (
+            {selectedZoom && crosshairStyle && !isPlaying && !seekPending && (
               <div
                 data-testid="zoom-target-reticle"
                 className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-10"
@@ -806,7 +836,7 @@ export function PreviewStage({
                 <div className="relative w-9 h-9 rounded-full border border-[var(--brand-periwinkle)] ring-2 ring-[var(--brand-periwinkle)]/30 bg-[var(--action-primary)]/15 flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
                   <Crosshair className="w-4 h-4 text-[var(--brand-porcelain)]" strokeWidth={1.75} />
                 </div>
-                <span className="block mt-1 text-[11px] font-mono tabular-nums text-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/92 border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-nowrap shadow">
+                <span className="hidden md:block [@media(max-height:740px)]:hidden absolute left-1/2 top-full mt-1 -translate-x-1/2 text-[11px] font-mono tabular-nums text-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/92 border border-[var(--border-subtle)] text-[var(--text-primary)] whitespace-nowrap shadow">
                   {selectedZoom.scale.toFixed(1)}× · {Math.round(selectedZoom.targetX * 100)}%,{Math.round(selectedZoom.targetY * 100)}%
                 </span>
               </div>
@@ -835,10 +865,10 @@ export function PreviewStage({
       </StageViewport>
 
       {/* Integrated Studio Transport Bar */}
-      <div className="h-10 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-3.5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="font-mono text-xs text-[var(--text-primary)] tabular-nums">
-            <span>{formatTimecode(currentTimeMs)}</span>
+      <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-3">
+        <div className="flex items-center shrink-0">
+          <div className="font-mono whitespace-nowrap text-xs text-[var(--text-primary)] tabular-nums">
+            <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>
             <span className="text-[var(--text-muted)] mx-1">/</span>
             <span data-testid="transport-total-time" className="text-[var(--text-secondary)]">
               {formatTimecode(totalDurationMs)}
@@ -850,6 +880,7 @@ export function PreviewStage({
           <IconButton
             variant="ghost"
             size="sm"
+            className="max-[359px]:hidden"
             onClick={() => setCurrentTimeMs(0)}
             aria-label="Jump to start"
             title="Jump to start"
@@ -862,7 +893,7 @@ export function PreviewStage({
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             title="Play / Pause (Space)"
-            className="w-7 h-7 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Play className="w-3.5 h-3.5 ml-0.5" strokeWidth={1.75} />}
           </button>
@@ -870,6 +901,7 @@ export function PreviewStage({
           <IconButton
             variant="ghost"
             size="sm"
+            className="max-[359px]:hidden"
             onClick={() => setCurrentTimeMs(totalDurationMs)}
             aria-label="Jump to end"
             title="Jump to end"
@@ -880,6 +912,23 @@ export function PreviewStage({
 
         <div className="flex items-center gap-1.5">
           <button
+            type="button"
+            data-testid="safe-area-guides-toggle"
+            aria-pressed={showSafeAreaGuides}
+            onClick={() => setShowSafeAreaGuides(!showSafeAreaGuides)}
+            title="Toggle preview safe-area guides (never exported)"
+            aria-label="Guides"
+            className={`inline-flex items-center justify-center gap-1 h-9 w-8 md:w-auto md:h-7 md:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+              showSafeAreaGuides
+                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Scan className="w-3 h-3" strokeWidth={1.75} />
+            <span className="hidden lg:inline">Guides</span>
+          </button>
+
+          {!portraitFocused && <button
             type="button"
             data-testid="preview-quality-toggle"
             onClick={() =>
@@ -894,39 +943,41 @@ export function PreviewStage({
             <span>
               {previewQuality === 'auto' ? 'Auto' : previewQuality === '720p' ? '720p' : '480p'}
             </span>
-          </button>
+          </button>}
 
-          <button
+          {!portraitFocused && <button
             type="button"
             onClick={() => setCanvasViewMode((m) => (m === 'fit' ? 'actual' : 'fit'))}
             aria-pressed={canvasViewMode === 'actual'}
+            aria-label={canvasViewMode === 'fit' ? 'Fit' : '100%'}
             title={canvasViewMode === 'fit' ? 'Switch to 100% actual canvas pixels' : 'Fit canvas to workspace'}
-            className="hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+            className="inline-flex items-center justify-center gap-1 h-9 w-8 sm:w-auto sm:h-7 sm:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors"
           >
             {canvasViewMode === 'fit' ? (
               <Maximize2 className="w-3 h-3" strokeWidth={1.75} />
             ) : (
               <Minimize2 className="w-3 h-3" strokeWidth={1.75} />
             )}
-            <span>{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
-          </button>
+            <span className="hidden sm:inline">{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
+          </button>}
 
-          <ToolbarButton
-            onClick={() =>
-              addZoomSegment({
-                startTimeMs: currentTimeMs,
-                endTimeMs: currentTimeMs + 2200,
-                scale: 1.8,
-                targetX: 0.5,
-                targetY: 0.5,
-                preset: 'snappy',
-              })
-            }
-            icon={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
-            title="Add Zoom Keyframe at playhead (Z)"
-          >
-            Add Zoom
-          </ToolbarButton>
+          {onTogglePortraitFocus && (
+            <ToolbarButton
+              data-testid="portrait-focus-toggle"
+              aria-label={portraitFocused ? 'Exit portrait focus' : 'Focus portrait canvas'}
+              title={portraitFocused ? 'Return to the timeline at the original playhead (Escape)' : 'Enlarge portrait canvas'}
+              className="!h-9 !px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              active={portraitFocused}
+              onClick={onTogglePortraitFocus}
+              icon={portraitFocused
+                ? <Minimize2 className="size-3.5" strokeWidth={1.75} />
+                : <Maximize2 className="size-3.5" strokeWidth={1.75} />}
+            >
+              {portraitFocused ? 'Done' : 'Focus'}
+            </ToolbarButton>
+          )}
+
+
         </div>
       </div>
     </div>

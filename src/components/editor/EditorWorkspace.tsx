@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
 import { disposeClickAudioContext } from '../../engine/audio/clickSoundSynthesizer';
@@ -10,6 +11,8 @@ import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
 import { QuickTourModal } from './QuickTourModal';
 import { ToolRail } from './ToolRail';
+import { Button } from '../ui';
+import type { InspectorTab } from '../../types/project';
 import { EditorToolbar } from './EditorToolbar';
 
 export function EditorWorkspace({
@@ -17,7 +20,7 @@ export function EditorWorkspace({
   exportModalSlot,
   onScreenVideoReady,
 }: {
-  timelineSlot?: ReactNode;
+  timelineSlot?: (openTool: (tab: InspectorTab) => void) => ReactNode;
   exportModalSlot?: ReactNode;
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
 }) {
@@ -25,14 +28,26 @@ export function EditorWorkspace({
   const setView = useProjectStore((s) => s.setView);
   const replaceProjectAtomic = useProjectStore((s) => s.replaceProjectAtomic);
   const flushPendingSave = useProjectStore((s) => s.flushPendingSave);
+  const isDemo = useProjectStore((s) => s.isDemo);
+  const saveStatus = useProjectStore((s) => s.saveStatus);
+  const keepDemo = useProjectStore((s) => s.keepDemo);
+  const applyLook = useProjectStore((s) => s.applyLook);
+  const setActiveInspectorTab = useProjectStore((s) => s.setActiveInspectorTab);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
-  const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
+  const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
+  const activeInspectorTab = useProjectStore((s) => s.activeInspectorTab);
   const isCroppingSource = useProjectStore((s) => s.isCroppingSource);
   const addToast = useProjectStore((s) => s.addToast);
 
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
   const [isReturning, setIsReturning] = useState(false);
+  const [tightViewport, setTightViewport] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 767px), (max-height: 740px)').matches
+  );
+  const [focusStartMs, setFocusStartMs] = useState<number | null>(null);
+  const portraitFocused = focusStartMs !== null;
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
@@ -41,10 +56,68 @@ export function EditorWorkspace({
   );
   const [timelineHeightPx, setTimelineHeightPx] = useState(() => {
     if (typeof window === 'undefined') return 288;
-    if (window.innerHeight <= 740) return 226;
-    if (window.innerHeight <= 820) return 256;
-    return 288;
+    if (window.innerHeight <= 740) return 224;
+    return 244;
   });
+
+  const leavePortraitFocus = useCallback(() => {
+    if (focusStartMs === null) return;
+    const state = useProjectStore.getState();
+    state.setIsPlaying(false);
+    state.setCurrentTimeMs(focusStartMs);
+    setFocusStartMs(null);
+  }, [focusStartMs]);
+
+  const togglePortraitFocus = () => {
+    if (portraitFocused) {
+      leavePortraitFocus();
+    } else {
+      const state = useProjectStore.getState();
+      state.setIsPlaying(false);
+      setFocusStartMs(state.currentTimeMs);
+    }
+  };
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 767px), (max-height: 740px)');
+    const update = () => setTightViewport(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    if (!tightViewport || project?.canvasStyle.aspectRatio !== '9:16') leavePortraitFocus();
+  }, [tightViewport, project?.canvasStyle.aspectRatio, leavePortraitFocus]);
+
+  useEffect(() => {
+    if (!portraitFocused) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) {
+        event.preventDefault();
+        leavePortraitFocus();
+        workspaceRef.current?.querySelector<HTMLButtonElement>('[data-testid="portrait-focus-toggle"]')?.focus();
+      } else if (!event.ctrlKey && !event.metaKey && !event.altKey &&
+        ['s', 'z', 'm', 'f', 'delete', 'backspace'].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [portraitFocused, leavePortraitFocus]);
+
+  const selectedLayoutId = useProjectStore((s) => s.selectedLayoutId);
+  const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
+  const previousTool = useRef(activeInspectorTab);
+  useEffect(() => {
+    if (previousTool.current !== activeInspectorTab
+      || (selectedZoomId && activeInspectorTab === 'zoom')
+      || (selectedLayoutId && activeInspectorTab === 'camera')
+      || (selectedAnnotationId && activeInspectorTab === 'overlays')) {
+      setInspectorOpen(true);
+    }
+    previousTool.current = activeInspectorTab;
+  }, [activeInspectorTab, selectedZoomId, selectedLayoutId, selectedAnnotationId]);
 
   useEffect(() => {
     const syncTimelineCap = () => {
@@ -76,13 +149,21 @@ export function EditorWorkspace({
     window.addEventListener('pointerup', onUp);
   };
 
+  const timelineHeightLimit = () => Math.max(200, Math.min(460, window.innerHeight - 365));
+
+  const closeInspector = () => {
+    setInspectorOpen(false);
+    const tool = workspaceRef.current?.querySelector<HTMLButtonElement>(`[data-testid="inspector-tab-${activeInspectorTab}"]`);
+    tool?.focus();
+  };
+
   const startResizeTimeline = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const startY = e.clientY;
     const origHeight = timelineHeightPx;
 
     const onMove = (ev: PointerEvent) => {
-      const next = Math.max(200, Math.min(460, origHeight + (startY - ev.clientY)));
+      const next = Math.max(200, Math.min(timelineHeightLimit(), origHeight + (startY - ev.clientY)));
       setTimelineHeightPx(next);
     };
     const onUp = () => {
@@ -155,35 +236,59 @@ export function EditorWorkspace({
     }
   };
 
+  const output = getCanvasDimensions(project.canvasStyle.aspectRatio, project.media.width, project.media.height, '1080p');
+
   return (
-    <div className="h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
-      {/* Quiet Studio Application Header (44px) */}
-      <EditorToolbar
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen((prev) => !prev)}
-        onBack={() => {
-          if (isReturning) return;
-          setIsReturning(true);
-          void flushPendingSave().finally(() => {
-            setIsReturning(false);
-            setView('landing');
-          });
-        }}
-        isReturning={isReturning}
-        onFlushSave={() => void flushPendingSave()}
-        onMagicPolish={() => void handleMagicPolish()}
-        isPolishing={isPolishing}
-        onExportArchive={() => void handleSaveArchive()}
-        isArchiving={isArchiving}
-      />
+    <div ref={workspaceRef} data-portrait-focused={portraitFocused} className="min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+      <div hidden={portraitFocused} className="shrink-0">
+        <EditorToolbar
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+          onBack={() => {
+            if (isReturning || (isDemo && saveStatus === 'saving')) return;
+            setIsReturning(true);
+            void flushPendingSave().finally(() => {
+              setIsReturning(false);
+              setView('landing');
+            });
+          }}
+          isReturning={isReturning || (isDemo && saveStatus === 'saving')}
+          onFlushSave={() => void flushPendingSave()}
+          onMagicPolish={() => void handleMagicPolish()}
+          isPolishing={isPolishing}
+          onExportArchive={() => void handleSaveArchive()}
+          isArchiving={isArchiving}
+        />
+      </div>
+      {!portraitFocused && isDemo && (
+        <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+          <p className="flex-1 min-w-36 text-xs text-[var(--text-secondary)]">
+            <strong className="text-[var(--text-primary)]">Sample project</strong>{' '}
+            Try framing the release for a tutorial.
+          </p>
+          <Button size="sm" variant="primary" onClick={() => {
+            setActiveInspectorTab('background');
+            setInspectorOpen(true);
+            applyLook('tutorial');
+          }}>Try Tutorial</Button>
+          <Button size="sm" variant="secondary" loading={saveStatus === 'saving'}
+            onClick={() => void keepDemo().then((saved) => {
+              if (saved) addToast('Demo saved to Projects.', 'success');
+            })}>Keep a copy</Button>
+        </div>
+      )}
 
       {/* Main Editor Body: Contextual Tool Rail + Dominant Preview Stage + Collapsible Resizable Inspector */}
       <div className="flex-1 flex flex-col md:flex-row min-h-0">
-        <ToolRail
+        {!portraitFocused && <ToolRail
           inspectorOpen={inspectorOpen}
           onOpenInspector={() => setInspectorOpen(true)}
+        />}
+        <PreviewStage
+          onScreenVideoReady={onScreenVideoReady}
+          portraitFocused={portraitFocused}
+          onTogglePortraitFocus={tightViewport && project.canvasStyle.aspectRatio === '9:16' ? togglePortraitFocus : undefined}
         />
-        <PreviewStage onScreenVideoReady={onScreenVideoReady} />
         {inspectorOpen && (
           <>
             <div
@@ -203,25 +308,33 @@ export function EditorWorkspace({
                   setInspectorWidthPx((w) => Math.max(264, w - 12));
                 }
               }}
-              className="hidden md:flex w-[5px] cursor-col-resize items-center justify-center bg-transparent hover:bg-[var(--brand-periwinkle)]/25 active:bg-[var(--brand-periwinkle)]/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-focus)] group"
+              hidden={portraitFocused}
+              className={portraitFocused ? "hidden" : "hidden md:flex w-[5px] cursor-col-resize items-center justify-center bg-transparent hover:bg-[var(--brand-periwinkle)]/25 active:bg-[var(--brand-periwinkle)]/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-focus)] group"}
               title="Drag to resize inspector (Double-click to reset)"
             >
               <div className="w-[1px] h-10 rounded-full bg-[var(--divider-subtle)] group-hover:bg-[var(--brand-periwinkle)] transition-colors" />
             </div>
-            <InspectorSidebar widthPx={inspectorWidthPx} />
+            <InspectorSidebar widthPx={inspectorWidthPx} onClose={closeInspector} hidden={portraitFocused} />
           </>
         )}
       </div>
 
       {/* Resizable Split Drag Handle */}
-      {timelineSlot && (
+      {!portraitFocused && timelineSlot && (
         <div
           onPointerDown={startResizeTimeline}
           role="separator"
           aria-orientation="horizontal"
           aria-label="Resize timeline panel"
+          tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            const delta = event.key === 'ArrowUp' ? 12 : -12;
+            setTimelineHeightPx((height) => Math.max(200, Math.min(timelineHeightLimit(), height + delta)));
+          }}
           title="Drag to resize timeline height"
-          className="h-1.5 bg-[var(--bg-chrome)] hover:bg-[var(--action-primary)]/35 border-t border-[var(--divider-subtle)] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
+          className="h-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] bg-[var(--bg-chrome)] hover:bg-[var(--action-primary)]/35 border-t border-[var(--divider-subtle)] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
         >
           <div className="w-10 h-0.5 rounded-full bg-[var(--border-control)] group-hover:bg-[var(--text-accent)] transition-colors" />
         </div>
@@ -229,14 +342,17 @@ export function EditorWorkspace({
 
       {/* Bottom Timeline Dock */}
       {timelineSlot && (
-        <div style={{ height: `${timelineHeightPx}px` }} className="shrink-0 min-h-0">
-          {timelineSlot}
+        <div hidden={portraitFocused} style={{ height: `${timelineHeightPx}px` }} className="shrink-0 min-h-0">
+          {timelineSlot((tab) => {
+            setActiveInspectorTab(tab);
+            setInspectorOpen(true);
+          })}
         </div>
       )}
 
       {/* Compact Studio Shortcut & Telemetry Bar */}
-      <footer className="h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 flex items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
-        <div className="flex items-center gap-3 truncate">
+      {!portraitFocused && <footer className="h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 flex items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
+        <div className="hidden min-w-0 items-center gap-3 truncate sm:flex">
           {isCroppingSource ? (
             <span className="text-[var(--status-success-text)] font-medium">
               Source Crop active — drag canvas edges to crop taskbar/browser chrome
@@ -259,16 +375,11 @@ export function EditorWorkspace({
             <span>Click preview canvas to target zoom · Press ? for shortcuts</span>
           )}
         </div>
-        <div className="hidden sm:flex items-center gap-3 text-[var(--text-secondary)] shrink-0 font-mono tabular-nums">
-          <span>
-            {project.media.width}×{project.media.height}
-          </span>
-          <span>{project.canvasStyle.aspectRatio}</span>
-          <span>
-            {project.clips.length} {project.clips.length === 1 ? 'clip' : 'clips'}
-          </span>
+        <div className="flex items-center gap-x-3 text-[11px] text-[var(--text-secondary)] shrink-0 tabular-nums">
+          <span>Source {project.media.width} × {project.media.height}</span>
+          <span title="1080p output size. Change resolution in Export.">1080p output {output.width} × {output.height}</span>
         </div>
-      </footer>
+      </footer>}
       {exportModalSlot}
       <QuickTourModal />
     </div>

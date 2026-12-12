@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { resolveAspectCameraPlacement } from '../engine/compositor/cameraLayout';
 import { useProjectStore } from '../store/useProjectStore';
 
 export function useKeyboardShortcuts() {
@@ -8,6 +9,7 @@ export function useKeyboardShortcuts() {
     if (view !== 'editor') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const state = useProjectStore.getState();
 
       // Command Palette toggle (works everywhere in editor, including inputs)
@@ -20,6 +22,10 @@ export function useKeyboardShortcuts() {
       // Explicit local save shortcut (Ctrl/Cmd+S) — flush immediately & prevent browser save dialog or clip split
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        if (state.isDemo) {
+          state.addToast('Choose Keep a copy to save this demo to Projects.', 'info');
+          return;
+        }
         void state.flushPendingSave().then((ok) => {
           if (ok) state.addToast('Saved project locally', 'success');
         });
@@ -38,7 +44,12 @@ export function useKeyboardShortcuts() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
-      if (isTextInput) {
+      if (isTextInput || (e.key === ' ' && target?.closest('button, [role=menuitem], [role=option]'))) {
+        return;
+      }
+      if (target instanceof HTMLInputElement && target.type === 'range' &&
+        (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' ||
+          e.key === 'PageUp' || e.key === 'PageDown')) {
         return;
       }
 
@@ -73,7 +84,7 @@ export function useKeyboardShortcuts() {
             return true;
           }
         }
-        if (state.selectedZoomId) {
+        if (state.selectedZoomId && state.activeInspectorTab === 'zoom') {
           const zoom = state.project.zoomSegments.find((z) => z.id === state.selectedZoomId);
           if (zoom) {
             state.updateZoomSegment(zoom.id, {
@@ -84,17 +95,17 @@ export function useKeyboardShortcuts() {
           }
         }
         if (state.selectedCanvasItem === 'webcam' && state.project.webcamConfig.enabled) {
-          const wc = state.project.webcamConfig;
+          const placement = resolveAspectCameraPlacement(state.project);
           const baseX =
-            wc.corner === 'custom'
-              ? wc.customX
-              : wc.corner.includes('left')
+            placement.corner === 'custom'
+              ? placement.customX
+              : placement.corner.includes('left')
               ? 0.14
               : 0.86;
           const baseY =
-            wc.corner === 'custom'
-              ? wc.customY
-              : wc.corner.includes('top')
+            placement.corner === 'custom'
+              ? placement.customY
+              : placement.corner.includes('top')
               ? 0.16
               : 0.84;
           state.updateWebcamConfig({

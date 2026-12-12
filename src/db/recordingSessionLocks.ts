@@ -82,6 +82,23 @@ export function notifyDataSync(type: DataSyncEventType): void {
 
 export function subscribeDataSync(onEvent: (type: DataSyncEventType) => void): () => void {
   let channel: BroadcastChannel | null = null;
+  let heartbeatExpiry: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleHeartbeatExpiry() {
+    clearTimeout(heartbeatExpiry);
+    const now = Date.now();
+    const expirations = Object.values(readHeartbeatMap())
+      .map(({ updatedAt }) => updatedAt + HEARTBEAT_TTL_MS)
+      .filter((expiresAt) => expiresAt > now);
+    if (!expirations.length) return;
+    heartbeatExpiry = setTimeout(() => {
+      // A crashed document cannot send its final notification. Recheck the
+      // surviving chunks after its heartbeat should have expired.
+      onEvent('session-changed');
+      scheduleHeartbeatExpiry();
+    }, Math.min(...expirations) - now + 1);
+  }
+
   if (typeof BroadcastChannel !== 'undefined') {
     try {
       channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
@@ -89,6 +106,7 @@ export function subscribeDataSync(onEvent: (type: DataSyncEventType) => void): (
         const type = ev.data?.type as DataSyncEventType | undefined;
         if (type === 'session-changed' || type === 'projects-changed') {
           onEvent(type);
+          if (type === 'session-changed') scheduleHeartbeatExpiry();
         }
       };
     } catch {
@@ -99,13 +117,16 @@ export function subscribeDataSync(onEvent: (type: DataSyncEventType) => void): (
   const onStorage = (ev: StorageEvent) => {
     if (ev.key === ACTIVE_RECORDINGS_KEY) {
       onEvent('session-changed');
+      scheduleHeartbeatExpiry();
     }
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('storage', onStorage);
+    scheduleHeartbeatExpiry();
   }
 
   return () => {
+    clearTimeout(heartbeatExpiry);
     if (channel) {
       try {
         channel.close();

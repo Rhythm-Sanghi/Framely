@@ -1,23 +1,17 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Trash2,
   FolderOpen,
-  Clock,
-  Loader2,
-  HardDrive,
   AlertTriangle,
   X,
-  Play,
-  Pause,
-  RotateCcw,
-  Share2,
   Copy,
   Check,
   Menu,
-  MoreHorizontal,
+  Wrench,
+  Puzzle,
+  Activity,
+  LaptopMinimal,
   ArrowRight,
   ChevronDown,
-  Upload,
 } from 'lucide-react';
 import type { Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
@@ -39,15 +33,16 @@ import { subscribeDataSync } from '../../db/recordingSessionLocks';
 import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
 import { importVideoFile } from '../../engine/capture/mediaImport';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
-import { importFramelyArchive } from '../../engine/storage/projectArchive';
+import { exportFramelyArchive, importFramelyArchive } from '../../engine/storage/projectArchive';
 import { getNetworkAuditSnapshot, subscribeNetworkAudit } from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { usePresetsStore } from '../../store/usePresetsStore';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { DiagnosticsModal } from '../common/DiagnosticsModal';
-import { BeforeAfterComparison } from './BeforeAfterComparison';
-import { FeatureStories } from './FeatureStories';
+import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
+import { HeroProof } from './HeroProof';
 import { ProductInfoModal, type ProductInfoTab } from './ProductInfoModal';
+import { ProjectLibrary } from './ProjectLibrary';
 
 function formatDuration(ms: number): string {
   const totalSec = Math.max(0, Math.round(ms / 1000));
@@ -56,15 +51,10 @@ function formatDuration(ms: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-function formatStorageSize(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(0, bytes / 1024).toFixed(0)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
 export function LandingPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isGeneratingDemo, setIsGeneratingDemo] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -82,15 +72,13 @@ export function LandingPage() {
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
-  const [showMobileEditorAnyway, setShowMobileEditorAnyway] = useState(false);
   const [copiedDesktopLink, setCopiedDesktopLink] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [showStorageTools, setShowStorageTools] = useState(false);
-  const [heroVideoPlaying, setHeroVideoPlaying] = useState(false);
-
-  const userPausedVideoRef = useRef(false);
-  const heroVideoRef = useRef<HTMLVideoElement>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const demoRequest = useRef<AbortController | null>(null);
+  const projectRefresh = useRef(0);
 
   const setProject = useProjectStore((s) => s.setProject);
   const setView = useProjectStore((s) => s.setView);
@@ -101,6 +89,8 @@ export function LandingPage() {
   const setStagedSharedPreset = usePresetsStore((s) => s.setStagedSharedPreset);
   const { canInstall, isOnline, promptInstall } = usePwaInstall();
   const networkAudit = useSyncExternalStore(subscribeNetworkAudit, getNetworkAuditSnapshot);
+
+  useEffect(() => () => demoRequest.current?.abort(), []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -113,38 +103,36 @@ export function LandingPage() {
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
+    mobileNavRef.current?.querySelector('a')?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
         setMobileMenuOpen(false);
+        mobileTriggerRef.current?.focus();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!mobileNavRef.current?.contains(target) && !mobileTriggerRef.current?.contains(target)) {
+        setMobileMenuOpen(false);
+        window.requestAnimationFrame(() => {
+          if (document.activeElement === document.body) {
+            mobileTriggerRef.current?.focus({ preventScroll: true });
+          }
+        });
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
   }, [mobileMenuOpen]);
 
   useEffect(() => {
-    const videoEl = heroVideoRef.current;
-    if (!videoEl || typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
-      return;
-    }
-    const prefersReducedMotion =
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        if (!entry.isIntersecting) {
-          if (!videoEl.paused) videoEl.pause();
-        } else if (!prefersReducedMotion && !userPausedVideoRef.current) {
-          void videoEl.play().catch(() => {});
-        }
-      },
-      { threshold: 0.25 }
-    );
-    observer.observe(videoEl);
-    return () => observer.disconnect();
-  }, []);
+    if (!isMobileViewport) setMobileMenuOpen(false);
+  }, [isMobileViewport]);
 
   const supportsDisplayCapture =
     typeof navigator !== 'undefined' &&
@@ -154,6 +142,8 @@ export function LandingPage() {
   const supportsMediaRecorder = typeof MediaRecorder !== 'undefined';
 
   const refreshProjectsAndStorage = async () => {
+    const revision = ++projectRefresh.current;
+    setLoadError(null);
     try {
       const [list, est, orphaned, breakdown] = await Promise.all([
         listProjects(),
@@ -161,12 +151,17 @@ export function LandingPage() {
         listOrphanedRecordingSessions(),
         getProjectStorageBreakdown(),
       ]);
+      if (revision !== projectRefresh.current) return;
       setProjects(list);
       setStorageInfo(est);
       setOrphanedSessions(orphaned);
       setStorageBreakdown(breakdown);
+    } catch (err) {
+      if (revision === projectRefresh.current) {
+        setLoadError(err instanceof Error ? err.message : 'Unable to read IndexedDB storage.');
+      }
     } finally {
-      setIsLoading(false);
+      if (revision === projectRefresh.current) setIsLoading(false);
     }
   };
 
@@ -183,6 +178,7 @@ export function LandingPage() {
   };
 
   const handleRecoverSession = async (sessionId: string) => {
+    demoRequest.current?.abort();
     setIsRecovering(true);
     try {
       const recovered = await recoverOrphanedRecordingSession(sessionId);
@@ -212,6 +208,7 @@ export function LandingPage() {
   };
 
   const handleImportFile = async (file: File) => {
+    demoRequest.current?.abort();
     setIsImporting(true);
     try {
       const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
@@ -245,6 +242,28 @@ export function LandingPage() {
     await refreshProjectsAndStorage();
   };
 
+  const handleRenameProject = async (project: Project, nextTitle: string) => {
+    await saveProject({ ...project, title: nextTitle, updatedAt: Date.now() });
+    addToast(`Renamed project to "${nextTitle}"`, 'success');
+    await refreshProjectsAndStorage();
+  };
+
+  const handleExportProjectArchive = async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    try {
+      const { blob, filename } = await exportFramelyArchive(project);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      addToast(`Exported portable archive ${filename}`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
+    }
+  };
+
   const handleCleanupOrphans = async () => {
     const removed = await cleanupOrphanedStorage();
     await refreshProjectsAndStorage();
@@ -257,34 +276,41 @@ export function LandingPage() {
   };
 
   const handleOpenProject = (project: Project) => {
+    demoRequest.current?.abort();
     setProject(project);
     setView('editor');
   };
 
-  const launchingDemoRef = useRef(false);
+  const handleStartRecording = () => {
+    demoRequest.current?.abort();
+    setView('recording-setup');
+  };
 
   const handleLaunchDemo = async () => {
-    if (launchingDemoRef.current || isGeneratingDemo) return;
-    launchingDemoRef.current = true;
+    if (demoRequest.current || isImporting || isRecovering) return;
+    const request = new AbortController();
+    demoRequest.current = request;
     setIsGeneratingDemo(true);
     try {
-      const { createInteractiveDemoProject } = await import(
-        '../../engine/demo/demoProjectGenerator'
-      );
-      let demo = await createInteractiveDemoProject();
+      const response = await fetch(SHOWCASE_ARCHIVE, { signal: request.signal });
+      if (!response.ok) throw new Error('The release project could not be downloaded.');
+      let demo = await importFramelyArchive(await response.blob(), { demo: true, signal: request.signal });
       if (stagedSharedPreset) {
         demo = applySharedPresetToProject(demo, stagedSharedPreset);
-        await saveProject(demo);
         setStagedSharedPreset(null);
       }
-      setProject(demo);
+      setProject(demo, { demo: true });
+      useProjectStore.getState().setCurrentTimeMs(1950);
       setView('editor');
-      addToast('Interactive demo ready — scrub, adjust zooms, or export MP4.', 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Failed to create demo.', 'error');
+      if (!request.signal.aborted) {
+        addToast(err instanceof Error ? err.message : 'Failed to open the release project.', 'error');
+      }
     } finally {
-      launchingDemoRef.current = false;
-      setIsGeneratingDemo(false);
+      if (demoRequest.current === request) {
+        demoRequest.current = null;
+        setIsGeneratingDemo(false);
+      }
     }
   };
 
@@ -303,21 +329,6 @@ export function LandingPage() {
       });
   };
 
-  const handleShareDesktopLink = () => {
-    const shareUrl =
-      typeof window !== 'undefined' ? window.location.origin : 'https://framely.works';
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      void navigator
-        .share({
-          title: 'Framely — Free Client-Side Screen Studio',
-          text: 'Record screen, webcam & mic locally in your desktop browser.',
-          url: shareUrl,
-        })
-        .catch(() => {});
-    } else {
-      handleCopyDesktopLink();
-    }
-  };
 
   const isMobileShowcase = isMobileViewport;
   const showCompatBanner =
@@ -325,54 +336,53 @@ export function LandingPage() {
     !compatDismissed &&
     (!supportsDisplayCapture || !supportsWebCodecs || !supportsMediaRecorder);
 
+  const docsUrl = SUPPORT_CONFIG.githubRepoUrl + '#readme';
+  const headerLinks = [
+    { label: 'Examples', href: '#examples' },
+    { label: 'Studio', href: '#studio' },
+    ...(!isLoading && projects.length ? [{ label: 'Projects (' + projects.length + ')', href: '#local-projects' }] : []),
+    { label: 'Docs', href: docsUrl },
+  ];
   const toolsMenuItems: MenuItem[] = [
     {
       id: 'cursor-extension',
-      label: 'Cursor tracking extension (optional)',
+      label: 'Cursor tracking extension',
+      icon: <Puzzle className="size-4" />,
+      description: 'Track cursor movement and clicks in browser tabs.',
       onSelect: () => setExtensionModalOpen(true),
     },
     {
-      id: 'browser-compat',
-      label: 'Browser compatibility & limits',
-      onSelect: () => openInfoModal('compatibility'),
-    },
-    ...(canInstall
-      ? [
-          {
-            id: 'install-pwa',
-            label: 'Install desktop app',
-            onSelect: () => {
-              void promptInstall();
-            },
-          },
-        ]
-      : []),
-    {
       id: 'engine-diagnostics',
-      label:
-        networkAudit.uploadedBytes > 0
-          ? `Engine diagnostics · ${networkAudit.uploadedBytes} B request payload`
-          : 'Engine diagnostics · Local processing',
+      label: 'Engine diagnostics',
+      icon: <Activity className="size-4" />,
+      description: 'Check browser support, storage, and local processing.',
       onSelect: () => setDiagnosticsOpen(true),
     },
-    {
-      id: 'support-framely',
-      label: 'Support Framely',
-      onSelect: () => setSupportModalOpen(true),
-    },
+    ...(canInstall ? [{
+      id: 'install-pwa',
+      label: 'Install desktop app',
+      icon: <LaptopMinimal className="size-4" />,
+      onSelect: () => { void promptInstall(); },
+    }] : []),
   ];
-
-  const toggleHeroVideo = () => {
-    const videoEl = heroVideoRef.current;
-    if (!videoEl) return;
-    if (videoEl.paused) {
-      userPausedVideoRef.current = false;
-      void videoEl.play().catch(() => {});
-    } else {
-      userPausedVideoRef.current = true;
-      videoEl.pause();
-    }
-  };
+  const headerLink = (link: (typeof headerLinks)[number], mobile: boolean) => (
+    <a key={link.href} href={link.href}
+      {...(link.href === docsUrl ? { target: '_blank', rel: 'noreferrer' } : {})}
+      onClick={mobile ? () => {
+        setMobileMenuOpen(false);
+        if (link.href.startsWith('#')) {
+          const destination = document.getElementById(link.href.slice(1));
+          destination?.setAttribute('tabindex', '-1');
+          destination?.focus({ preventScroll: true });
+        } else {
+          mobileTriggerRef.current?.focus();
+        }
+      } : undefined}
+      className={(mobile ? 'flex min-h-11 items-center px-3' : 'inline-flex min-h-10 items-center px-2.5')
+        + ' rounded-md text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)]'}>
+      {link.label}
+    </a>
+  );
 
   return (
     <div
@@ -401,235 +411,73 @@ export function LandingPage() {
 
       {/* Header */}
       <header className="h-[68px] border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] sticky top-0 z-30">
-        <div className="max-w-[1280px] h-full mx-auto px-5 sm:px-8 lg:px-14 flex items-center justify-between gap-6">
+        <div className="max-w-[1280px] h-full mx-auto px-5 sm:px-8 lg:px-14 flex items-center justify-between gap-3 lg:gap-6">
           <a
             href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
             className="inline-flex items-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] rounded-[var(--radius-xs)]"
           >
             <BrandLockup variant="compact" height={30} theme="dark" />
             <span className="sr-only">Framely</span>
           </a>
 
-          <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-4 lg:gap-7 text-[13px] font-medium text-[var(--text-secondary)]"
-          >
-            <a
-              href="#before-after"
-              className="hidden lg:inline hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
-            >
-              Overview
-            </a>
-            <a
-              href="#studio"
-              className="hidden lg:inline hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
-            >
-              Studio
-            </a>
-            <button
-              type="button"
-              onClick={() => void handleLaunchDemo()}
-              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)] cursor-pointer"
-            >
-              Demo
-            </button>
-            <a
-              href={`${SUPPORT_CONFIG.githubRepoUrl}#readme`}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
-            >
-              Documentation
-            </a>
-            <a
-              href={SUPPORT_CONFIG.githubRepoUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)]"
-            >
-              GitHub
-            </a>
-            <button
-              type="button"
-              data-testid="nav-support-btn"
-              onClick={() => setSupportModalOpen(true)}
-              className="hover:text-[var(--text-primary)] transition-colors duration-[var(--dur-hover)] cursor-pointer"
-            >
-              Support
-            </button>
-            {!isLoading && projects.length > 0 && (
-              <a
-                href="#local-projects"
-                className="text-[var(--text-primary)] hover:text-[var(--text-accent)] transition-colors duration-[var(--dur-hover)]"
-              >
-                Projects ({projects.length})
-              </a>
-            )}
+          <nav aria-label="Primary navigation" className="hidden items-center gap-1 md:flex lg:gap-2">
+            {headerLinks.map((link) => headerLink(link, false))}
           </nav>
 
-          <div className="hidden md:flex items-center gap-2 shrink-0">
-            <DropdownMenu
-              items={toolsMenuItems}
-              trigger={({ open, toggle }) => (
-                <button
-                  type="button"
-                  onClick={toggle}
-                  aria-label="Studio tools and companion options"
-                  aria-expanded={open}
-                  aria-haspopup="menu"
-                  title="Companion extension, compatibility, and diagnostics"
-                  className="h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] hover:border-[var(--border-control)] bg-transparent hover:bg-[var(--bg-panel)] text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                >
-                  <MoreHorizontal className="w-3.5 h-3.5" />
-                  <span>Tools</span>
-                  <ChevronDown className="w-3 h-3 opacity-70" />
-                </button>
-              )}
-            />
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setView('recording-setup')}
-              disabled={!supportsDisplayCapture}
-              aria-label="Open studio recorder"
-              title={
-                supportsDisplayCapture
-                  ? 'Open recording studio'
-                  : 'Screen capture requires a supported desktop browser'
-              }
-            >
-              Open studio
-            </Button>
-          </div>
-
-          <div className="flex md:hidden items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
+          <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+            <button type="button" data-testid="nav-support-btn" onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              setMobileMenuOpen(false);
+              setSupportModalOpen(true);
+            }}
+              className="inline-flex min-h-10 items-center rounded-md px-2.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] cursor-pointer">
+              Support
+            </button>
+            <div className="hidden md:block">
+              <DropdownMenu label="Tools" items={toolsMenuItems}
+                trigger={({ open, toggle }) => (
+                  <Button variant="secondary" size="lg" onClick={toggle} aria-label="Studio tools and companion options"
+                    aria-expanded={open} aria-haspopup="menu" className="min-h-10"
+                    iconLeft={<Wrench className="size-4" />} iconRight={<ChevronDown className={`size-3.5 motion-safe:transition-transform ${open ? 'rotate-180' : ''}`} />}>
+                    Tools
+                  </Button>
+                )} />
+            </div>
+            <button ref={mobileTriggerRef} type="button" onClick={() => setMobileMenuOpen((open) => !open)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              aria-expanded={mobileMenuOpen}
-              className="w-10 h-10 rounded-[var(--radius-sm)] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-panel)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              aria-expanded={mobileMenuOpen} aria-controls="mobile-navigation"
+              className="inline-flex size-10 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] md:hidden">
+              {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
           </div>
         </div>
 
         {mobileMenuOpen && (
-          <nav
-            aria-label="Mobile navigation"
-            style={{ boxShadow: 'var(--shadow-menu)' }}
-            className="md:hidden border-b border-[var(--border-subtle)] bg-[var(--bg-panel)] px-5 py-4 space-y-1"
-          >
-            <a
-              href="#before-after"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block py-2.5 text-[15px] font-medium text-[var(--text-primary)]"
-            >
-              Overview
-            </a>
-            <a
-              href="#studio"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block py-2.5 text-[15px] font-medium text-[var(--text-primary)]"
-            >
-              Studio
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                void handleLaunchDemo();
-              }}
-              className="w-full text-left py-2.5 text-[15px] font-medium text-[var(--text-primary)] cursor-pointer"
-            >
-              Explore the demo
-            </button>
-            {supportsDisplayCapture && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setView('recording-setup');
-                }}
-                className="w-full text-left py-2.5 text-[15px] font-medium text-[var(--text-accent)] cursor-pointer"
-              >
-                Start recording
-              </button>
-            )}
-            <a
-              href={`${SUPPORT_CONFIG.githubRepoUrl}#readme`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block py-2.5 text-[15px] font-medium text-[var(--text-secondary)]"
-            >
-              Documentation
-            </a>
-            <a
-              href={SUPPORT_CONFIG.githubRepoUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block py-2.5 text-[15px] font-medium text-[var(--text-secondary)]"
-            >
-              GitHub
-            </a>
-            {!isLoading && projects.length > 0 && (
-              <a
-                href="#local-projects"
-                onClick={() => setMobileMenuOpen(false)}
-                className="block py-2.5 text-[15px] font-medium text-[var(--text-accent)]"
-              >
-                Projects ({projects.length})
-              </a>
-            )}
-            <div className="pt-2 mt-2 border-t border-[var(--border-subtle)] space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setExtensionModalOpen(true);
-                }}
-                className="w-full text-left py-2 text-[14px] text-[var(--text-secondary)] cursor-pointer"
-              >
-                Cursor tracking extension
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  openInfoModal('compatibility');
-                }}
-                className="w-full text-left py-2 text-[14px] text-[var(--text-secondary)] cursor-pointer"
-              >
-                Compatibility &amp; limitations
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  openInfoModal('privacy');
-                }}
-                className="w-full text-left py-2 text-[14px] text-[var(--text-secondary)] cursor-pointer"
-              >
-                Privacy architecture
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setSupportModalOpen(true);
-                }}
-                className="w-full text-left py-2 text-[14px] text-[var(--text-accent)] cursor-pointer"
-              >
-                Support Framely
-              </button>
-            </div>
+          <nav id="mobile-navigation" ref={mobileNavRef} aria-label="Mobile navigation"
+            className="absolute inset-x-3 top-full mt-1 max-h-[calc(100dvh-5rem)] space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-menu)] md:hidden">
+            {headerLinks.map((link) => headerLink(link, true))}
+            <section aria-labelledby="mobile-tools-heading" className="mt-1.5 border-t border-[var(--border-subtle)] pt-2">
+              <h2 id="mobile-tools-heading" className="px-3 pb-1 text-xs font-medium text-[var(--text-muted)]">Tools</h2>
+              {toolsMenuItems.map((item) => (
+                <button key={item.id} type="button" disabled={item.disabled}
+                  aria-labelledby={`mobile-${item.id}-label`}
+                  aria-describedby={item.description ? `mobile-${item.id}-description` : undefined}
+                  onClick={() => {
+                    mobileTriggerRef.current?.focus({ preventScroll: true });
+                    setMobileMenuOpen(false);
+                    item.onSelect();
+                  }}
+                  className="flex min-h-11 w-full items-start gap-2.5 rounded-md px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-interactive)] focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] disabled:opacity-45">
+                  <span aria-hidden="true" className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-[var(--text-secondary)]">{item.icon}</span>
+                  <span className="min-w-0">
+                    <span id={`mobile-${item.id}-label`}>{item.label}</span>
+                    {item.description && (
+                      <span id={`mobile-${item.id}-description`} className="mt-0.5 block text-xs font-normal leading-snug text-[var(--text-secondary)]">{item.description}</span>
+                    )}
+                  </span>
+                </button>
+              ))}
+            </section>
           </nav>
         )}
       </header>
@@ -672,7 +520,7 @@ export function LandingPage() {
               </div>
             </div>
           )}
-          {(showCompatBanner || stagedSharedPreset || orphanedSessions.length > 0) && (
+          {(showCompatBanner || stagedSharedPreset) && (
             <div className="space-y-3">
               {showCompatBanner && (
                 <div className="rounded-[var(--radius-md)] border border-[var(--status-warning)]/40 bg-[var(--status-warning)]/10 px-4 py-3 flex items-start justify-between gap-3 text-[13px] text-[var(--text-primary)]">
@@ -715,164 +563,60 @@ export function LandingPage() {
                   </button>
                 </div>
               )}
-
-              {orphanedSessions.length > 0 && (
-                <div className="rounded-[var(--radius-md)] border border-[var(--action-primary)]/45 bg-[var(--bg-panel)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]">
-                  <div className="flex items-center gap-2.5">
-                    <RotateCcw className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
-                    <div>
-                      <p className="font-medium text-[var(--text-primary)]">Recover unsaved recording</p>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        Found {orphanedSessions[0].chunkCount} interrupted chunks (
-                        {formatStorageSize(orphanedSessions[0].totalBytes)}).
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      loading={isRecovering}
-                      onClick={() => void handleRecoverSession(orphanedSessions[0].sessionId)}
-                    >
-                      {isRecovering ? 'Recovering...' : 'Recover Project'}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={isRecovering}
-                      onClick={() => void handleDiscardSession(orphanedSessions[0].sessionId)}
-                    >
-                      Discard
-                    </Button>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-start pb-6 border-b border-[var(--border-subtle)]">
-            <div className="lg:col-span-7">
+          <div className="grid gap-[22px] sm:gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:items-center lg:gap-6 xl:grid-cols-[minmax(0,446px)_minmax(0,1fr)]">
+            <div className="min-w-0">
               <h1
                 id="hero-heading"
-                className="text-[36px] sm:text-[48px] lg:text-[60px] leading-[1.04] tracking-[-0.032em] font-medium text-[var(--text-primary)] max-w-[18ch]"
+                className="text-[clamp(1.8125rem,8.75vw,2.5rem)] leading-[1.03] tracking-[-0.055em] font-medium text-[var(--text-primary)] text-balance sm:max-w-[17ch] sm:text-[clamp(2.35rem,4vw,3.75rem)] lg:max-w-none lg:text-[clamp(2.35rem,3.65vw,2.9375rem)]"
               >
                 Make every recording worth watching.
               </h1>
-            </div>
-
-            <div className="lg:col-span-5 lg:pt-1 space-y-4">
-              <p className="text-[16px] sm:text-[17px] leading-[1.55] text-[var(--text-secondary)] max-w-[42ch]">
-                Record and refine beautiful screen videos, right in your browser.
+              <p className="mt-3 sm:mt-6 max-w-[34ch] text-base sm:text-[17px] leading-relaxed text-[var(--text-secondary)]">
+                Record your screen, refine it in Studio, and export a video worth sharing.
+                Everything runs in your browser.
               </p>
-
-              {isMobileShowcase && !showMobileEditorAnyway ? (
-                <div data-testid="mobile-showcase-cta" className="space-y-3.5 pt-1">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      onClick={() => {
-                        setShowMobileEditorAnyway(true);
-                        void handleLaunchDemo();
-                      }}
-                    >
-                      Explore the demo
+              <div data-testid={isMobileShowcase ? 'mobile-showcase-cta' : undefined} className="mt-4 sm:mt-7 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {supportsDisplayCapture && (
+                    <Button variant="primary" size="lg" className="min-h-11" onClick={handleStartRecording}>
+                      Start recording
                     </Button>
+                  )}
+                  <Button
+                    variant={supportsDisplayCapture ? 'secondary' : 'primary'}
+                    size="lg"
+                    className="min-h-11"
+                    loading={isGeneratingDemo}
+                    onClick={() => void handleLaunchDemo()}
+                  >
+                    {isGeneratingDemo ? 'Preparing demo...' : 'Try the demo'}
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4">
+                  <Button variant="ghost" size="lg" className="-ml-3" loading={isImporting} onClick={() => fileInputRef.current?.click()}>
+                    {isImporting ? 'Importing...' : 'Import video'}
+                  </Button>
+                  {isMobileShowcase && !supportsDisplayCapture && (
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="lg"
                       data-testid="mobile-copy-link-btn"
                       onClick={handleCopyDesktopLink}
-                      iconLeft={
-                        copiedDesktopLink ? (
-                          <Check className="w-4 h-4" />
-                        ) : (
-                          <Copy className="w-4 h-4" />
-                        )
-                      }
+                      iconLeft={copiedDesktopLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     >
                       {copiedDesktopLink ? 'Copied' : 'Copy desktop link'}
                     </Button>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="h-10 px-3 rounded-[var(--radius-md)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer"
-                    >
-                      <Upload className="w-4 h-4" />
-                      <span>Import clip</span>
-                    </button>
-                    {supportsDisplayCapture && (
-                      <button
-                        type="button"
-                        onClick={() => setView('recording-setup')}
-                        className="h-10 px-3 rounded-[var(--radius-md)] text-[var(--text-accent)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer"
-                      >
-                        <span>Start recording</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleShareDesktopLink}
-                      aria-label="Share desktop studio link"
-                      className="h-10 px-3 rounded-[var(--radius-md)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 text-sm font-medium cursor-pointer"
-                    >
-                      <Share2 className="w-4 h-4" />
-                      <span>Share</span>
-                    </button>
-                  </div>
-                  <p className="text-[13px] text-[var(--text-muted)]">
-                    {supportsDisplayCapture
-                      ? 'Screen capture, demo exploration, and clip imports are available in this browser.'
-                      : 'Demo exploration and clip imports work here; screen capture requires desktop Chrome, Edge, or Brave.'}
-                  </p>
+                  )}
                 </div>
-              ) : (
-                <div className="space-y-3.5 pt-1">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      onClick={() => setView('recording-setup')}
-                      disabled={!supportsDisplayCapture}
-                      title={
-                        supportsDisplayCapture
-                          ? 'Start a new screen recording'
-                          : 'Screen recording requires a desktop browser with getDisplayMedia'
-                      }
-                    >
-                      Start recording
-                    </Button>
-
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      loading={isImporting}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      {isImporting ? 'Importing...' : 'Import video'}
-                    </Button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleLaunchDemo()}
-                      disabled={isGeneratingDemo}
-                      className="inline-flex items-center gap-1.5 px-1.5 py-2 text-[14px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-60"
-                    >
-                      {isGeneratingDemo && (
-                        <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
-                      )}
-                      <span>{isGeneratingDemo ? 'Preparing demo...' : 'Explore the demo'}</span>
-                      {!isGeneratingDemo && <ArrowRight className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
-
-                  <p className="text-[13px] text-[var(--text-muted)]">
-                    Free and open source. Your recordings stay on your device.
-                  </p>
-                </div>
-              )}
-
+                <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
+                  {supportsDisplayCapture
+                    ? 'Free, ad-free, and open source.'
+                    : 'Try the demo or import a clip here. Capture is available in supported desktop browsers.'}
+                </p>
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -885,330 +629,90 @@ export function LandingPage() {
                 }}
               />
             </div>
-          </div>
 
-          <figure className="rounded-[var(--radius-media)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] overflow-hidden">
-            <video
-              ref={heroVideoRef}
-              src="/media/framely-showcase.mp4"
-              poster="/media/framely-showcase-poster.png"
-              muted
-              loop
-              playsInline
-              preload="metadata"
-              aria-label="Framely product demonstration recording"
-              onPlay={() => setHeroVideoPlaying(true)}
-              onPause={() => setHeroVideoPlaying(false)}
-              className="w-full aspect-video object-cover block"
-            />
-            <figcaption className="px-4 py-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-                <span>Sample capture exported locally from Framely</span>
-                <span className="hidden md:inline text-[var(--border-control)]">·</span>
-                <span className="hidden md:inline">Drop MP4, WebM, MOV, or .framely anywhere</span>
-              </div>
-              <button
-                type="button"
-                onClick={toggleHeroVideo}
-                aria-label={heroVideoPlaying ? 'Pause demonstration video' : 'Play demonstration video'}
-                className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer px-1.5 py-0.5 rounded-[var(--radius-xs)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] shrink-0"
-              >
-                {heroVideoPlaying ? (
-                  <Pause className="w-3.5 h-3.5" />
-                ) : (
-                  <Play className="w-3.5 h-3.5" />
-                )}
-                <span>{heroVideoPlaying ? 'Pause' : 'Play'}</span>
-              </button>
-            </figcaption>
-          </figure>
-        </section>
-
-        {/* Band 2 — Before & After Toggle Comparison (Obsidian) */}
-        <section
-          id="before-after"
-          aria-labelledby="before-after-heading"
-          className="scroll-mt-24 max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 pb-12 sm:pb-24 pt-8 sm:pt-12 border-t border-[var(--border-subtle)]"
-        >
-          <BeforeAfterComparison />
-        </section>
-
-        {/* Band 3 — Authentic Studio Overview & Simplified 3-Step Workflow (Elevated Dark Studio Surface) */}
-        <section
-          id="studio"
-          aria-labelledby="studio-heading"
-          className="scroll-mt-24 bg-[#111114] border-y border-[var(--border-subtle)] py-10 sm:py-20"
-        >
-          <div className="max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 space-y-8 sm:space-y-12">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-              <div className="space-y-2">
-                <h2
-                  id="studio-heading"
-                  className="text-[28px] sm:text-[40px] leading-[1.1] tracking-[-0.024em] font-medium text-[var(--text-primary)]"
-                >
-                  Meet your new studio.
-                </h2>
-                <p className="text-[16px] text-[var(--text-secondary)] max-w-[44ch]">
-                  Record, edit and finish your videos in one place.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleLaunchDemo()}
-                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer self-start md:self-auto"
-              >
-                <span>Open interactive editor demo</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <figure className="rounded-[var(--radius-media)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden">
-              <img
-                src="/media/framely-studio-overview.png"
-                alt="Framely editor workspace with preview stage, timeline zoom track, and inspector controls"
-                width={1440}
-                height={900}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-auto block"
-              />
-              <figcaption className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] text-xs text-[var(--text-muted)]">
-                Actual Framely editor workspace showing live preview stage, multi-track zoom
-                timeline, and styling controls.
-              </figcaption>
-            </figure>
-
-            {/* Restrained 3-Step Typographic Sequence (No Nested Cards) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-8 pt-7 sm:pt-10 border-t border-[var(--border-subtle)]">
-              <div className="space-y-1.5">
-                <h3 className="text-[15px] font-medium text-[var(--text-primary)]">
-                  01 — Record
-                </h3>
-                <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
-                  Capture your screen, microphone and camera using supported browser capabilities, or
-                  import existing recordings.
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="text-[15px] font-medium text-[var(--text-primary)]">
-                  02 — Refine
-                </h3>
-                <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
-                  Adjust zooms, framing, captions and timing directly on a local timeline.
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="text-[15px] font-medium text-[var(--text-primary)]">
-                  03 — Export
-                </h3>
-                <p className="text-[14px] leading-[1.6] text-[var(--text-secondary)]">
-                  Save your finished MP4, GIF, or PNG stills directly to disk without watermarks.
-                </p>
-              </div>
-            </div>
+            <HeroProof />
           </div>
         </section>
 
-        {/* Band 4 — Editorial Feature Stories (Obsidian) */}
-        <section
-          aria-label="Core studio capabilities"
-          className="max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 py-10 sm:py-20"
-        >
-          <FeatureStories
-            onOpenExtensionModal={() => setExtensionModalOpen(true)}
-            onOpenInfoModal={openInfoModal}
+        <ShowcaseGallery onLaunchDemo={() => void handleLaunchDemo()} demoLoading={isGeneratingDemo} />
+
+        {/* Returning-User Local Projects Library (Hidden for First-Time Visitors) */}
+        {!isLoading && (projects.length > 0 || orphanedSessions.length > 0 || Boolean(loadError)) && (
+          <ProjectLibrary
+            projects={projects}
+            isLoading={isLoading}
+            loadError={loadError}
+            orphanedSessions={orphanedSessions}
+            isRecovering={isRecovering}
+            storageInfo={storageInfo}
+            storageBreakdown={storageBreakdown}
+            supportsDisplayCapture={supportsDisplayCapture}
+            onRetryLoad={() => void refreshProjectsAndStorage()}
+            onStartRecording={handleStartRecording}
+            onImportClick={() => fileInputRef.current?.click()}
+            onLaunchDemo={() => void handleLaunchDemo()}
+            onOpenProject={handleOpenProject}
+            onRenameProject={handleRenameProject}
+            onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
+            onDeleteProject={(e, proj) => void handleDelete(e, proj)}
+            onRecoverSession={(id) => void handleRecoverSession(id)}
+            onDiscardSession={(id) => void handleDiscardSession(id)}
+            onCleanupOrphans={() => void handleCleanupOrphans()}
           />
-        </section>
-
-        {/* Returning-User Local Projects (Hidden for First-Time Visitors) */}
-        {!isLoading && projects.length > 0 && (
-          <section
-            id="local-projects"
-            aria-labelledby="recent-projects-heading"
-            className="scroll-mt-24 max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 pb-20 pt-10 border-t border-[var(--border-subtle)] space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2
-                id="recent-projects-heading"
-                className="text-lg font-medium text-[var(--text-primary)] flex items-center gap-2"
-              >
-                <FolderOpen className="w-4 h-4 text-[var(--text-accent)]" />
-                <span>Recent Local Projects</span>
-              </h2>
-
-              <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
-                <button
-                  type="button"
-                  onClick={() => setShowStorageTools((v) => !v)}
-                  className="hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
-                >
-                  {showStorageTools ? 'Hide storage details' : 'Manage local cache'}
-                </button>
-                {showStorageTools && storageInfo && (
-                  <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)] tabular-nums">
-                    <HardDrive className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-                    {formatStorageSize(storageInfo.usageBytes)} used
-                  </span>
-                )}
-                {showStorageTools && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCleanupOrphans()}
-                    className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
-                  >
-                    Clean Cache
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {showStorageTools && storageBreakdown && (
-              <div
-                data-testid="storage-management-panel"
-                className="rounded-[var(--radius-md)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-4 space-y-3 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-medium text-[var(--text-primary)]">
-                    Local IndexedDB Storage Breakdown
-                  </div>
-                  <div className="font-mono text-[var(--text-secondary)] tabular-nums">
-                    {storageInfo ? formatStorageSize(storageInfo.usageBytes) : '0 KB'} used
-                    {storageInfo?.quotaBytes
-                      ? ` / ${formatStorageSize(storageInfo.quotaBytes)} browser quota`
-                      : ''}
-                    {storageBreakdown.orphanedCount > 0
-                      ? ` · ${storageBreakdown.orphanedCount} orphaned (${formatStorageSize(storageBreakdown.orphanedBytes)})`
-                      : ''}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {storageBreakdown.projects.map((item) => (
-                    <div
-                      key={item.projectId}
-                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
-                    >
-                      <span className="truncate text-[var(--text-secondary)]">{item.title}</span>
-                      <span className="font-mono text-[var(--text-primary)] shrink-0 tabular-nums">
-                        {formatStorageSize(item.bytes)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                  Browser-local storage is private to this device but can be evicted by your browser
-                  or OS under disk pressure. Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
-                </p>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {projects.map((proj) => {
-                const editedMs = getEditedDurationMs(proj.clips);
-                return (
-                  <article
-                    key={proj.id}
-                    data-testid={`project-card-${proj.id}`}
-                    tabIndex={0}
-                    aria-label={`Open project ${proj.title}`}
-                    onClick={() => handleOpenProject(proj)}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        handleOpenProject(proj);
-                      }
-                    }}
-                    className="group rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] hover:border-[var(--action-primary)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] p-4 transition-colors duration-[var(--dur-hover)] cursor-pointer flex flex-col justify-between gap-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1 min-w-0">
-                        <h3 className="text-sm font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--text-accent)] transition-colors">
-                          {proj.title}
-                        </h3>
-                        <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                          {proj.media.width}×{proj.media.height} · {proj.zoomSegments.length} zoom
-                          {proj.zoomSegments.length === 1 ? '' : 's'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => void handleDelete(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors shrink-0 cursor-pointer"
-                        title="Delete project and local media"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
-                      </button>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] pt-2 border-t border-[var(--border-subtle)] tabular-nums">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {formatDuration(editedMs)}
-                      </span>
-                      <span>{new Date(proj.updatedAt).toLocaleDateString()}</span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
         )}
 
-        {/* Band 5 — Privacy & Local-First Section (Restrained Porcelain Editorial Surface) */}
+        {/* Band 5 — Privacy & Local-First Section */}
         <section
           id="privacy"
           aria-labelledby="privacy-heading"
-          className="scroll-mt-24 bg-[#F7F7F5] text-[#141416] border-y border-[#E2E1DC] py-10 sm:py-20"
+          className="scroll-mt-24 bg-[var(--bg-panel)] text-[var(--text-primary)] border-y border-[var(--border-subtle)] py-10 sm:py-20"
         >
           <div className="max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-10 lg:gap-14 items-start">
             <div className="lg:col-span-5 space-y-4">
               <h2
                 id="privacy-heading"
-                className="text-[28px] sm:text-[40px] leading-[1.1] tracking-[-0.024em] font-medium text-[#141416]"
+                className="text-[28px] sm:text-[40px] leading-[1.1] tracking-[-0.024em] font-medium text-[var(--text-primary)]"
               >
                 Your work. Your device.
               </h2>
-              <p className="text-[16px] leading-[1.6] text-[#45454F] max-w-[42ch]">
+              <p className="text-[16px] leading-[1.6] text-[var(--text-secondary)] max-w-[42ch]">
                 Framely processes your recordings on your device, without sending your video to a
                 processing server.
               </p>
               <button
                 type="button"
                 onClick={() => openInfoModal('privacy')}
-                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#3E54B0] hover:text-[#141416] underline underline-offset-4 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
               >
                 <span>Read privacy and network documentation</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <dl className="lg:col-span-7 divide-y divide-[#E2E1DC] border-t border-b border-[#E2E1DC]">
+            <dl className="lg:col-span-7 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <dt className="text-[14px] font-medium text-[#141416]">Local storage &amp; export</dt>
-                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[#45454F]">
+                <dt className="text-[14px] font-medium text-[var(--text-primary)]">Local storage &amp; export</dt>
+                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
                   Captured tracks and imported files stay in IndexedDB inside your browser and
                   render straight to files on disk.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <dt className="text-[14px] font-medium text-[#141416]">Permissions on demand</dt>
-                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[#45454F]">
+                <dt className="text-[14px] font-medium text-[var(--text-primary)]">Permissions on demand</dt>
+                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
                   Screen, camera, and microphone prompts appear only when you initiate recording.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <dt className="text-[14px] font-medium text-[#141416]">Optional companions</dt>
-                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[#45454F]">
+                <dt className="text-[14px] font-medium text-[var(--text-primary)]">Optional companions</dt>
+                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
                   Browser-tab cursor tracking uses our optional extension; native desktop tracking
                   uses a local loopback bridge when run explicitly.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <dt className="text-[14px] font-medium text-[#141416]">On-device AI downloads</dt>
-                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[#45454F]">
+                <dt className="text-[14px] font-medium text-[var(--text-primary)]">On-device AI downloads</dt>
+                <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
                   Standard page assets load when visiting the site; optional transcription,
                   background cutout, or OCR fetch public weights once on first use.
                 </dd>
@@ -1218,63 +722,6 @@ export function LandingPage() {
         </section>
 
         {/* Band 6 — Final Editorial Call to Action (Obsidian) */}
-        <section
-          aria-labelledby="final-cta-heading"
-          className="max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 py-12 sm:py-24 text-center space-y-5"
-        >
-          <div className="space-y-2.5 max-w-xl mx-auto">
-            <h2
-              id="final-cta-heading"
-              className="text-[32px] sm:text-[44px] leading-[1.1] tracking-[-0.026em] font-medium text-[var(--text-primary)]"
-            >
-              Ready when you are.
-            </h2>
-            <p className="text-[16px] text-[var(--text-secondary)]">
-              Open Framely and make your next recording.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-4">
-            {isMobileShowcase && !showMobileEditorAnyway && !supportsDisplayCapture ? (
-              <>
-                <Button variant="primary" size="lg" onClick={handleCopyDesktopLink}>
-                  Copy desktop link
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMobileEditorAnyway(true);
-                    void handleLaunchDemo();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2 py-2 text-[14px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
-                >
-                  <span>Explore the demo</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </>
-            ) : (
-              <>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  onClick={() => setView('recording-setup')}
-                  disabled={!supportsDisplayCapture}
-                >
-                  Open studio recorder
-                </Button>
-                <button
-                  type="button"
-                  onClick={() => void handleLaunchDemo()}
-                  disabled={isGeneratingDemo}
-                  className="inline-flex items-center gap-1.5 px-2 py-2 text-[14px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
-                >
-                  <span>{isGeneratingDemo ? 'Preparing demo...' : 'Explore the demo'}</span>
-                  {!isGeneratingDemo && <ArrowRight className="w-3.5 h-3.5" />}
-                </button>
-              </>
-            )}
-          </div>
-        </section>
       </main>
 
       {/* Mature Editorial Footer */}
@@ -1313,7 +760,7 @@ export function LandingPage() {
                   <li>
                     <button
                       type="button"
-                      onClick={() => setView('recording-setup')}
+                      onClick={handleStartRecording}
                       disabled={!supportsDisplayCapture}
                       title={
                         supportsDisplayCapture
@@ -1332,25 +779,6 @@ export function LandingPage() {
                       className="hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       Demo
-                    </button>
-                  </li>
-                  <li>
-                    <a
-                      href={`${SUPPORT_CONFIG.githubRepoUrl}#readme`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="hover:text-[var(--text-primary)]"
-                    >
-                      Documentation
-                    </a>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => setExtensionModalOpen(true)}
-                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
-                    >
-                      Cursor tracking extension
                     </button>
                   </li>
                 </ul>
@@ -1403,7 +831,10 @@ export function LandingPage() {
                     <button
                       type="button"
                       data-testid="footer-support-btn"
-                      onClick={() => setSupportModalOpen(true)}
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        setSupportModalOpen(true);
+                      }}
                       className="hover:text-[var(--text-primary)] cursor-pointer text-left"
                     >
                       Support Framely
@@ -1431,15 +862,6 @@ export function LandingPage() {
                       className="hover:text-[var(--text-primary)] cursor-pointer text-left"
                     >
                       Browser compatibility
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => openInfoModal('compatibility')}
-                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
-                    >
-                      Known limitations
                     </button>
                   </li>
                 </ul>
