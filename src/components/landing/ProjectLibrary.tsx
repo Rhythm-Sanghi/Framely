@@ -654,12 +654,13 @@ export function ProjectLibrary({
                       {new Date(proj.updatedAt).toLocaleDateString()}
                     </span>
 
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-0.5 flex-wrap justify-end">
                       <button
                         type="button"
                         data-testid={`duplicate-project-${proj.id}`}
+                        aria-label={`Duplicate ${proj.title}`}
                         onClick={(e) => void onDuplicateProject(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
                         title="Duplicate project without copying source video bytes"
                       >
                         <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -667,8 +668,9 @@ export function ProjectLibrary({
                       </button>
                       <button
                         type="button"
+                        aria-label={`Export archive for ${proj.title}`}
                         onClick={(e) => onExportArchive(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
                         title="Export .framely portable archive"
                       >
                         <Archive className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -677,8 +679,9 @@ export function ProjectLibrary({
                       <button
                         type="button"
                         data-testid={`delete-project-${proj.id}`}
+                        aria-label={`Delete ${proj.title}`}
                         onClick={(e) => void requestDeleteConfirm(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors cursor-pointer"
                         title="Delete project"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />

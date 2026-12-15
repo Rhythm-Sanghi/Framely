@@ -80,6 +80,10 @@ export function InspectorSidebar({
   const ActiveToolIcon = activeTool.icon;
 
   const handleUploadBg = async (file: File) => {
+    if (!file.type.startsWith('image/') || file.size > 25 * 1024 * 1024) {
+      addToast('Please choose an image file under 25 MB.', 'error');
+      return;
+    }
     const id = `bg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     await saveMediaBlob(id, file, file.type);
     updateCanvasStyle({ backgroundType: 'image', customImageId: id });

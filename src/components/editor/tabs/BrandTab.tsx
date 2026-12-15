@@ -114,6 +114,10 @@ export function BrandTab() {
   };
 
   const handleUploadLogo = async (file: File) => {
+    if (!file.type.startsWith('image/') || file.size > 10 * 1024 * 1024) {
+      addToast('Please choose a valid logo image under 10 MB.', 'error');
+      return;
+    }
     const id = `logo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     await saveMediaBlob(id, file, file.type);
     updateBrandWatermark({ enabled: true, logoBlobId: id });

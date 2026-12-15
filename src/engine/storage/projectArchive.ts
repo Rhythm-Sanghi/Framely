@@ -155,14 +155,24 @@ export async function importFramelyArchive(
     throw new Error('Invalid .framely archive: project.json exceeds 10 MB limit.');
   }
 
-  let parsed: { format?: string; project?: Project };
+  let parsed: { format?: unknown; version?: unknown; project?: Project };
   try {
     parsed = JSON.parse(decoder.decode(projectRaw), SAFE_JSON_REVIVER) as {
-      format?: string;
+      format?: unknown;
+      version?: unknown;
       project?: Project;
     };
   } catch {
     throw new Error('Corrupted .framely archive: invalid project JSON.');
+  }
+  if (parsed.format !== undefined && parsed.format !== 'framely-archive') {
+    throw new Error('Unsupported .framely archive format identifier.');
+  }
+  if (
+    parsed.version !== undefined &&
+    (typeof parsed.version !== 'number' || !Number.isFinite(parsed.version) || parsed.version < 1 || parsed.version > 2)
+  ) {
+    throw new Error('Unsupported .framely archive version.');
   }
   const srcProj = parsed?.project;
   if (
@@ -178,6 +188,7 @@ export async function importFramelyArchive(
     srcProj.media.height > 8192 ||
     !Number.isFinite(srcProj.media.durationMs) ||
     srcProj.media.durationMs < 0 ||
+    srcProj.media.durationMs > 86_400_000 ||
     !Array.isArray(srcProj.clips) ||
     srcProj.clips.length === 0
   ) {
@@ -251,8 +262,14 @@ export async function importFramelyArchive(
       }
     }
 
+    // Strictly remap only blobs present in THIS archive so crafted archives cannot
+    // alias or expose local IndexedDB blobs owned by other projects.
     const remap = (oldId?: string): string | undefined =>
-      oldId ? blobIdMap.get(oldId) ?? oldId : undefined;
+      oldId ? blobIdMap.get(oldId) : undefined;
+    const remappedPrimaryScreen = remap(srcProj.media.screenBlobId);
+    if (!remappedPrimaryScreen) {
+      throw new Error('Corrupted .framely archive: missing primary media track.');
+    }
 
     const remapped: Project = {
       ...srcProj,
@@ -261,7 +278,7 @@ export async function importFramelyArchive(
       updatedAt: now,
       media: {
         ...srcProj.media,
-        screenBlobId: remap(srcProj.media.screenBlobId) ?? srcProj.media.screenBlobId,
+        screenBlobId: remappedPrimaryScreen,
         webcamBlobId: remap(srcProj.media.webcamBlobId),
       },
       canvasStyle: {
@@ -269,7 +286,7 @@ export async function importFramelyArchive(
         customImageId: remap(srcProj.canvasStyle?.customImageId),
       },
       musicTrack: srcProj.musicTrack
-        ? { ...srcProj.musicTrack, blobId: remap(srcProj.musicTrack.blobId) ?? srcProj.musicTrack.blobId }
+        ? { ...srcProj.musicTrack, blobId: remap(srcProj.musicTrack.blobId) }
         : srcProj.musicTrack,
       brandWatermark: srcProj.brandWatermark
         ? { ...srcProj.brandWatermark, logoBlobId: remap(srcProj.brandWatermark.logoBlobId) }
@@ -278,14 +295,32 @@ export async function importFramelyArchive(
         ...c,
         sourceBlobId: remap(c.sourceBlobId),
       })),
-      voiceoverClips: srcProj.voiceoverClips?.map((v) => ({
-        ...v,
-        blobId: remap(v.blobId) ?? v.blobId,
-      })),
+      voiceoverClips: srcProj.voiceoverClips
+        ?.map((v) => {
+          const nextBlobId = remap(v.blobId);
+          return nextBlobId ? { ...v, blobId: nextBlobId } : null;
+        })
+        .filter((v): v is NonNullable<typeof v> => v !== null),
       titleCards: srcProj.titleCards?.map((t) => ({
         ...t,
         logoBlobId: remap(t.logoBlobId),
       })),
+      snapshots: Array.isArray(srcProj.snapshots)
+        ? srcProj.snapshots.slice(0, 8).map((snap) => ({
+            ...snap,
+            canvasStyle: {
+              ...snap.canvasStyle,
+              customImageId: remap(snap.canvasStyle?.customImageId),
+            },
+            clips: Array.isArray(snap.clips)
+              ? snap.clips.map((c) => ({ ...c, sourceBlobId: remap(c.sourceBlobId) }))
+              : snap.clips,
+            titleCards: snap.titleCards?.map((t) => ({
+              ...t,
+              logoBlobId: remap(t.logoBlobId),
+            })),
+          }))
+        : undefined,
     };
 
     const hydrated = ensureProjectDefaults(remapped);

@@ -61,7 +61,13 @@ import {
   type KeystrokeHudConfig,
   type TelemetryTrack,
 } from '../types/telemetry';
-import { discardDemoMedia, keepDemoMediaAndProject, saveProject } from '../db/database';
+import {
+  discardDemoMedia,
+  keepDemoMediaAndProject,
+  loadProject,
+  saveProject,
+  subscribeDbUpgradeBlocked,
+} from '../db/database';
 
 export type AppView = 'landing' | 'recording-setup' | 'recording' | 'editor';
 
@@ -229,6 +235,18 @@ let lastPersistedProject: Project | null = null;
 let suppressAutoPersistProject: Project | null = null;
 let activeSavePromise: Promise<boolean> | null = null;
 let persistSeq = 0;
+const lastKnownDbUpdatedAt = new Map<string, number>();
+let conflictWarnedForId: string | null = null;
+
+if (typeof window !== 'undefined') {
+  subscribeDbUpgradeBlocked((blocked) => {
+    if (blocked) {
+      useProjectStore
+        .getState()
+        .addToast('Close other open Framely tabs to finish updating local project storage.', 'error');
+    }
+  });
+}
 
 export function hasPendingProjectSave(): boolean {
   const status = useProjectStore.getState().saveStatus;
@@ -244,7 +262,21 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 
   const run = (async () => {
     try {
-      await saveProject(project);
+      const known = lastKnownDbUpdatedAt.get(project.id);
+      if (known) {
+        const remote = await loadProject(project.id);
+        if (remote && remote.updatedAt > known && conflictWarnedForId !== project.id) {
+          conflictWarnedForId = project.id;
+          useProjectStore
+            .getState()
+            .addToast(
+              'Another browser tab saved newer edits to this project — saving this tab as latest.',
+              'info'
+            );
+        }
+      }
+      const nextTs = await saveProject(project);
+      lastKnownDbUpdatedAt.set(project.id, nextTs);
       lastPersistedProject = project;
       if (pendingProjectToSave && pendingProjectToSave !== project) {
         return true;
@@ -417,6 +449,10 @@ export const useProjectStore = create<ProjectStore>()(
         lastScheduledProject = project;
         lastPersistedProject = project;
         suppressAutoPersistProject = project;
+        conflictWarnedForId = null;
+        if (project && !isDemo) {
+          lastKnownDbUpdatedAt.set(project.id, project.updatedAt);
+        }
         set({
           project,
           isDemo,

@@ -79,9 +79,11 @@ export function Switch({
   description,
 }: SwitchProps) {
   const id = useId();
+  const labelId = `${id}-label`;
   return (
     <div className="flex items-center justify-between gap-3 py-0.5">
       <label
+        id={labelId}
         htmlFor={id}
         className={`text-[13px] text-[var(--text-primary)] ${
           disabled ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
@@ -97,6 +99,7 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-labelledby={labelId}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex items-center h-5 w-9 shrink-0 rounded-full border transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${

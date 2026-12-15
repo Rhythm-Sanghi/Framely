@@ -87,6 +87,11 @@ function generateOfflineServiceWorker(): Plugin {
         '/icon-maskable-192.png',
         '/icon-maskable-512.png',
         '/og-image.png',
+        '/site-pages.css',
+        '/docs/index.html',
+        '/tools/index.html',
+        '/compatibility/index.html',
+        '/privacy/index.html',
       ]);
 
       for (const fileName of Object.keys(bundle)) {

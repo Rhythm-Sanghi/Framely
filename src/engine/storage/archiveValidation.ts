@@ -86,8 +86,11 @@ export function parseStoreZipEntries(
     const dataEnd = dataStart + compSize;
 
     const name = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
-    if (name.includes('..') || name.includes('\\') || name.startsWith('/')) {
+    if (name.includes('..') || name.includes('\\') || name.startsWith('/') || name.includes('\0')) {
       throw new Error(`Unsafe file path in .framely archive: ${name}`);
+    }
+    if (files.has(name)) {
+      throw new Error(`Corrupted .framely archive: duplicate entry "${name}".`);
     }
     const entryBytes = bytes.subarray(dataStart, dataEnd);
     if ((expectedCrc >>> 0) !== crc32Bytes(entryBytes)) {

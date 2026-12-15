@@ -68,9 +68,19 @@ async function detectDevice(): Promise<'webgpu' | 'wasm'> {
   return 'wasm';
 }
 
+const ALLOWED_WHISPER_MODELS = new Set([
+  'onnx-community/whisper-tiny.en',
+  'onnx-community/whisper-base',
+]);
+
 self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
   const msg = event.data;
   if (!msg || msg.type !== 'TRANSCRIBE') return;
+
+  if (!ALLOWED_WHISPER_MODELS.has(msg.modelId) || !(msg.audio16k instanceof Float32Array)) {
+    self.postMessage({ type: 'ERROR', error: 'Invalid transcription request payload.' });
+    return;
+  }
 
   try {
     const device = await detectDevice();

@@ -63,7 +63,36 @@ export async function exportWithWebmFallback(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Unable to create canvas context.');
 
-    const stream = canvas.captureStream(fps);
+    // Render frame 0 before starting MediaRecorder and push frames explicitly via requestFrame()
+    // where supported so offscreen/headless exports never emit empty streams.
+    renderFrame(
+      ctx,
+      project,
+      0,
+      {
+        screenVideo: primaryVideo,
+        webcamVideo,
+        segmentedWebcam: null,
+        customBgImage: customBgImg,
+        brandLogoImage: brandLogoImg,
+      },
+      width,
+      height
+    );
+
+    const manualStream = canvas.captureStream(0);
+    const manualTrack = manualStream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
+    let stream: MediaStream;
+    let requestVideoFrame: (() => void) | null = null;
+    if (manualTrack && typeof manualTrack.requestFrame === 'function') {
+      stream = manualStream;
+      requestVideoFrame = () => manualTrack.requestFrame?.();
+    } else {
+      manualStream.getTracks().forEach((t) => t.stop());
+      stream = canvas.captureStream(fps);
+    }
 
     // Mix full studio audio (Voice Enhance, Noise Gate, Auto-Level, Voiceovers, Ducked Music, Click SFX)
     if (projectExpectsAudio(project)) {
@@ -128,12 +157,13 @@ export async function exportWithWebmFallback(
       recorder.onstop = () => resolve();
     });
 
-    recorder.start(250);
     if (audioSource) {
       audioSource.start();
     }
     await primaryVideo.play().catch(() => {});
     if (webcamVideo) await webcamVideo.play().catch(() => {});
+    recorder.start();
+    requestVideoFrame?.();
 
     const playbackStartWallMs = performance.now();
     const frameIntervalMs = Math.max(8, Math.round(1000 / fps));
@@ -214,6 +244,7 @@ export async function exportWithWebmFallback(
         width,
         height
       );
+      requestVideoFrame?.();
 
       const elapsedMs = performance.now() - startWallMs;
       const pct = Math.min(99, Math.round((clampedTimelineMs / editedDurationMs) * 100));
@@ -228,7 +259,10 @@ export async function exportWithWebmFallback(
       });
 
       if (timelineMs >= editedDurationMs) {
-        if (recorder.state !== 'inactive') recorder.stop();
+        await clock.waitMs(50);
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
         break;
       }
 
@@ -244,6 +278,9 @@ export async function exportWithWebmFallback(
     videoMap.forEach((v) => v.pause());
     webcamVideo?.pause();
 
+    if (recorderError) {
+      throw recorderError;
+    }
     const webmBlob = new Blob(chunks, { type: mimeType });
     if (webmBlob.size === 0) {
       throw new Error('WebM export produced an empty video file.');

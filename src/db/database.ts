@@ -48,7 +48,22 @@ class ScreenStudioDatabase extends Dexie {
       recordingChunks: '++id, [sessionId+track], sessionId',
       brandPresets: 'id, createdAt',
     });
+    this.on('blocked', () => {
+      dbBlockedFlag = true;
+      dbBlockedListeners.forEach((fn) => fn(true));
+    });
   }
+}
+
+let dbBlockedFlag = false;
+const dbBlockedListeners = new Set<(blocked: boolean) => void>();
+
+export function subscribeDbUpgradeBlocked(fn: (blocked: boolean) => void): () => void {
+  dbBlockedListeners.add(fn);
+  fn(dbBlockedFlag);
+  return () => {
+    dbBlockedListeners.delete(fn);
+  };
 }
 
 export const db = new ScreenStudioDatabase();
@@ -93,18 +108,20 @@ export async function deleteBrandPreset(id: string): Promise<void> {
 
 let lastMonotonicProjectTs = 0;
 
-async function putProject(project: Project): Promise<void> {
+async function putProject(project: Project): Promise<number> {
   const now = Date.now();
   lastMonotonicProjectTs = Math.max(now, lastMonotonicProjectTs + 1);
   await db.projects.put({
     ...project,
     updatedAt: lastMonotonicProjectTs,
   });
+  return lastMonotonicProjectTs;
 }
 
-export async function saveProject(project: Project): Promise<void> {
-  await putProject(project);
+export async function saveProject(project: Project): Promise<number> {
+  const ts = await putProject(project);
   notifyDataSync('projects-changed');
+  return ts;
 }
 
 export async function loadProject(id: string): Promise<Project | undefined> {
@@ -328,8 +345,9 @@ export interface StorageBreakdownReport {
 }
 
 export async function getProjectStorageBreakdown(): Promise<StorageBreakdownReport> {
-  const [projects, blobs, chunks] = await Promise.all([
+  const [projects, presets, blobs, chunks] = await Promise.all([
     db.projects.orderBy('updatedAt').reverse().toArray(),
+    db.brandPresets.toArray(),
     db.mediaBlobs.toArray(),
     db.recordingChunks.toArray(),
   ]);
@@ -339,7 +357,7 @@ export async function getProjectStorageBreakdown(): Promise<StorageBreakdownRepo
     blobSizeById.set(b.id, b.blob.size);
   }
 
-  const allReferenced = new Set<string>();
+  const allReferenced = new Set<string>(collectBrandPresetBlobIds(presets));
   const projectItems: ProjectStorageBreakdownItem[] = [];
 
   for (const p of projects) {

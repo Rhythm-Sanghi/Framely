@@ -105,7 +105,17 @@
           <ul>
             <li>
               <strong>Crash &amp; reload recovery:</strong> Recording chunks flush locally during
-              capture so interrupted sessions can be recovered from the homepage.
+              capture so interrupted sessions can be recovered from the homepage. Ephemeral
+              2.5-second setup microphone checks are played back in memory only and never saved.
+            </li>
+            <li>
+              <strong>Shared media &amp; archive boundaries:</strong> Duplicated projects and saved
+              styles share underlying media references; deleting one copy keeps shared media until
+              all references are removed. Portable <code>.framely</code> archives package original
+              source video rather than rendered redaction pixels, whereas exported MP4/WebM/PNG
+              outputs permanently bake in <strong>Solid Mask</strong> concealment. Browser storage is
+              isolated per origin by your browser rather than encrypted with a separate custom
+              password key.
             </li>
             <li>
               <strong>Portable backups:</strong> Always export a <code>.framely</code> archive for

@@ -70,17 +70,40 @@ export function CursorTab() {
 
   const handleImportJson = async (file: File) => {
     try {
+      if (file.size > 25 * 1024 * 1024) {
+        addToast('Telemetry JSON file exceeds 25 MB limit.', 'error');
+        return;
+      }
       const text = await file.text();
-      const parsed = JSON.parse(text) as TelemetryTrack;
-      if (!Array.isArray(parsed.cursorEvents)) {
+      const parsed = JSON.parse(text, (k, v) =>
+        k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v
+      ) as TelemetryTrack;
+      if (!parsed || !Array.isArray(parsed.cursorEvents)) {
         throw new Error('Invalid telemetry JSON');
       }
+      const safeCursorEvents = parsed.cursorEvents
+        .filter(
+          (ev) =>
+            ev &&
+            typeof ev.t === 'number' &&
+            Number.isFinite(ev.t) &&
+            typeof ev.x === 'number' &&
+            Number.isFinite(ev.x) &&
+            typeof ev.y === 'number' &&
+            Number.isFinite(ev.y)
+        )
+        .slice(0, 120_000);
+      const safeKeyEvents = Array.isArray(parsed.keyEvents)
+        ? parsed.keyEvents
+            .filter((k) => k && typeof k.t === 'number' && Number.isFinite(k.t) && Array.isArray(k.keys))
+            .slice(0, 20_000)
+        : [];
       setTelemetry({
         source: 'imported',
-        cursorEvents: parsed.cursorEvents,
-        keyEvents: Array.isArray(parsed.keyEvents) ? parsed.keyEvents : [],
+        cursorEvents: safeCursorEvents,
+        keyEvents: safeKeyEvents,
       });
-      addToast(`Imported ${parsed.cursorEvents.length} cursor events`, 'success');
+      addToast(`Imported ${safeCursorEvents.length} cursor events`, 'success');
     } catch {
       addToast('Could not parse .telemetry.json file', 'error');
     }

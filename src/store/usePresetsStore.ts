@@ -141,19 +141,60 @@ export const usePresetsStore = create<PresetsStoreState>((set, get) => ({
     if (!parsed || typeof parsed.name !== 'string' || !parsed.canvasStyle || typeof parsed.canvasStyle !== 'object') {
       throw new Error('Invalid brand preset JSON file.');
     }
+    const validWatermarkCorners = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+    const rawCc = parsed.captionConfig && typeof parsed.captionConfig === 'object' ? parsed.captionConfig : {};
+    const rawCur = parsed.cursorConfig && typeof parsed.cursorConfig === 'object' ? parsed.cursorConfig : {};
+
     const preset: BrandPreset = {
       id: `preset_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       name: parsed.name.trim().slice(0, 64) || 'Imported Style',
       createdAt: Date.now(),
       canvasStyle: pickBrandStyleCanvas(parsed.canvasStyle),
       webcamConfig: pickBrandWebcam(parsed.webcamConfig),
-      captionConfig: parsed.captionConfig && typeof parsed.captionConfig === 'object' ? { ...parsed.captionConfig } : {},
-      cursorConfig: parsed.cursorConfig && typeof parsed.cursorConfig === 'object' ? { ...parsed.cursorConfig } : {},
+      captionConfig: {
+        ...(typeof rawCc.enabled === 'boolean' ? { enabled: rawCc.enabled } : {}),
+        ...(typeof rawCc.fontSize === 'number' && Number.isFinite(rawCc.fontSize)
+          ? { fontSize: Math.max(16, Math.min(64, rawCc.fontSize)) }
+          : {}),
+        ...(typeof rawCc.verticalPosition === 'number' && Number.isFinite(rawCc.verticalPosition)
+          ? { verticalPosition: Math.max(10, Math.min(90, rawCc.verticalPosition)) }
+          : {}),
+        ...(typeof rawCc.maxWordsPerLine === 'number' && Number.isFinite(rawCc.maxWordsPerLine)
+          ? { maxWordsPerLine: Math.max(2, Math.min(8, rawCc.maxWordsPerLine)) }
+          : {}),
+        ...(typeof rawCc.textColor === 'string' ? { textColor: rawCc.textColor.slice(0, 40) } : {}),
+        ...(typeof rawCc.highlightColor === 'string'
+          ? { highlightColor: rawCc.highlightColor.slice(0, 40) }
+          : {}),
+        ...(typeof rawCc.preset === 'string' && /^[a-z0-9-]{2,32}$/i.test(rawCc.preset)
+          ? { preset: rawCc.preset }
+          : {}),
+        ...(typeof rawCc.fontFamily === 'string' && /^[a-z0-9-]{2,32}$/i.test(rawCc.fontFamily)
+          ? { fontFamily: rawCc.fontFamily }
+          : {}),
+      },
+      cursorConfig: {
+        ...(typeof rawCur.enabled === 'boolean' ? { enabled: rawCur.enabled } : {}),
+        ...(typeof rawCur.theme === 'string' && /^[a-z0-9-]{2,32}$/i.test(rawCur.theme)
+          ? { theme: rawCur.theme }
+          : {}),
+        ...(typeof rawCur.scale === 'number' && Number.isFinite(rawCur.scale)
+          ? { scale: Math.max(0.5, Math.min(3.0, rawCur.scale)) }
+          : {}),
+        ...(typeof rawCur.smoothing === 'number' && Number.isFinite(rawCur.smoothing)
+          ? { smoothing: Math.max(0, Math.min(1, rawCur.smoothing)) }
+          : {}),
+        ...(typeof rawCur.hideWhenIdle === 'boolean' ? { hideWhenIdle: rawCur.hideWhenIdle } : {}),
+        ...(typeof rawCur.clickRipples === 'boolean' ? { clickRipples: rawCur.clickRipples } : {}),
+        ...(typeof rawCur.rippleColor === 'string' ? { rippleColor: rawCur.rippleColor.slice(0, 40) } : {}),
+      },
       brandWatermark:
         parsed.brandWatermark && typeof parsed.brandWatermark === 'object'
           ? {
               enabled: Boolean(parsed.brandWatermark.enabled),
-              corner: parsed.brandWatermark.corner ?? 'top-right',
+              corner: validWatermarkCorners.has(String(parsed.brandWatermark.corner))
+                ? parsed.brandWatermark.corner
+                : 'top-right',
               sizePx: Math.max(20, Math.min(120, Number(parsed.brandWatermark.sizePx) || 44)),
               opacity: Math.max(0.1, Math.min(1, Number(parsed.brandWatermark.opacity) || 0.85)),
             }

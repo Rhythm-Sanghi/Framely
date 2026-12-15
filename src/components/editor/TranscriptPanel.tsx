@@ -205,6 +205,10 @@ export function TranscriptPanel() {
 
   const handleImportSubtitleFile = async (file: File) => {
     try {
+      if (file.size > 5 * 1024 * 1024) {
+        addToast('Subtitle file exceeds 5 MB limit.', 'error');
+        return;
+      }
       const text = await file.text();
       const parsed = parseSrtOrVtt(text);
       if (parsed.length === 0) {

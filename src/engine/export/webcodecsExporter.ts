@@ -760,8 +760,10 @@ export async function exportWithWebCodecs(
     if (opfsWritable && opfsRoot && opfsTempName) {
       await opfsWriteChain;
       if (opfsWriteError) throw opfsWriteError;
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       await opfsWritable.close();
       opfsWritable = null;
+      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
       const rootRef = opfsRoot;
       const nameRef = opfsTempName;
       const { blob: opfsBlob, cleanup } = await createDeferredOpfsBlobResult(rootRef, nameRef);

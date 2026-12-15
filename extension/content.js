@@ -16,8 +16,10 @@
       (protocol === 'https:' &&
         (hostname === 'framely.works' ||
           hostname === 'www.framely.works' ||
-          hostname.endsWith('.pages.dev') ||
-          hostname.endsWith('.workers.dev'))) ||
+          hostname === 'framely.pages.dev' ||
+          hostname.endsWith('.framely.pages.dev') ||
+          hostname === 'framely-studio.workers.dev' ||
+          hostname.endsWith('.framely-studio.workers.dev'))) ||
       ((protocol === 'http:' || protocol === 'https:') &&
         (hostname === 'localhost' || hostname === '127.0.0.1'))
     ) {
