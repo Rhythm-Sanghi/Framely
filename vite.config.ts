@@ -129,7 +129,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/index.html'))
+      fetch(req).catch(() => caches.match(req).then((r) => r || caches.match('/index.html')))
     );
     return;
   }
@@ -172,14 +172,7 @@ function injectProductionOgUrls(): Plugin {
       if (!/^https?:\/\//i.test(rawSiteUrl)) {
         return html;
       }
-      const updated = html
-        .replace(/href="https:\/\/framely\.works\/"/g, `href="${rawSiteUrl}/"`)
-        .replace(/content="\/og-image\.png"/g, `content="${rawSiteUrl}/og-image.png"`)
-        .replace(
-          '</head>',
-          `    <meta property="og:url" content="${rawSiteUrl}/" />\n  </head>`
-        );
-      return updated;
+      return html.replace(/https:\/\/framely\.works/g, rawSiteUrl);
     },
   };
 }

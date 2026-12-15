@@ -9,48 +9,91 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
-    <title>Framely — Free Client-Side Screen Recorder &amp; Demo Studio</title>
+    <title>Framely — Free Browser Screen Recorder &amp; Video Editor</title>
     <meta
       name="description"
-      content="Framely is an open-source, 100% client-side screen recorder and polished product-demo video editor with spring-physics zooms, AI captions, webcam cutout, and WebCodecs MP4 export."
+      content="Record your screen, camera, or voice in supported browsers, edit in Studio with zooms, on-device captions, audio cleanup, and camera layouts, and export MP4, WebM, GIF, or PNG locally — free, open source, and watermark-free."
     />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="framely.works" />
-    <meta property="og:title" content="Framely — Free Client-Side Screen Recorder &amp; Demo Studio" />
+    <meta property="og:site_name" content="Framely" />
+    <meta property="og:url" content="https://framely.works/" />
+    <meta property="og:title" content="Framely — Free Browser Screen Recorder &amp; Video Editor" />
     <meta
       property="og:description"
-      content="Record screen, webcam, and mic locally in your browser. Add spring-physics zooms, AI captions, 3D device frames, and export 60fps MP4 with zero servers or watermarks."
+      content="Record screen, camera, and voice locally in your browser. Polish with smooth zooms, captions, audio cleanup, and export MP4 or WebM with no accounts or watermarks."
     />
-    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image" content="https://framely.works/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Framely — Free, local-first browser screen recorder and video editor" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Framely — Free Client-Side Screen Recorder &amp; Demo Studio" />
+    <meta name="twitter:title" content="Framely — Free Browser Screen Recorder &amp; Video Editor" />
     <meta
       name="twitter:description"
-      content="Record screen, webcam, and mic locally in your browser. Add spring-physics zooms, AI captions, 3D device frames, and export 60fps MP4 with zero servers or watermarks."
+      content="Record screen, camera, and voice locally in your browser. Polish with zooms, captions, and audio cleanup — free, open source, and watermark-free."
     />
-    <meta name="twitter:image" content="/og-image.png" />
+    <meta name="twitter:image" content="https://framely.works/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "Framely",
+            "url": "https://framely.works/"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "Framely",
+            "applicationCategory": "MultimediaApplication",
+            "operatingSystem": "Web browser (desktop Chromium recommended; capability-dependent on Firefox, Safari, and mobile)",
+            "url": "https://framely.works/",
+            "downloadUrl": "https://github.com/Rhythm-Sanghi/Framely",
+            "license": "https://github.com/Rhythm-Sanghi/Framely/blob/main/LICENSE",
+            "isAccessibleForFree": true,
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "featureList": [
+              "Browser screen, camera, and microphone recording",
+              "Multi-track timeline with split, trim, freeze frame, and speed control",
+              "Manual zoom keyframes and automatic motion/click zoom suggestions",
+              "On-device Whisper transcription and SRT/VTT caption editing",
+              "Local audio cleanup, voiceover recording, and music ducking",
+              "Local WebCodecs MP4, WebM fallback, Animated GIF, and PNG export"
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-[#0C0C0E] text-[#F7F7F5] antialiased selection:bg-[#596FC9]/30 selection:text-white">
     <div id="root">
       <main style="max-width:64rem;margin:0 auto;padding:2.5rem 1.5rem;font-family:system-ui,-apple-system,sans-serif;color:#F7F7F5">
         <header style="margin-bottom:2rem">
-          <p style="font-size:0.75rem;letter-spacing:0.12em;text-transform:uppercase;color:#8FA2F2;margin:0 0 0.5rem">Framely · framely.works</p>
-          <h1 style="font-size:2rem;line-height:1.2;margin:0 0 0.75rem">Record &amp; polish product demos right in your browser.</h1>
-          <p style="color:#A8A8B3;margin:0;max-width:44rem">Capture screen, webcam, and microphone on separate tracks. Add spring-physics zooms, local Whisper AI captions, privacy blur, and export crisp 60fps MP4, GIF, or PNG directly in your browser — 0 bytes uploaded, zero watermarks.</p>
+          <p style="font-size:0.75rem;letter-spacing:0.12em;text-transform:uppercase;color:#8FA2F2;margin:0 0 0.5rem">Framely &middot; framely.works</p>
+          <h1 style="font-size:2rem;line-height:1.2;margin:0 0 0.75rem">Free, local-first screen recorder and browser video editor.</h1>
+          <p style="color:#A8A8B3;margin:0;max-width:46rem">Record your screen, camera, or voice on separate tracks, polish with zooms, on-device captions, camera layouts, and audio cleanup in Studio, and export locally without watermarks or mandatory accounts.</p>
         </header>
         <section aria-label="Core capabilities" style="margin-bottom:2rem">
-          <h2 style="font-size:1.125rem;margin:0 0 0.75rem">Local-First Screen Studio Capabilities</h2>
+          <h2 style="font-size:1.125rem;margin:0 0 0.75rem">What Framely includes</h2>
           <ul style="color:#d4d4d8;line-height:1.7;padding-left:1.25rem;margin:0">
-            <li>Local WebCodecs H.264/AAC MP4 (up to 4K60, hardware dependent), Animated GIF, and PNG export</li>
-            <li>Spring-physics auto-zoom keyframes, smooth synthetic cursor, and keystroke HUD</li>
-            <li>On-device Whisper transcription, speaker cutaways, and opaque Privacy Blur / Mosaic</li>
-            <li>IndexedDB auto-save, crash recovery, and portable .framely project archives</li>
+            <li>Screen, camera-only, and microphone recording in supported browsers, plus local MP4/WebM/MOV import</li>
+            <li>Multi-track timeline editing, per-aspect camera layouts, manual and automatic zoom, and audio cleanup</li>
+            <li>On-device speech captions, SRT/VTT import and export, and opaque privacy blur redaction</li>
+            <li>Local IndexedDB project recovery, portable <code>.framely</code> archives, and WebCodecs MP4 or WebM export</li>
           </ul>
+          <p style="margin-top:1rem;font-size:0.95rem">
+            <a href="/docs/" style="color:#9eb0ff;margin-right:1rem">Documentation</a>
+            <a href="/tools/" style="color:#9eb0ff;margin-right:1rem">Studio Tools</a>
+            <a href="/compatibility/" style="color:#9eb0ff;margin-right:1rem">Browser Compatibility</a>
+            <a href="/privacy/" style="color:#9eb0ff">Privacy &amp; Storage</a>
+          </p>
         </section>
         <noscript>
-          <p style="color:#fbbf24">Enable JavaScript in desktop Chrome, Edge, or Brave to launch the interactive Framely recorder and editor.</p>
+          <p style="color:#fbbf24">Enable JavaScript in a supported browser (desktop Chrome, Edge, or Brave recommended) to launch the interactive Framely recorder and Studio editor.</p>
         </noscript>
       </main>
     </div>

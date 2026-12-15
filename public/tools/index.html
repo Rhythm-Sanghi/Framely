@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0C0C0E" />
+    <link rel="canonical" href="https://framely.works/tools/" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/site-pages.css" />
+    <title>Studio Tools &amp; Optional Companions — Framely</title>
+    <meta
+      name="description"
+      content="Explore built-in Framely Studio tools (on-device Whisper captions, OCR privacy blur, audio cleanup, zoom keyframes, .framely archives, and optional cursor tracking companions)."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="framely.works" />
+    <meta property="og:url" content="https://framely.works/tools/" />
+    <meta property="og:title" content="Studio Tools &amp; Optional Companions — Framely" />
+    <meta
+      property="og:description"
+      content="Supported formats, output behavior, browser requirements, and local AI download details for Framely Studio tools."
+    />
+    <meta property="og:image" content="https://framely.works/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://framely.works/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Framely", "item": "https://framely.works/" },
+          { "@type": "ListItem", "position": 2, "name": "Tools", "item": "https://framely.works/tools/" }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to tools directory</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand-link" href="/">
+          <img src="/icon.svg" alt="" width="24" height="24" />
+          <span>Framely</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary navigation">
+          <a href="/">Home</a>
+          <a href="/#examples">Examples</a>
+          <a href="/tools/" aria-current="page">Tools</a>
+          <a href="/docs/">Docs</a>
+          <a href="/compatibility/">Compatibility</a>
+          <a href="/privacy/">Privacy</a>
+          <a class="cta-link" href="/">Open Framely</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="page-shell">
+      <ol class="breadcrumb" aria-label="Breadcrumb">
+        <li><a href="/">Framely</a> /</li>
+        <li aria-current="page">Tools &amp; workflows</li>
+      </ol>
+
+      <div class="hero-block">
+        <h1>Framely Tools &amp; Built-in Workflows</h1>
+        <p class="lead">
+          Every tool listed below exists directly inside Framely Studio or as an optional local
+          companion &mdash; free, watermark-free, and processed on your device.
+        </p>
+        <div class="action-row">
+          <a class="cta-link" href="/">Open Framely to Use Any Tool</a>
+          <a class="cta-secondary" href="/#examples">Watch Feature Examples</a>
+        </div>
+      </div>
+
+      <div class="card-list">
+        <article class="info-card">
+          <h3>On-Device Transcription &amp; Caption Editor</h3>
+          <p>
+            Generate synced captions from speech inside Studio&rsquo;s <strong>Script</strong> tab,
+            edit mistakes inline, or import/export <code>.SRT</code> and <code>.VTT</code> files.
+          </p>
+          <ul>
+            <li><strong>Processing:</strong> Local Whisper model via WebGPU (with WASM fallback).</li>
+            <li><strong>Network note:</strong> Downloads model weights once on first use; manual caption editing and SRT/VTT import/export need no download.</li>
+            <li><strong>Output:</strong> Burned-in styled captions in MP4/WebM or timed subtitle files.</li>
+          </ul>
+        </article>
+
+        <article class="info-card">
+          <h3>Privacy Redaction &amp; Optical Character Recognition (OCR)</h3>
+          <p>
+            Add opaque blur or mosaic masks in the <strong>Overlays</strong> tab, or run an on-device
+            scan to detect visible text strings such as email addresses or keys in the active frame.
+          </p>
+          <ul>
+            <li><strong>Processing:</strong> Local canvas pixel redaction plus optional Tesseract OCR scan.</li>
+            <li><strong>Network note:</strong> Tesseract OCR language/worker assets download once on first use.</li>
+            <li><strong>Output:</strong> Masked video frames baked into exported MP4, WebM, GIF, and PNG.</li>
+          </ul>
+        </article>
+
+        <article class="info-card">
+          <h3>Audio Cleanup &amp; Ducking</h3>
+          <p>
+            Inside the <strong>Audio</strong> tab, toggle the 85 Hz Voice Enhance filter, Noise
+            Reduction, Auto-Level normalization, voiceover recording, and background music with
+            automatic ducking.
+          </p>
+          <ul>
+            <li><strong>Processing:</strong> 100% local Web Audio / JS DSP buffers; zero downloads required.</li>
+            <li><strong>Output:</strong> Synced AAC/Opus audio muxed into MP4 or WebM exports.</li>
+          </ul>
+        </article>
+
+        <article class="info-card">
+          <h3>Automatic &amp; Manual Spring Zooms</h3>
+          <p>
+            Place custom spring-physics zoom keyframes with the <code>Z</code> shortcut, or click
+            <strong>Suggest Zooms</strong> to detect focus areas automatically from tracked clicks or
+            motion in the video pixels.
+          </p>
+          <ul>
+            <li><strong>Inputs:</strong> Recorded screen captures or imported MP4/WebM/MOV clips.</li>
+            <li><strong>Limits:</strong> Automatic cursor zoom requires tracked pointer coordinates; imported videos use visual pixel analysis.</li>
+          </ul>
+        </article>
+
+        <article class="info-card">
+          <h3>Webcam Layout &amp; Background Cutout</h3>
+          <p>
+            Arrange camera and screen into Picture-in-Picture, Split Screen, Presenter, or Camera
+            Focus compositions with independent layouts for 16:9, 9:16, 1:1, and other aspect
+            ratios.
+          </p>
+          <ul>
+            <li><strong>Processing:</strong> Optional MediaPipe background blur/cutout loads weights once on first activation.</li>
+          </ul>
+        </article>
+
+        <article class="info-card">
+          <h3>Portable <code>.framely</code> Project Archives &amp; Diagnostics</h3>
+          <p>
+            Export self-contained <code>.framely</code> ZIP packages to back up projects with source
+            media locally, or run <strong>Tools &rarr; Engine diagnostics</strong> on the homepage to
+            verify WebCodecs, WebGPU, IndexedDB/OPFS storage, and zero-upload HTTP status.
+          </p>
+          <ul>
+            <li><strong>Offline ready:</strong> Archive import/export works offline inside any supported browser.</li>
+          </ul>
+        </article>
+      </div>
+
+      <div class="content-flow">
+        <section aria-labelledby="h-companion-tools">
+          <h2 id="h-companion-tools">Optional cursor tracking companions</h2>
+          <p>
+            Browsers do not expose OS-wide pointer positions outside web pages. Open
+            <strong>Tools &rarr; Cursor tracking extension</strong> on the homepage to download:
+          </p>
+          <ul>
+            <li>
+              <strong>Chrome Extension (<code>cursor-companion-extension.zip</code>):</strong>
+              Captures pointer, click, and keyboard shortcuts across desktop Chrome/Edge/Brave tabs.
+            </li>
+            <li>
+              <strong>Local Desktop Bridge (<code>framely-desktop-bridge.zip</code>):</strong>
+              Runs locally in Python over <code>ws://127.0.0.1:48123</code> for OS-wide native app
+              cursor capture (requires Python on Windows/macOS/Linux; Chromium desktop workflow).
+            </li>
+          </ul>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>framely.works &middot; Free, open-source MIT software</span>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="/">Home</a>
+          <a href="/docs/">Docs</a>
+          <a href="/compatibility/">Compatibility</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/Rhythm-Sanghi/Framely" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

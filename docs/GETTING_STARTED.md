@@ -1,32 +1,32 @@
 # Getting Started with Framely
 
-Framely is an open-source, 100% client-side screen recording and video editing studio that runs directly in modern desktop browsers with zero server uploads and zero watermarks.
+Framely is a free, open-source, local-first screen, camera, and voice recorder paired with a browser video editor. No account, subscription, or server upload is required.
 
-## 1. Browser Requirements
+## 1. Choose How to Start
 
-- **Best experience:** Desktop **Chrome**, **Edge**, or **Brave** (supports screen + system audio via `getDisplayMedia`, WebCodecs H.264/AAC MP4 export, and optional WebGPU Whisper acceleration).
-- **Firefox / Safari:** Video import, editing, and real-time `MediaRecorder` WebM fallback work where supported; screen capture (`getDisplayMedia`) works without system tab audio or WebCodecs hardware MP4 in some versions.
-- **Mobile browsers:** Display capture APIs are not available on iOS/Android browsers. You can inspect the demo, preview the editor UI, or copy/share the link to desktop.
+- **Record Screen / Screen + Camera (Desktop Chrome, Edge, Brave):** Click **Start recording** on the homepage to capture a monitor, application window, or browser tab with optional microphone audio, camera overlay, and tab/system audio where supported by your OS.
+- **Record Camera Only or Voice Only (Desktop & Supported Mobile):** Choose **Camera** (front/rear selection and mic toggle) or **Voice** (microphone-only narration) without requesting screen-sharing permission.
+- **Import Existing Video or `.framely` Archive:** Click **Import video** (or drag and drop `.mp4`, `.webm`, `.mov`, or `.framely` onto the page). On phones and tablets where browser screen capture is unavailable, record with your device's built-in screen recorder and import the video into Framely.
 
-See [COMPATIBILITY.md](./COMPATIBILITY.md) for the detailed matrix.
+## 2. Prepare Your Recording Setup
 
-## 2. Recording a Demo
+1. Verify your camera preview and watch the **live microphone level meter** (peak warnings help catch clipping before recording starts).
+2. Choose a countdown preference (**Off**, **3s**, or **5s**) — you can cancel cleanly mid-countdown if needed.
+3. Optionally toggle the draggable **Teleprompter** and adjust scroll speed. Keep in mind that whether the teleprompter is captured depends on whether you share the full screen or that tab.
+4. Click **Start Recording** and complete any browser share prompt. Recording chunks save continuously to local IndexedDB so interrupted sessions can be recovered on reload.
 
-1. Click **Open studio** on the landing page.
-2. Choose optional **Camera** and **Microphone** inputs (live mic meter & peak indicator help avoid clipping). Toggle **System Audio** if capturing a browser tab or screen with audio.
-3. Click **Select Screen & Record**, approve your browser share prompt, and wait for the 3-2-1 countdown (or cancel safely).
-4. During capture, recording chunks flush continuously to local IndexedDB so interrupted sessions can be recovered on reload.
-5. Click **Stop & Edit** (or your browser's **Stop sharing** control) to enter the Studio editor.
+## 3. Edit & Polish in Studio
 
-## 3. Importing Existing Video or `.framely` Backups
+- **Timeline (`S` to split, `F` to freeze frame):** Trim pauses by dragging clip edges, split takes at the playhead, and adjust clip playback speed with pitch-safe WSOLA audio processing.
+- **Aspect Ratios & Camera Layouts:** Switch freely between `16:9`, `9:16`, `1:1`, `4:5`, and more. Camera framing is saved independently per aspect ratio across Picture-in-Picture, Split Screen, Presenter, and Camera Focus layouts. Drag or pinch/drag the corner resize handle directly on the canvas.
+- **Manual vs. Automatic Zoom:** Press `Z` to add custom manual spring zoom keyframes with exact focal targets, or click **Suggest Zooms** to automatically propose zooms from tracked pointer clicks or visual motion in the video pixels.
+- **Captions & Subtitles:** Edit text inline in the **Script** panel or import/export `.SRT`/`.VTT` offline. To generate speech transcripts locally, start Whisper transcription (downloads model weights once on first use).
+- **Audio Cleanup & Overlays:** Toggle **Voice Enhance** (85 Hz high-pass), **Noise Reduction**, **Auto-Level**, background music ducking, callout shapes, arrows, and opaque **Privacy Blur / Mosaic** (with optional Optical Character Recognition (OCR) text detection).
 
-- Drop `.mp4`, `.webm`, `.mov` (using browser-supported H.264/VP8/VP9/AV1 codecs), or `.framely` archives directly onto the landing page or click **Import video**. `.mkv` files depend strictly on native browser `<video>` codec support; convert HEVC/ProRes/MKV files to H.264 MP4 or WebM if your browser cannot decode them.
-- Portable `.framely` files bundle your project JSON and recorded media blobs into a standard ZIP archive for long-term backup or moving between devices.
+## 4. Export & Back Up Locally
 
-## 4. Polishing & Exporting
+- Open **Export** (`Cmd/Ctrl + E` or `Shift + E`) to export **MP4**, **WebM**, **Animated GIF**, or a composite **PNG Frame**.
+- Large exports over 150 MB automatically stream via Origin Private File System (OPFS) or native **Stream to Disk** without duplicating the entire file in memory.
+- For long-term retention outside browser storage, click **`.framely`** to download a self-contained portable project archive.
 
-- **Background & Look:** Apply a two-column Studio Look Recipe or tune gradients, padding, corner radius, and window frames.
-- **Spring Zooms & Source Crop:** Press `Z` at the playhead to add a zoom keyframe and drag the focal target directly on the stage, or toggle Source Crop to hide taskbars/chrome.
-- **Privacy Masks & Captions:** Add opaque Privacy Blur or Mosaic boxes, generate local Whisper AI captions (downloads model weights once on first use), or import `.SRT` / `.VTT` subtitles.
-- **Adaptive Preview:** Toggle `Auto / 720p / Fast 480p` in the preview bar if needed on lower-power laptops — exported quality (`720p`, `1080p`, `4K`) stays full resolution.
-- **Export:** Choose **MP4**, **Animated GIF**, **PNG Frame**, or batch social packs with real-time progress and cancellation.
+See [COMPATIBILITY.md](./COMPATIBILITY.md) and [PRIVACY.md](./PRIVACY.md) for platform boundaries and storage behavior.

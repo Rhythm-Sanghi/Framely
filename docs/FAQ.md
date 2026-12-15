@@ -1,28 +1,36 @@
 # Frequently Asked Questions
 
-## Privacy & Storage
+## Privacy & Local Storage
 
-**Do my screen recordings or camera footage leave my computer?**  
-No. All recording, timeline editing, compositing, and MP4/GIF/PNG exporting run locally inside your browser. Zero video bytes are uploaded to any Framely server. See [PRIVACY.md](./PRIVACY.md).
+**Do my recordings or camera feeds leave my computer?**  
+No. Recording, timeline editing, audio filtering, and MP4/WebM/GIF/PNG exporting execute inside your browser. Zero user video bytes are uploaded to Framely servers. See [PRIVACY.md](./PRIVACY.md).
 
 **Is IndexedDB project storage permanent?**  
-No browser-local database can guarantee permanence. Browsers or your OS may evict cached site storage under severe disk pressure or when site data is cleared manually. Use the **`.framely`** archive button in the editor to download portable self-contained project backups for anything important.
+No. Browser storage is subject to origin quotas, manual site-data clearing, private browsing windows, and OS disk pressure. Always download a **`.framely`** archive for important projects you want to keep long term or transfer across devices.
 
 **Can I inspect or clean local storage?**  
-Yes. On the landing page under **Recent Local Projects**, click **Manage local cache** to view your IndexedDB usage vs. browser quota, per-project storage sizes, and safely clean unreferenced orphaned blobs without touching active projects.
+Yes. On the homepage under **Recent Local Projects**, open **Manage local cache** to check usage against browser quota, inspect per-project sizes, and clear unreferenced blobs without removing active projects.
 
-## Offline & Optional AI Models
+## Recording & Mobile Use
+
+**Why can't I record my phone screen directly inside a mobile browser?**  
+Mobile operating systems generally do not expose the browser screen-sharing API (`getDisplayMedia`). Instead, supported mobile browsers can record **Camera only** or **Voice only** directly in Framely, or you can record your screen with your phone's built-in screen recorder and click **Import video** to edit and export in Framely.
+
+**What happens if I lose power or refresh during a recording?**  
+Recording chunks persist continuously to local IndexedDB. Reopening Framely lets you recover or discard interrupted sessions from the homepage.
+
+## Offline Mode & On-Device AI
 
 **Does Framely work offline?**  
-Once loaded, the core Service Worker (`/sw.js`) caches the application shell so screen capture, video import, editing, and MP4/GIF/PNG export work completely offline.
+Yes, once the app shell is cached by the Service Worker (`/sw.js`), core recording, video import, editing, `.SRT`/`.VTT` captions, and local exports work offline.
 
-**Why does Whisper transcription download ~40–75 MB on first use?**  
-On-device AI tools (**Whisper** speech-to-text via `@huggingface/transformers`, **MediaPipe** background segmentation, and **Tesseract** PII scan) download open model weights once on first invocation directly from public CDNs (`huggingface.co`, `cdn.jsdelivr.net`, `storage.googleapis.com`) and cache them in your browser. Nothing is uploaded, and you can clear cached AI model files anytime from the **Script** tab without losing any video recordings.
+**Why do Whisper captions, background cutout, or OCR require downloading files first?**  
+Optional on-device AI tools (**Whisper** speech transcription, **MediaPipe** background segmentation, and **Tesseract** Optical Character Recognition (OCR)) fetch open model weights once on first invocation from public CDNs (`huggingface.co`, `cdn.jsdelivr.net`, `storage.googleapis.com`) and cache them locally. Your footage stays on your device, and cached models can be cleared anytime without affecting your projects.
 
-## Pricing & Support
+## Pricing & Voluntary Support
 
-**Why is Framely free with no accounts or watermarks?**  
-Framely is built as open-source software (MIT License) that runs purely on your own hardware, costing zero server compute or video bandwidth.
+**Why is Framely free without accounts or watermarks?**  
+Framely is open-source MIT software whose processing happens on your own hardware, eliminating recurring server compute and video bandwidth fees.
 
-**How can I support Framely's development?**  
-If Framely saves you time, voluntary support is warmly appreciated via **Buy Me a Coffee** (`https://buymeacoffee.com/framely`) or **UPI** (`rhythmsanghi06@pingpay` — QR code available via **Support Framely** in the navigation bar, footer, Help menu, or Export Complete card). There are no paid tiers, nag screens, or locked export features.
+**How can I support Framely voluntarily?**  
+Optional donations are welcome via **Buy Me a Coffee** (`https://buymeacoffee.com/framely`) or **UPI** (`rhythmsanghi06@pingpay` — QR available via **Support Framely**). All core features remain unlocked regardless of donations.

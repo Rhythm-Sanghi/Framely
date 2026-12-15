@@ -519,7 +519,7 @@ function generateOgImage() {
   // Precision divider & structured capability pills
   fillRoundedRect(buf, W, H, fx + 72, fy + 332, 180, 2, 1, COL_PERIWINKLE, 0.85);
   drawBitmapText(buf, W, H, 'LOCAL-FIRST SCREEN STUDIO', fx + 72, fy + 356, 3, COL_PORCELAIN, 0.95);
-  drawBitmapText(buf, W, H, '100% CLIENT-SIDE . 4K60 MP4 . ZERO WATERMARKS', fx + 72, fy + 394, 2.2, COL_TITANIUM, 0.9);
+  drawBitmapText(buf, W, H, 'FREE . LOCAL-FIRST . ZERO WATERMARKS', fx + 72, fy + 394, 2.2, COL_TITANIUM, 0.9);
 
   // Domain pill
   fillRoundedRect(buf, W, H, fx + 72, fy + 432, 232, 34, 17, COL_PERIWINKLE, 1);

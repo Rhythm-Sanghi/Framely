@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0C0C0E" />
+    <link rel="canonical" href="https://framely.works/privacy/" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/site-pages.css" />
+    <title>Privacy &amp; Local Storage Architecture — Framely</title>
+    <meta
+      name="description"
+      content="How Framely handles local recordings, IndexedDB storage, OPFS export streams, browser quotas, optional on-device AI model downloads, and portable .framely backups with zero video uploads."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="framely.works" />
+    <meta property="og:url" content="https://framely.works/privacy/" />
+    <meta property="og:title" content="Privacy &amp; Local Storage Architecture — Framely" />
+    <meta
+      property="og:description"
+      content="Transparent documentation of Framely's local-first storage, network boundary, IndexedDB/OPFS usage, and optional AI downloads."
+    />
+    <meta property="og:image" content="https://framely.works/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://framely.works/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Framely", "item": "https://framely.works/" },
+          { "@type": "ListItem", "position": 2, "name": "Privacy & Storage", "item": "https://framely.works/privacy/" }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to privacy details</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand-link" href="/">
+          <img src="/icon.svg" alt="" width="24" height="24" />
+          <span>Framely</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary navigation">
+          <a href="/">Home</a>
+          <a href="/#examples">Examples</a>
+          <a href="/tools/">Tools</a>
+          <a href="/docs/">Docs</a>
+          <a href="/compatibility/">Compatibility</a>
+          <a href="/privacy/" aria-current="page">Privacy</a>
+          <a class="cta-link" href="/">Open Framely</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="page-shell">
+      <ol class="breadcrumb" aria-label="Breadcrumb">
+        <li><a href="/">Framely</a> /</li>
+        <li aria-current="page">Privacy &amp; storage</li>
+      </ol>
+
+      <div class="hero-block">
+        <h1>Privacy &amp; Local-First Storage</h1>
+        <p class="lead">
+          Framely processes recordings, edits, and video exports directly inside your browser. Zero
+          user recordings, camera feeds, or project files are uploaded to any Framely server.
+        </p>
+      </div>
+
+      <div class="content-flow">
+        <section aria-labelledby="h-where">
+          <h2 id="h-where">Where your recordings and projects live</h2>
+          <ul>
+            <li>
+              <strong>IndexedDB (<code>ScreenStudioWebDB</code>):</strong> Stores recorded video/audio
+              blobs, imported source clips, active recording recovery chunks, voiceovers, thumbnails,
+              and project timeline metadata locally on your device.
+            </li>
+            <li>
+              <strong>Origin Private File System (OPFS):</strong> Large MP4 exports (over 150 MB or
+              streaming exports) write muxed chunks temporarily to origin-private browser storage on
+              disk and clean up once you finish downloading or close the export dialog, using
+              Web Locks to avoid cross-tab interference.
+            </li>
+            <li>
+              <strong>Direct file saves:</strong> When you enable Stream to Disk on supported
+              browsers, output streams directly into the file path you select without intermediate
+              copying.
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="h-quotas">
+          <h2 id="h-quotas">Storage quotas, eviction, and backups</h2>
+          <div class="callout">
+            <p>
+              <strong>Browser storage is not a permanent cloud backup.</strong> Available space obeys
+              your browser&rsquo;s origin quota and free disk space. Browsers may evict storage if
+              disk space becomes critically low, if site data is cleared manually, or when a
+              private/incognito window is closed.
+            </p>
+          </div>
+          <ul>
+            <li>
+              <strong>Crash &amp; reload recovery:</strong> Recording chunks flush locally during
+              capture so interrupted sessions can be recovered from the homepage.
+            </li>
+            <li>
+              <strong>Portable backups:</strong> Always export a <code>.framely</code> archive for
+              important projects you want to archive permanently or transfer between computers.
+            </li>
+            <li>
+              <strong>Cleaning up space:</strong> Use <strong>Manage local cache</strong> on the
+              homepage to see per-project sizes, delete old recordings, or prune orphaned media
+              blobs.
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="h-network">
+          <h2 id="h-network">Exactly when Framely makes network requests</h2>
+          <p>
+            Running in a browser still requires standard web delivery when you visit the site:
+          </p>
+          <ul>
+            <li>
+              <strong>Application &amp; example delivery:</strong> Opening Framely downloads static
+              HTML/JS/CSS app files, fonts, and homepage demonstration videos. Once cached by the
+              Service Worker, core recording, editing, and exports work offline.
+            </li>
+            <li>
+              <strong>Optional first-use AI weights:</strong> Enabling
+              <strong>Whisper</strong> transcription, <strong>MediaPipe</strong> webcam cutout, or
+              <strong>Tesseract OCR</strong> fetches open weights/runtimes once from public CDNs
+              (<code>cdn.jsdelivr.net</code>, <code>huggingface.co</code>,
+              <code>storage.googleapis.com</code>) and caches them in your browser. Your media files
+              never leave your device.
+            </li>
+            <li>
+              <strong>Live runtime proof:</strong> Click the footer status link
+              (<strong>Local processing &middot; No video uploads</strong>) to open Engine Diagnostics
+              and inspect the session&rsquo;s actual outgoing <code>fetch</code>,
+              <code>XMLHttpRequest</code>, and <code>sendBeacon</code> payload byte counter.
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="h-companions">
+          <h2 id="h-companions">Optional companion permissions &amp; CSP</h2>
+          <p>
+            Framely enforces a strict Content Security Policy restricting scripts and outbound
+            connections. Installing the optional Chromium extension or running the local Desktop
+            Cursor Bridge (<code>ws://127.0.0.1:48123</code>) is completely opt-in; both communicate
+            only locally on your machine with allowed Framely origins to supply cursor/keystroke
+            coordinates during screen capture.
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>framely.works &middot; Free, open-source MIT software</span>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="/">Home</a>
+          <a href="/tools/">Tools</a>
+          <a href="/docs/">Docs</a>
+          <a href="/compatibility/">Compatibility</a>
+          <a href="https://github.com/Rhythm-Sanghi/Framely" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

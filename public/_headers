@@ -43,3 +43,18 @@
 
 /downloads/*
   Cache-Control: public, max-age=300
+
+/site-pages.css
+  Cache-Control: public, max-age=300, must-revalidate
+
+/docs/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/compatibility/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/privacy/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/tools/*
+  Cache-Control: public, max-age=300, must-revalidate

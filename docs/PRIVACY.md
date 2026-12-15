@@ -1,26 +1,26 @@
-# Framely Privacy Architecture
+# Framely Privacy & Local Storage Architecture
 
-Framely is built to record, edit, and export video directly on your device without sending your footage to a processing server.
+Framely is designed to record, edit, and export video directly in your browser without sending your footage to a processing server.
 
-## What Stays on Your Device
+## Where Your Media and Projects Live
 
-- **Screen, camera, and audio captures:** Recorded streams stay inside your browser memory and are written as chunks into local browser IndexedDB (`ScreenStudioWebDB`).
-- **Imported videos and projects:** Imported MP4, WebM, MOV, MKV, and `.framely` archives are parsed and saved locally inside IndexedDB/OPFS without uploading media files.
-- **Timeline editing and rendering:** Zoom curves, cursor smoothing, backgrounds, annotations, captions, and audio filters execute client-side on 2D/WebGL2 canvases.
-- **Exports:** MP4 (WebCodecs), WebM (MediaRecorder fallback), GIF (`gifenc`), and PNG stills are encoded in your browser and saved straight to your disk.
+- **IndexedDB (`ScreenStudioWebDB`):** Recorded screen/camera/audio chunks, imported video clips, voiceovers, thumbnails, and project edit history remain locally inside your browser's database.
+- **Origin Private File System (OPFS):** Long or high-bitrate MP4 exports (over 150 MB or streamed exports) write chunks incrementally to origin-private local disk storage using Web Locks to avoid cross-tab cleanup races, and remove temp files once downloads finish or the dialog closes.
+- **Stream to Disk (File System Access API):** When chosen explicitly on supported browsers, exports stream directly to the local file location you select.
 
-## Browser Permissions
+## Browser Storage Quotas, Eviction & Portable Backups
 
-- Screen capture (`getDisplayMedia`), webcam capture (`getUserMedia`), and microphone capture are triggered strictly when you initiate recording setup or enable a device.
-- File exports using the File System Access API (`Stream to Disk`) request directory or file-save permission only when selected during export.
+- **Not a permanent backup:** Browser-managed storage (IndexedDB/OPFS) shares origin quotas and free OS disk space. Browsers can evict stored data under severe disk pressure, when clearing browser site data, or upon closing private/incognito sessions.
+- **Export `.framely` archives:** Use **`.framely`** archive export in Studio or the project library to save a portable, self-contained ZIP backup containing both project JSON and source media blobs.
+- **Crash recovery & cleanup:** Interrupted recording sessions remain in local chunk storage for recovery on reload, and unreferenced blobs can be pruned safely via **Manage local cache**.
 
-## Optional Extensions and Helpers
+## Permissions & Optional Companions
 
-- **Cursor tracking extension (`extension/`):** Optional companion extension restricted via manifest host permissions to active Framely origins and browser tabs you capture. It relays pointer coordinates and keystroke events directly inside the browser; nothing is transmitted to remote telemetry servers.
-- **Desktop cursor bridge (`desktop-bridge/framely_bridge.py`):** Optional local Python utility binding strictly to `ws://127.0.0.1:48123` for native desktop cursor and modifier-shortcut capture outside the browser sandbox.
+- Screen, camera, microphone, and file-save permission prompts appear only when triggered by your action (such as opening Recording Studio, enabling mic readiness, or exporting). Leaving Recording Studio stops preview tracks immediately.
+- **Cursor Tracking Extension (`extension/`)** and **Desktop Cursor Bridge (`desktop-bridge/framely_bridge.py`)** are optional, disabled by default, and limited strictly to authorized local/Framely origins (`ws://127.0.0.1:48123` for the loopback bridge).
 
-## Network Requests
+## Network Requests & Strict CSP
 
-- **Static application delivery:** Normal HTTP requests load the static application bundle, local Inter font files, and optional homepage demonstration media.
-- **Optional first-use AI models:** Enabling on-device **Whisper** speech transcription, **MediaPipe** background cutout, or **Tesseract** text detection fetches model weights/runtimes once from public CDNs (`HuggingFace` / `jsDelivr` / `Google Cloud Storage`) and caches them in browser storage. Core recording, editing, and exports work without invoking these models.
-- **No accounts, telemetry, or video servers:** Framely does not use analytics trackers, user accounts, or remote video-processing servers. You can verify active outgoing payload bytes inside **Engine Diagnostics** on the site.
+- **Static application delivery:** Visiting framely.works downloads the static HTML/JS/CSS app bundle, bundled fonts, and example showcase videos.
+- **Optional first-use AI models:** Activating **Whisper** captions, **MediaPipe** presenter segmentation, or **Tesseract** Optical Character Recognition (OCR) downloads open weights/runtimes once from `huggingface.co`, `cdn.jsdelivr.net`, or `storage.googleapis.com` and caches them in browser storage. Audio and video frames never upload.
+- **Inspectable network audit:** No telemetry scripts, ad networks, or user accounts exist in Framely, enforced alongside a strict Content Security Policy. You can inspect session outbound request bytes live in **Engine Diagnostics**.

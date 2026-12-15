@@ -72,9 +72,10 @@ export function ProductInfoModal({
                 Local recording and storage
               </h3>
               <p>
-                Screen captures, webcam tracks, microphone audio, imported clips, and project edits
-                are stored on your device in browser IndexedDB. Video files are never uploaded to
-                Framely servers for processing or hosting.
+                Screen captures, camera tracks, microphone audio, imported clips, and project edits
+                stay inside your browser&rsquo;s IndexedDB and OPFS temporary export files. User
+                footage is never uploaded to Framely servers. Browser storage is not a permanent
+                cloud backup &mdash; export a <code>.framely</code> archive for important projects.
               </p>
             </div>
             <div className="space-y-1">
@@ -82,9 +83,9 @@ export function ProductInfoModal({
                 Optional companions
               </h3>
               <p>
-                Browser screen capture cannot read OS-wide cursor positions outside web tabs. The
-                optional Chromium cursor extension and local Python bridge (`127.0.0.1:48123`)
-                capture pointer and shortcut events locally only when installed and active.
+                Browsers prevent reading OS-wide cursor positions outside web tabs. The optional
+                Chromium cursor extension and local Python bridge (<code>127.0.0.1:48123</code>)
+                relay pointer and shortcut events locally only when installed and active.
               </p>
             </div>
             <div className="space-y-1">
@@ -92,23 +93,24 @@ export function ProductInfoModal({
                 Network requests and AI weights
               </h3>
               <p>
-                Opening the site makes standard static asset requests for the app, fonts, and
-                sample media. Optional on-device AI tools (Whisper transcription, MediaPipe
-                cutout, Tesseract OCR) download public model weights once on first use and cache them
-                locally.
+                Visiting Framely loads static app files, local fonts, and demo media. Optional
+                on-device AI tools (Whisper speech captions, MediaPipe background cutout, and
+                Tesseract Optical Character Recognition (OCR)) fetch public model weights once on
+                first use and cache them locally.
               </p>
             </div>
-            <p className="text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)]">
-              Full specification in{' '}
+            <p className="text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)] flex flex-wrap gap-3">
+              <a href="/privacy/" className="text-[var(--text-accent)] hover:underline">
+                Full Privacy &amp; Storage page
+              </a>
               <a
                 href={`${SUPPORT_CONFIG.githubRepoUrl}/blob/main/docs/PRIVACY.md`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-[var(--text-accent)] hover:underline"
               >
-                docs/PRIVACY.md
+                GitHub PRIVACY.md
               </a>
-              .
             </p>
           </div>
         ) : (
@@ -118,19 +120,20 @@ export function ProductInfoModal({
                 Recommended desktop browsers
               </h3>
               <p>
-                Full screen capture (`getDisplayMedia`), WebCodecs H.264 MP4 export, and WebGPU
-                acceleration work best in desktop Chrome, Edge, or Brave. Browsers without
-                WebCodecs fall back to WebM recording via `MediaRecorder`.
+                Full screen capture (<code>getDisplayMedia</code>), WebCodecs H.264 MP4 export, and
+                WebGPU acceleration work best in desktop Chrome, Edge, or Brave. Firefox and Safari
+                rely on browser-specific capture APIs and WebM fallback where <code>MediaRecorder</code> is exposed.
               </p>
             </div>
             <div className="space-y-1">
               <h3 className="text-sm font-medium text-[var(--text-primary)]">
-                Mobile devices
+                Mobile phones and tablets
               </h3>
               <p>
-                Mobile OS browsers do not expose desktop-style display capture APIs. You can explore
-                the editor preview, inspect the demo, or share the studio link cleanly to a desktop
-                computer.
+                Mobile OS browsers do not expose native display capture APIs. Supported mobile
+                browsers can record directly from front/rear camera or microphone, or you can capture
+                your screen using your phone&rsquo;s built-in screen recorder and import the video
+                into Framely Studio.
               </p>
             </div>
             <div className="space-y-1">
@@ -138,22 +141,24 @@ export function ProductInfoModal({
                 Hardware, quota, and offline boundaries
               </h3>
               <p>
-                Maximum export frame rate (up to 4K 60fps where supported) and project length depend
-                on local disk quota and hardware encoders. Core recording and editing work offline
-                once loaded; optional AI model weights require a connection on first invocation.
+                Supported export frame rates and maximum clip length depend on local encoders and
+                disk quota (with OPFS streaming automatically handling MP4 exports over 150 MB). Core
+                recording, editing, and MP4/GIF/PNG exports work offline once cached; AI model
+                weights require an initial online download before offline use.
               </p>
             </div>
-            <p className="text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)]">
-              Full matrix in{' '}
+            <p className="text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)] flex flex-wrap gap-3">
+              <a href="/compatibility/" className="text-[var(--text-accent)] hover:underline">
+                Full Browser Compatibility guide
+              </a>
               <a
                 href={`${SUPPORT_CONFIG.githubRepoUrl}/blob/main/docs/COMPATIBILITY.md`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-[var(--text-accent)] hover:underline"
               >
-                docs/COMPATIBILITY.md
+                GitHub COMPATIBILITY.md
               </a>
-              .
             </p>
           </div>
         )}

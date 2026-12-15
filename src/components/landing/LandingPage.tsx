@@ -38,7 +38,10 @@ import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStor
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import { HeroProof } from './HeroProof';
 import type { ProductInfoTab } from './ProductInfoModal';
-import { ProjectLibrary } from './ProjectLibrary';
+
+const ProjectLibrary = lazy(() =>
+  import('./ProjectLibrary').then((m) => ({ default: m.ProjectLibrary }))
+);
 
 const DiagnosticsModal = lazy(() =>
   import('../common/DiagnosticsModal').then((m) => ({ default: m.DiagnosticsModal }))
@@ -347,7 +350,7 @@ export function LandingPage() {
     !compatDismissed &&
     (!supportsDisplayCapture || !supportsWebCodecs || !supportsMediaRecorder);
 
-  const docsUrl = SUPPORT_CONFIG.githubRepoUrl + '#readme';
+  const docsUrl = '/docs/';
   const headerLinks = [
     { label: 'Examples', href: '#examples' },
     { label: 'Studio', href: '#studio' },
@@ -375,10 +378,16 @@ export function LandingPage() {
       icon: <LaptopMinimal className="size-4" />,
       onSelect: () => { void promptInstall(); },
     }] : []),
+    {
+      id: 'tools-guide',
+      label: 'Tools & workflow guide',
+      icon: <Wrench className="size-4" />,
+      description: 'Captions, OCR blur, audio cleanup, zooms, and formats.',
+      onSelect: () => { window.location.assign('/tools/'); },
+    },
   ];
   const headerLink = (link: (typeof headerLinks)[number], mobile: boolean) => (
     <a key={link.href} href={link.href}
-      {...(link.href === docsUrl ? { target: '_blank', rel: 'noreferrer' } : {})}
       onClick={mobile ? () => {
         setMobileMenuOpen(false);
         if (link.href.startsWith('#')) {
@@ -436,11 +445,13 @@ export function LandingPage() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
-            <button type="button" data-testid="nav-support-btn" onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setMobileMenuOpen(false);
-              setSupportModalOpen(true);
-            }}
+            <button type="button" data-testid="nav-support-btn"
+              title="Voluntary financial support — Framely is free to use"
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                setMobileMenuOpen(false);
+                setSupportModalOpen(true);
+              }}
               className="inline-flex min-h-10 items-center rounded-md px-2.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] cursor-pointer">
               Support
             </button>
@@ -585,9 +596,12 @@ export function LandingPage() {
               >
                 Make every recording worth watching.
               </h1>
-              <p className="mt-3 sm:mt-6 max-w-[34ch] text-base sm:text-[17px] leading-relaxed text-[var(--text-secondary)]">
-                Record your screen, refine it in Studio, and export a video worth sharing.
-                Everything runs in your browser.
+              <p className="mt-3 sm:mt-6 max-w-[36ch] text-base sm:text-[17px] leading-relaxed text-[var(--text-secondary)]">
+                {supportsDisplayCapture
+                  ? 'Record your screen, camera, or voice, edit and polish in Studio, and export MP4 or WebM locally without watermarks.'
+                  : capabilities.canRecordCamera
+                  ? 'Record your camera or voice, import device screen captures, edit in Studio, and export locally without watermarks.'
+                  : 'Try the interactive demo or import a video to cut, zoom, caption, and polish locally in your browser.'}
               </p>
               <div data-testid={isMobileShowcase ? 'mobile-showcase-cta' : undefined} className="mt-4 sm:mt-7 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -671,27 +685,29 @@ export function LandingPage() {
 
         {/* Returning-User Local Projects Library (Hidden for First-Time Visitors) */}
         {!isLoading && (projects.length > 0 || orphanedSessions.length > 0 || Boolean(loadError)) && (
-          <ProjectLibrary
-            projects={projects}
-            isLoading={isLoading}
-            loadError={loadError}
-            orphanedSessions={orphanedSessions}
-            isRecovering={isRecovering}
-            storageInfo={storageInfo}
-            storageBreakdown={storageBreakdown}
-            supportsDisplayCapture={supportsDisplayCapture}
-            onRetryLoad={() => void refreshProjectsAndStorage()}
-            onStartRecording={handleStartRecording}
-            onImportClick={() => fileInputRef.current?.click()}
-            onLaunchDemo={() => void handleLaunchDemo()}
-            onOpenProject={handleOpenProject}
-            onRenameProject={handleRenameProject}
-            onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
-            onDeleteProject={(e, proj) => void handleDelete(e, proj)}
-            onRecoverSession={(id) => void handleRecoverSession(id)}
-            onDiscardSession={(id) => void handleDiscardSession(id)}
-            onCleanupOrphans={() => void handleCleanupOrphans()}
-          />
+          <Suspense fallback={null}>
+            <ProjectLibrary
+              projects={projects}
+              isLoading={isLoading}
+              loadError={loadError}
+              orphanedSessions={orphanedSessions}
+              isRecovering={isRecovering}
+              storageInfo={storageInfo}
+              storageBreakdown={storageBreakdown}
+              supportsDisplayCapture={supportsDisplayCapture}
+              onRetryLoad={() => void refreshProjectsAndStorage()}
+              onStartRecording={handleStartRecording}
+              onImportClick={() => fileInputRef.current?.click()}
+              onLaunchDemo={() => void handleLaunchDemo()}
+              onOpenProject={handleOpenProject}
+              onRenameProject={handleRenameProject}
+              onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
+              onDeleteProject={(e, proj) => void handleDelete(e, proj)}
+              onRecoverSession={(id) => void handleRecoverSession(id)}
+              onDiscardSession={(id) => void handleDiscardSession(id)}
+              onCleanupOrphans={() => void handleCleanupOrphans()}
+            />
+          </Suspense>
         )}
 
         {/* Band 5 — Privacy & Local-First Section */}
@@ -712,22 +728,30 @@ export function LandingPage() {
                 Framely processes your recordings on your device, without sending your video to a
                 processing server.
               </p>
-              <button
-                type="button"
-                onClick={() => openInfoModal('privacy')}
-                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
-              >
-                <span>Read privacy and network documentation</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => openInfoModal('privacy')}
+                  className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
+                >
+                  <span>Privacy &amp; network summary</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <a
+                  href="/privacy/"
+                  className="text-[14px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4"
+                >
+                  Full privacy &amp; storage guide
+                </a>
+              </div>
             </div>
 
             <dl className="lg:col-span-7 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <dt className="text-[14px] font-medium text-[var(--text-primary)]">Local storage &amp; export</dt>
                 <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
-                  Captured tracks and imported files stay in IndexedDB inside your browser and
-                  render straight to files on disk.
+                  Captured tracks stay in browser IndexedDB/OPFS and render straight to files on disk.
+                  Export a portable <code>.framely</code> archive as a permanent backup.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -747,7 +771,7 @@ export function LandingPage() {
                 <dt className="text-[14px] font-medium text-[var(--text-primary)]">On-device AI downloads</dt>
                 <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
                   Standard page assets load when visiting the site; optional transcription,
-                  background cutout, or OCR fetch public weights once on first use.
+                  background cutout, or Optical Character Recognition (OCR) fetch public weights once on first use.
                 </dd>
               </div>
             </dl>
@@ -764,8 +788,8 @@ export function LandingPage() {
             <div className="md:col-span-5 space-y-3">
               <BrandLockup variant="compact" height={28} theme="dark" />
               <p className="text-[13px] leading-relaxed text-[var(--text-secondary)] max-w-[38ch]">
-                Free, open-source, local-first screen recording and editing studio for modern
-                desktop browsers.
+                Free, open-source, local-first screen, camera, and voice recorder with a browser
+                video editor.
               </p>
               <button
                 type="button"
@@ -794,15 +818,15 @@ export function LandingPage() {
                     <button
                       type="button"
                       onClick={handleStartRecording}
-                      disabled={!supportsDisplayCapture}
+                      disabled={!capabilities.canRecordAny}
                       title={
-                        supportsDisplayCapture
-                          ? 'Open recording studio'
-                          : 'Screen capture requires a supported desktop browser'
+                        capabilities.canRecordAny
+                          ? 'Open recording setup'
+                          : 'Media recording is unavailable in this browser'
                       }
-                      className="hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-left"
                     >
-                      Studio
+                      {supportsDisplayCapture ? 'Recording Studio' : capabilities.canRecordCamera ? 'Camera Studio' : 'Studio'}
                     </button>
                   </li>
                   <li>
@@ -811,14 +835,54 @@ export function LandingPage() {
                       onClick={() => void handleLaunchDemo()}
                       className="hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      Demo
+                      Interactive Demo
+                    </button>
+                  </li>
+                  <li>
+                    <a href="#examples" className="hover:text-[var(--text-primary)]">
+                      Feature examples
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/tools/" className="hover:text-[var(--text-primary)]">
+                      Tools directory
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="font-medium text-[var(--text-primary)]">Documentation</h3>
+                <ul className="space-y-2 text-[var(--text-secondary)]">
+                  <li>
+                    <a href="/docs/" className="hover:text-[var(--text-primary)]">
+                      User guide
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/compatibility/" className="hover:text-[var(--text-primary)]">
+                      Browser compatibility
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/privacy/" className="hover:text-[var(--text-primary)]">
+                      Privacy &amp; storage
+                    </a>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => openInfoModal('compatibility')}
+                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
+                    >
+                      Quick compatibility summary
                     </button>
                   </li>
                 </ul>
               </div>
 
               <div className="space-y-3">
-                <h3 className="font-medium text-[var(--text-primary)]">Project</h3>
+                <h3 className="font-medium text-[var(--text-primary)]">Open Source</h3>
                 <ul className="space-y-2 text-[var(--text-secondary)]">
                   <li>
                     <a
@@ -827,7 +891,7 @@ export function LandingPage() {
                       rel="noreferrer"
                       className="hover:text-[var(--text-primary)]"
                     >
-                      GitHub
+                      GitHub repository
                     </a>
                   </li>
                   <li>
@@ -857,7 +921,7 @@ export function LandingPage() {
                       rel="noreferrer"
                       className="hover:text-[var(--text-primary)]"
                     >
-                      MIT Licence
+                      MIT License
                     </a>
                   </li>
                   <li>
@@ -870,31 +934,7 @@ export function LandingPage() {
                       }}
                       className="hover:text-[var(--text-primary)] cursor-pointer text-left"
                     >
-                      Support Framely
-                    </button>
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="font-medium text-[var(--text-primary)]">Information</h3>
-                <ul className="space-y-2 text-[var(--text-secondary)]">
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => openInfoModal('privacy')}
-                      className="hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      Privacy
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => openInfoModal('compatibility')}
-                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
-                    >
-                      Browser compatibility
+                      Donate / Support Framely
                     </button>
                   </li>
                 </ul>

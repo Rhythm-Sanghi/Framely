@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0C0C0E" />
+    <link rel="canonical" href="https://framely.works/docs/" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/site-pages.css" />
+    <title>Documentation — Framely Browser Screen Recorder &amp; Video Editor</title>
+    <meta
+      name="description"
+      content="Step-by-step user guide for recording screen, camera, or microphone in Framely, editing in Studio, adding zooms and on-device captions, managing local storage, and exporting MP4 or WebM locally."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="framely.works" />
+    <meta property="og:url" content="https://framely.works/docs/" />
+    <meta property="og:title" content="Documentation — Framely" />
+    <meta
+      property="og:description"
+      content="Task-oriented documentation for recording, timeline editing, zooms, captions, audio cleanup, local project archives, and exporting in Framely."
+    />
+    <meta property="og:image" content="https://framely.works/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://framely.works/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Framely", "item": "https://framely.works/" },
+          { "@type": "ListItem", "position": 2, "name": "Documentation", "item": "https://framely.works/docs/" }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to documentation</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand-link" href="/">
+          <img src="/icon.svg" alt="" width="24" height="24" />
+          <span>Framely</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary navigation">
+          <a href="/">Home</a>
+          <a href="/#examples">Examples</a>
+          <a href="/tools/">Tools</a>
+          <a href="/docs/" aria-current="page">Docs</a>
+          <a href="/compatibility/">Compatibility</a>
+          <a href="/privacy/">Privacy</a>
+          <a class="cta-link" href="/">Open Framely</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="page-shell">
+      <ol class="breadcrumb" aria-label="Breadcrumb">
+        <li><a href="/">Framely</a> /</li>
+        <li aria-current="page">Documentation</li>
+      </ol>
+
+      <div class="hero-block">
+        <h1>Framely User Documentation</h1>
+        <p class="lead">
+          Record your screen, camera, or voice, edit and polish on the timeline, and export MP4,
+          WebM, GIF, or PNG files directly in your browser without creating an account.
+        </p>
+        <div class="action-row">
+          <a class="cta-link" href="/">Launch Framely Studio</a>
+          <a class="cta-secondary" href="/compatibility/">Check Browser Support</a>
+        </div>
+      </div>
+
+      <div class="doc-grid">
+        <nav class="toc" aria-label="Documentation sections">
+          <p class="toc-title">On this page</p>
+          <ul>
+            <li><a href="#getting-started">Getting started</a></li>
+            <li><a href="#recording">Recording screen, camera &amp; audio</a></li>
+            <li><a href="#importing">Importing existing videos</a></li>
+            <li><a href="#timeline">Studio workspace &amp; timeline</a></li>
+            <li><a href="#looks-layouts">Visual styles &amp; camera layouts</a></li>
+            <li><a href="#zooms">Automatic &amp; manual zoom</a></li>
+            <li><a href="#captions">Captions &amp; transcription</a></li>
+            <li><a href="#audio">Audio cleanup &amp; voiceovers</a></li>
+            <li><a href="#overlays">Overlays &amp; privacy redaction</a></li>
+            <li><a href="#export">Export settings &amp; formats</a></li>
+            <li><a href="#storage">Storage, recovery &amp; archives</a></li>
+            <li><a href="#shortcuts">Keyboard shortcuts</a></li>
+            <li><a href="#companions">Optional extensions &amp; bridge</a></li>
+            <li><a href="#troubleshooting">Troubleshooting</a></li>
+          </ul>
+        </nav>
+
+        <div class="content-flow">
+          <section id="getting-started" aria-labelledby="h-getting-started">
+            <h2 id="h-getting-started">1. Getting started &amp; browser requirements</h2>
+            <p>
+              Framely runs locally inside your browser using IndexedDB, HTML5 Canvas/WebGL2, and
+              browser media APIs. No signup, account, or cloud upload is required.
+            </p>
+            <ul>
+              <li>
+                <strong>Desktop Chrome, Edge, or Brave (recommended):</strong> Supports full
+                screen recording, microphone and camera tracks, tab system audio, WebCodecs
+                H.264 MP4 export, and direct-to-disk streaming.
+              </li>
+              <li>
+                <strong>Firefox &amp; Safari:</strong> Supports timeline editing and importing
+                browser-decodable files. Export falls back to real-time WebM when WebCodecs H.264
+                is unavailable.
+              </li>
+              <li>
+                <strong>Mobile phones &amp; tablets:</strong> Supports camera recording,
+                microphone recording, importing recordings captured with your device&rsquo;s built-in
+                screen recorder, editing, and exporting where supported. See the
+                <a href="/compatibility/">Browser Compatibility Guide</a>.
+              </li>
+            </ul>
+          </section>
+
+          <section id="recording" aria-labelledby="h-recording">
+            <h2 id="h-recording">2. Recording screen, camera, and microphone</h2>
+            <h3>Recording modes in Recording Studio</h3>
+            <ul>
+              <li>
+                <strong>Screen &amp; Screen + Camera:</strong> Select a display, window, or browser
+                tab through your browser&rsquo;s share picker, optionally alongside a camera overlay
+                and microphone input. System audio capture depends on your OS and chosen source
+                (for example, sharing a browser tab in Chromium).
+              </li>
+              <li>
+                <strong>Camera only:</strong> Records your front or rear camera cleanly without
+                requesting screen-sharing permission. Useful for talking-head clips and mobile
+                browsers where native screen capture is unavailable.
+              </li>
+              <li>
+                <strong>Voice / Microphone only:</strong> Records standalone voice narration using
+                your selected microphone. You can also record voiceovers directly over an existing
+                project in Studio.
+              </li>
+            </ul>
+            <h3>Readiness checks, countdown, and safety</h3>
+            <p>
+              Before recording begins, use the live microphone meter to confirm signal and spot
+              clipping, pick a countdown delay (<strong>Off</strong>, <strong>3s</strong>, or
+              <strong>5s</strong> — you can cancel cleanly during countdown), and optionally open
+              the movable <strong>Teleprompter</strong>. Note that whether the teleprompter is
+              visible in your capture depends on the screen source you pick in your browser prompt.
+            </p>
+            <p>
+              During recording, you can pause, resume, or click <strong>Stop &amp; Edit</strong>.
+              Media chunks flush continuously to local IndexedDB so an unexpected tab close can be
+              recovered from the landing page.
+            </p>
+          </section>
+
+          <section id="importing" aria-labelledby="h-importing">
+            <h2 id="h-importing">3. Importing existing recordings &amp; archives</h2>
+            <p>
+              Click <strong>Import video</strong> or drag a file onto the homepage to open
+              existing clips directly in Studio:
+            </p>
+            <ul>
+              <li>
+                <strong>Video files:</strong> <code>.mp4</code>, <code>.webm</code>,
+                <code>.mov</code>, and decodable containers supported by your browser&rsquo;s video
+                decoder (including phone screen recordings). Files keep their original orientation
+                metadata and are processed locally without forced re-encoding on import.
+              </li>
+              <li>
+                <strong>Project backups (<code>.framely</code>):</strong> Restores saved projects,
+                source clips, captions, overlays, and styling settings across browsers or machines.
+              </li>
+            </ul>
+          </section>
+
+          <section id="timeline" aria-labelledby="h-timeline">
+            <h2 id="h-timeline">4. Opening Studio &amp; editing the timeline</h2>
+            <p>
+              After recording finishes or a video is imported, Studio opens with a preview canvas,
+              left ToolRail, contextual inspector sidebar, and multi-track timeline.
+            </p>
+            <ul>
+              <li>
+                <strong>Splitting &amp; trimming:</strong> Position the playhead and press
+                <code>S</code> (or click <strong>Split</strong>) to divide a clip, or drag clip
+                edges to trim out pauses and mistakes.
+              </li>
+              <li>
+                <strong>Freeze frames, speed &amp; transitions:</strong> Press <code>F</code> to
+                insert a freeze frame, adjust clip playback speed with pitch-preserving WSOLA audio
+                stretching, or configure cut/zoom-blur transitions.
+              </li>
+              <li>
+                <strong>Aspect ratios:</strong> Switch between <code>16:9</code>, <code>9:16</code>,
+                <code>1:1</code>, <code>4:5</code>, and other formats at any time. Framely saves
+                camera size and position independently per aspect ratio so reframing portrait exports
+                never distorts your landscape layout.
+              </li>
+            </ul>
+          </section>
+
+          <section id="looks-layouts" aria-labelledby="h-looks-layouts">
+            <h2 id="h-looks-layouts">5. Visual styles, Studio Looks &amp; camera layouts</h2>
+            <ul>
+              <li>
+                <strong>Studio Looks &amp; Canvas styling:</strong> Apply cohesive framing presets
+                or adjust wallpapers, gradients, padding, corner rounding, device frames
+                (macOS/Windows/browser/phone chrome), and subtle 3D perspective tilt. You can reset
+                individual style properties or remove a Look without erasing timeline edits or
+                captions.
+              </li>
+              <li>
+                <strong>Camera layouts &amp; background cutout:</strong> Switch between Picture-in-Picture,
+                Split Screen, Presenter, and Camera Focus modes, and drag or resize your camera
+                directly on the preview canvas (works with mouse and touch). Background blur and
+                cutout run on-device via MediaPipe once its segmentation model loads.
+              </li>
+            </ul>
+          </section>
+
+          <section id="zooms" aria-labelledby="h-zooms">
+            <h2 id="h-zooms">6. Automatic zoom vs. manual zoom</h2>
+            <p>
+              Zooms emphasize important controls or details with spring-smoothed camera motion:
+            </p>
+            <ul>
+              <li>
+                <strong>Manual Zoom:</strong> Press <code>Z</code> (or use the Zoom tool) at any
+                timestamp, adjust magnification, spring tension/friction, and drag the target
+                crosshair directly on the preview. Available for every recording and imported video.
+              </li>
+              <li>
+                <strong>Automatic Zoom (Suggest Zooms):</strong> Analyzes recorded pointer clicks
+                (when captured with the optional browser extension or desktop bridge) or visual
+                frame motion in imported videos to propose candidate zoom regions you can accept,
+                adjust, or delete.
+              </li>
+            </ul>
+          </section>
+
+          <section id="captions" aria-labelledby="h-captions">
+            <h2 id="h-captions">7. Generating and editing captions</h2>
+            <p>
+              Framely separates speech-to-text generation from caption editing so you stay in full
+              control:
+            </p>
+            <ul>
+              <li>
+                <strong>On-device transcription:</strong> Open the <strong>Script</strong> tab to
+                generate timed captions locally using Whisper. On first invocation only, Framely
+                downloads the quantized model weights (~40&ndash;75 MB depending on variant) once
+                from public CDNs and caches them locally. Audio stays on your device.
+              </li>
+              <li>
+                <strong>Caption editing &amp; subtitle files:</strong> Click any transcribed word
+                to jump the playhead, fix spelling inline, remove filler pauses, customize caption
+                style/placement, or import and export standard <code>.SRT</code> and
+                <code>.VTT</code> files completely offline.
+              </li>
+            </ul>
+          </section>
+
+          <section id="audio" aria-labelledby="h-audio">
+            <h2 id="h-audio">8. Audio cleanup &amp; voiceover narration</h2>
+            <p>
+              In the <strong>Audio</strong> tab you can enable <strong>Voice Enhance</strong>
+              (85 Hz high-pass warmth filter), <strong>Noise Reduction</strong>, and
+              <strong>Auto-Level</strong> loudness normalization, add click sound effects where
+              clicks are tracked, layer background music with automatic speech ducking, or record an
+              in-editor voiceover clip.
+            </p>
+          </section>
+
+          <section id="overlays" aria-labelledby="h-overlays">
+            <h2 id="h-overlays">9. Overlays &amp; privacy redaction (including OCR)</h2>
+            <p>
+              Use the <strong>Overlays</strong> track to add text callouts, arrows, highlight
+              boxes, spotlights, lower-thirds, chapters, title cards, custom watermarks, and
+              <strong>Privacy Blur / Mosaic</strong> regions.
+            </p>
+            <p>
+              For sensitive screens, the <strong>Scan for sensitive text (OCR)</strong> tool runs
+              Optical Character Recognition locally (using Tesseract on-device after downloading its
+              language data on first use) to detect emails, tokens, or numbers inside the current
+              frame so you can place opaque redaction masks over them before exporting.
+            </p>
+          </section>
+
+          <section id="export" aria-labelledby="h-export">
+            <h2 id="h-export">10. Export settings &amp; direct-to-disk streaming</h2>
+            <ul>
+              <li>
+                <strong>MP4 Video (WebCodecs H.264 + AAC/Opus):</strong> Non-realtime offline render
+                with frame-accurate zoom physics, captions, audio filters, and overlays up to 4K60
+                where supported by your browser and hardware.
+              </li>
+              <li>
+                <strong>WebM Video (MediaRecorder fallback):</strong> Available explicitly or when
+                WebCodecs MP4 encoding is unsupported in your browser. Framely clearly discloses
+                WebM encoding before starting rather than silently switching formats.
+              </li>
+              <li>
+                <strong>Animated GIF &amp; PNG Frame:</strong> Export lightweight GIF loops or a
+                lossless composite PNG frame directly from the current playhead.
+              </li>
+              <li>
+                <strong>Large exports (&gt;150 MB):</strong> Framely automatically streams long or
+                high-bitrate MP4 exports through Origin Private File System (OPFS) or native File
+                System Access disk saving so the entire file is not duplicated in memory.
+              </li>
+            </ul>
+          </section>
+
+          <section id="storage" aria-labelledby="h-storage">
+            <h2 id="h-storage">11. Local project storage, recovery &amp; archives</h2>
+            <p>
+              All projects save automatically inside your browser&rsquo;s IndexedDB database. From
+              the landing page&rsquo;s <strong>Recent Local Projects</strong> section you can
+              reopen, rename, delete, inspect storage usage per project, clean up orphaned blobs,
+              or recover interrupted recording sessions.
+            </p>
+            <div class="callout">
+              <p>
+                <strong>Important:</strong> Browser storage is not a permanent archival backup —
+                clearing site data, using private/incognito mode, or OS disk pressure can evict
+                browser storage. Export a <strong><code>.framely</code> archive</strong> anytime for
+                a portable, self-contained ZIP backup.
+              </p>
+            </div>
+          </section>
+
+          <section id="shortcuts" aria-labelledby="h-shortcuts">
+            <h2 id="h-shortcuts">12. Essential keyboard shortcuts</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Shortcut</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>Space</code> / <code>K</code></td><td>Play / Pause preview</td></tr>
+                  <tr><td><code>J</code> / <code>L</code> or Arrow keys</td><td>Step backward / forward</td></tr>
+                  <tr><td><code>S</code></td><td>Split clip at playhead</td></tr>
+                  <tr><td><code>Z</code></td><td>Add zoom keyframe at playhead</td></tr>
+                  <tr><td><code>F</code></td><td>Insert freeze frame at playhead</td></tr>
+                  <tr><td><code>Cmd/Ctrl + Z</code></td><td>Undo last edit</td></tr>
+                  <tr><td><code>Cmd/Ctrl + Shift + Z</code></td><td>Redo edit</td></tr>
+                  <tr><td><code>Cmd/Ctrl + K</code></td><td>Open Command Palette</td></tr>
+                  <tr><td><code>Cmd/Ctrl + E</code> or <code>Shift + E</code></td><td>Open Export modal</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="companions" aria-labelledby="h-companions">
+            <h2 id="h-companions">13. Optional browser extension &amp; desktop bridge</h2>
+            <p>
+              Web browsers restrict pages from reading mouse coordinates outside the current tab.
+              Two optional local companions fill that gap when needed:
+            </p>
+            <ul>
+              <li>
+                <strong>Chrome Cursor Companion (<code>extension/</code>):</strong> Load unpacked in
+                Chrome/Edge/Brave to record cursor moves, clicks, and shortcuts across browser tabs.
+              </li>
+              <li>
+                <strong>Desktop Cursor Bridge (<code>desktop-bridge/</code>):</strong> Local Python
+                server listening only on <code>ws://127.0.0.1:48123</code> for OS-wide pointer and
+                shortcut telemetry across native desktop applications.
+              </li>
+            </ul>
+          </section>
+
+          <section id="troubleshooting" aria-labelledby="h-troubleshooting">
+            <h2 id="h-troubleshooting">14. Troubleshooting</h2>
+            <ul>
+              <li>
+                <strong>Screen recording option missing on phone/tablet:</strong> Mobile browsers
+                generally do not expose <code>getDisplayMedia</code>. Use your phone&rsquo;s built-in
+                screen recorder, then open Framely and tap <strong>Import video</strong>, or use
+                <strong>Record camera</strong> directly.
+              </li>
+              <li>
+                <strong>MP4 export reports encoder unsupported:</strong> Switch to Desktop Chrome,
+                Edge, or Brave for WebCodecs H.264, or accept the disclosed WebM fallback when
+                offered.
+              </li>
+              <li>
+                <strong>Offline AI caption error:</strong> AI weights (Whisper, MediaPipe,
+                Tesseract OCR) must be downloaded once while online before working offline.
+              </li>
+              <li>
+                <strong>Report a bug:</strong> Open <strong>Tools &rarr; Engine diagnostics</strong> on
+                the homepage to copy your sanitized capability summary directly into a GitHub issue.
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>framely.works &middot; Free, open-source MIT software</span>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="/">Home</a>
+          <a href="/tools/">Tools</a>
+          <a href="/compatibility/">Compatibility</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/Rhythm-Sanghi/Framely" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

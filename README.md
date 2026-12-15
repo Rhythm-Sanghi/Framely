@@ -2,94 +2,98 @@
 
 ![Framely Studio Showcase](docs/framely-readme-hero.png)
 
-**Open-source, 100% client-side screen recorder and polished product-demo video studio.**  
-Record your screen, webcam, and microphone on separate tracks, add spring-physics zooms, on-device AI captions, 3D device frames, and export crisp 60fps MP4, GIF, or PNG directly in your browser — with **zero cloud uploads**, **zero watermarks**, and **₹0 server costs**.
+**Free, open-source, local-first browser screen recorder and video editor.**  
+Record your screen, camera, or microphone, polish edits in Studio with zooms, on-device captions, audio cleanup, and camera layouts, and export MP4, WebM, GIF, or PNG directly in your browser — with zero subscriptions, zero ads, no accounts, and no watermarks.
 
 ---
 
 ## Key Capabilities
 
-- **Browser-Native WebCodecs + WebGPU Architecture:**
-  - Hardware/software frame-by-frame H.264 / AAC MP4 export via the **WebCodecs API** + `mp4-muxer` (`fastStart: 'in-memory'`, plus OPFS/File System streaming for long recordings) with automatic WebM (`MediaRecorder`) fallback.
-  - On-device **Whisper** transcription (`@huggingface/transformers`) running on **WebGPU** (with single-threaded WASM fallback when COOP/COEP headers are absent).
-  - On-device **MediaPipe** selfie segmentation (`@mediapipe/tasks-vision`) for portrait blur, transparent presenter cutout, and dynamic scene layouts (`PiP`, `Split Screen`, `Camera Focus`, `Screen Only`).
-- **Privacy-First & Core Offline Support:**
-  - All screen video, webcam video, voiceovers, music, and project metadata stay locally on your device inside **IndexedDB** (`dexie`) with crash-safe chunk recovery and cross-tab recording locks.
-  - Core recording, editing, compositing, and MP4/GIF/PNG exports work **100% offline** via the bundled Service Worker (`/sw.js`), with local-only processing and an inspectable session HTTP request diagnostics audit (`DiagnosticsModal`).
-- **Cross-Platform (Windows / macOS / Linux / Chromebook):**
-  - Runs in modern desktop browsers (recommended: Chrome, Edge, or Brave for full `getDisplayMedia` + WebCodecs + WebGPU support), and imports existing browser-decodable video files (`.mp4`, `.webm`, `.mov` with H.264/VP8/VP9/AV1 codecs; `.mkv` only when browser codecs support the stream) or portable `.framely` project archives.
-- **Studio Editing & Motion Polish:**
-  - **Spring-Physics Zooms & Smart Auto-Focus:** Damped harmonic oscillator camera (`Snappy`, `Smooth`, `Bouncy`, or custom `Tension / Friction / Mass`), Source Crop, Freeze Frames, interactive preview crosshair, and frame-diff hotspot detection.
-  - **Smooth Synthetic Cursor & Keystroke HUD:** Spring-smoothed pointer rendering, click ripples, click SFX, shortcut badges (`⌘ K`, `Ctrl + S`), and 1-click Auto-Zoom from clicks.
-  - **3D Perspective Tilt & Device Mockups:** WebGL2 3D quad tilt + `macOS Sonoma`, `Minimal Browser`, `MacBook Pro`, `iPhone 16 Pro`, and `Glass Bezel` frames.
-  - **Edit Video Like a Doc:** Click words to seek, edit typos inline, and trim filler words (`um`, `uh`) or silence gaps with zero-click micro-fades and WSOLA pitch-safe speed control (`0.5x–2.0x`), plus `.SRT`/`.VTT` import/export and 5 animated caption presets.
-  - **Opaque Privacy Redaction:** Opaque Privacy Blur & Mosaic boxes (respecting Source Crop with zero boundary fade leak), Glass Loupe, Spotlight Dimmer, Arrows, Boxes, Text Callouts, and optional Tesseract OCR scan.
+- **Browser Recording & Media Import:**
+  - Record **Screen**, **Screen + Camera**, **Camera only**, or **Voice / Microphone only** directly in supported browsers, with configurable countdown (**Off**, **3s**, **5s**), live mic level and clipping feedback, optional floating Teleprompter, and crash-safe IndexedDB chunk recovery.
+  - Import existing browser-decodable video files (`.mp4`, `.webm`, `.mov`, and compatible OS screen recordings from desktop or mobile) without forced re-encoding, or restore `.framely` portable project archives.
+- **Studio Timeline & Motion Editing:**
+  - Multi-track timeline supporting split (`S`), trim handles, freeze frames (`F`), pitch-safe WSOLA clip speed (`0.5x–2.0x`), transitions, undo/redo (`Cmd/Ctrl + Z`), and Command Palette (`Cmd/Ctrl + K`).
+  - **Manual Zoom** (`Z` keyframe + interactive focal crosshair) and **Automatic Zoom** (`Suggest Zooms` analyzing tracked pointer clicks or visual motion in video frames).
+  - Independent **Aspect Ratio Layouts** (`16:9`, `9:16`, `1:1`, `4:5`, etc.) saving camera dimensions and positioning separately per format across Picture-in-Picture, Split Screen, Presenter, and Camera Focus modes.
+  - **Studio Looks & Visual Polish:** Wallpaper/gradient backdrops, macOS/Windows/browser/phone device frames, WebGL2 3D perspective tilt, and optional on-device MediaPipe webcam background blur/cutout.
+- **Captions, Audio Cleanup & Privacy Redaction:**
+  - **Caption Editing & On-Device Transcription:** Edit captions inline offline or import/export `.SRT`/`.VTT` files; optionally generate timed speech captions locally via on-device **Whisper** (`@huggingface/transformers`, WebGPU with WASM fallback).
+  - **Audio Cleanup:** Local 85 Hz Voice Enhance high-pass filter, Noise Reduction, Auto-Level normalization, voiceover recording, click SFX (when clicks are tracked), and ducked background music.
+  - **Overlays & Privacy Blur:** Opaque Privacy Blur and Mosaic boxes, Spotlight Dimmer, arrows, shapes, text callouts, chapters, lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for masking.
+- **Local Export & Storage Architecture:**
+  - Non-realtime WebCodecs H.264 + AAC/Opus `.mp4` export (`mp4-muxer`) with automatic Origin Private File System (OPFS) streaming and Web Locks protection for exports over 150 MB, plus File System Access **Stream to Disk** where supported.
+  - Explicit user-confirmed **WebM (`MediaRecorder`)** fallback disclosure when WebCodecs cannot initialize, alongside Animated GIF (`gifenc`) and lossless PNG frame export.
+  - Inspectable session network diagnostics (`Zero-Upload Network Audit`) verifying outgoing HTTP payload bytes.
 
 ---
 
-## Companion Extensions & Desktop Bridge
+## Optional Cursor Tracking Companions
 
-Browsers restrict OS-global mouse/keyboard capture during screen sharing. Framely includes two optional local-only companions (origin-restricted to `framely.works`, `localhost`, and preview hosts):
+Browsers sandbox pointer coordinates to the active web page for security. Two optional local companions are included for recordings that need tracked pointer coordinates across tabs or native desktop apps (restricted strictly to allowed Framely/localhost origins):
 
-1. **Chrome Extension (`extension/`):** Captures 60Hz cursor moves, clicks, and keyboard shortcuts across browser tabs cleanly (`cursor-companion-extension.zip` via `chrome://extensions` -> Load unpacked).
-2. **Desktop Cursor Bridge (`desktop-bridge/`):** Local Python WebSocket server (`ws://127.0.0.1:48123` with origin validation) capturing OS-wide mouse coordinates and modifier shortcut chords across native desktop apps (`framely-desktop-bridge.zip`).
-
----
-
-## Known Limitations
-
-- **OS-Wide Cursor Tracking Outside Browser Tabs:** Chrome/Web browsers sandbox cursor events to browser pages; tracking cursor coordinates over native desktop windows requires running the optional local Desktop Bridge (`desktop-bridge/framely_bridge.py`).
-- **Browser Support (`getDisplayMedia`, WebCodecs & MediaRecorder):** Full screen recording and hardware/software H.264 MP4 encoding require desktop Chromium browsers (Chrome, Edge, Brave). Firefox and Safari fall back to real-time `MediaRecorder` WebM export only where exposed; browsers without both `VideoEncoder` and `MediaRecorder` (such as mobile iOS browsers or Playwright Windows WebKit) cannot record, generate the procedural demo clip, or export MP4/WebM video and surface an unsupported-encoder notice. Importing videos depends on native `<video>` codec support (H.264/AAC MP4 or VP8/VP9 WebM work reliably; `.mkv` or HEVC/ProRes `.mov` streams depend on platform codecs).
-- **Optional AI Model Downloads on First Use:** Core recording, timeline editing, and MP4/GIF/PNG exports require zero external network requests, whereas optional AI features (**Whisper** transcription, **MediaPipe** background cutout, **Tesseract** PII OCR) download model weights/workers once from public CDNs (`jsDelivr` / `HuggingFace` / `GCS`) and cache them locally. If invoked offline before caching, Framely shows actionable offline guidance without crashing.
-- **Local Storage Quota & Memory:** Projects and crash-recovery chunks are stored in browser IndexedDB/OPFS; long multi-track 4K recordings require sufficient free local browser disk quota (use **Stream to Disk** or `.framely` archive export for portable backups).
+1. **Chrome Extension (`extension/`):** Unpacked extension capturing cursor movement, clicks, and keyboard shortcuts across browser tabs (`public/downloads/cursor-companion-extension.zip` via `chrome://extensions`).
+2. **Desktop Cursor Bridge (`desktop-bridge/framely_bridge.py`):** Opt-in local Python WebSocket utility binding strictly to `ws://127.0.0.1:48123` for OS-wide native app cursor and shortcut events (`public/downloads/framely-desktop-bridge.zip`).
 
 ---
 
-## Local Development & Verification
+## Browser Compatibility & Known Limitations
+
+- **Desktop Chromium (`Chrome`, `Edge`, `Brave`):** Fullest support including display capture, system/tab audio where exposed by the OS, WebCodecs H.264 MP4 export, and WebGPU acceleration.
+- **Firefox & Safari:** Support depends on browser-exposed capture APIs, native video decoder codecs, and `MediaRecorder` availability; exports use WebM fallback where WebCodecs H.264/audio encoding is unsupported.
+- **Mobile Browsers (Android / iOS):** Mobile OS browsers generally do not expose `getDisplayMedia`. Framely exposes **Camera only**, **Voice only**, or importing recordings made with your device's built-in screen recorder, subject to mobile OS media-backgrounding rules and codec support. Physical iOS Safari and Android Chrome runs require manual hardware testing beyond desktop browser emulation.
+- **First-Use AI Model Downloads:** Core recording, timeline editing, caption editing, `.SRT`/`.VTT`, and local exports require zero external model downloads once loaded offline via `/sw.js`. Optional on-device AI tools (**Whisper**, **MediaPipe**, **Tesseract OCR**) download public weights once from `cdn.jsdelivr.net`, `huggingface.co`, or `storage.googleapis.com` and cache them locally before offline use.
+- **Browser Storage Is Not a Permanent Backup:** IndexedDB and OPFS depend on disk space and browser eviction policies. Export portable `.framely` archives for projects you want to keep long term.
+
+See [`docs/COMPATIBILITY.md`](./docs/COMPATIBILITY.md) and [`docs/PRIVACY.md`](./docs/PRIVACY.md) for details.
+
+---
+
+## Local Development
 
 ### Prerequisites
-- Node.js `>=20.19.0` or `>=22.12.0` (matching Vite 8 engine requirements; CI runs Node 22 LTS) and npm 10+
+- Node.js `^20.19.0` or `>=22.12.0` and npm
 
-### Setup & Run
+### Setup & Verification
 ```bash
 npm install
 npm run dev
 ```
 
-### Lint, Unit Tests, Typecheck, Build & Automated E2E Tests
+Run checks and production build:
 ```bash
 npm run lint
-npm run test:unit
 npm run typecheck
+npm run test:unit
 npm run build
 npm run test:e2e
 ```
 
-- `npm run build` automatically runs `prebuild` (`zip-extension.mjs` and `generate-brand-assets.mjs`) and outputs the static SPA into `dist/`.
-- Deploy `dist/` to Cloudflare Workers Static Assets (`npx wrangler deploy` using root `wrangler.jsonc` with `single-page-application` routing) or Cloudflare Pages (security/CSP/caching headers are in `public/_headers`).
+- `npm run build` runs `prebuild` (`zip-extension.mjs` and `generate-brand-assets.mjs`), compiles TypeScript, and outputs the static bundle into `dist/` (including static documentation pages under `public/docs/`, `public/tools/`, `public/compatibility/`, and `public/privacy/`).
+- Production hosting targets Cloudflare Workers Static Assets (`wrangler.jsonc`) with strict response headers defined in `public/_headers`.
 
 ---
 
-## Documentation & Resources
+## Documentation
 
 - [Getting Started Guide](./docs/GETTING_STARTED.md)
-- [Frequently Asked Questions](./docs/FAQ.md)
 - [Browser Compatibility & Known Limitations](./docs/COMPATIBILITY.md)
-- [Privacy & Zero-Upload Architecture](./docs/PRIVACY.md)
+- [Privacy & Local Storage Architecture](./docs/PRIVACY.md)
+- [Frequently Asked Questions](./docs/FAQ.md)
 - [Changelog](./CHANGELOG.md)
 
 ---
 
 ## Voluntary Support
 
-Framely is 100% free and open-source with zero subscriptions, accounts, or watermarks. If it makes your work better, voluntary contributions help fund ongoing maintenance:
+Framely is free, ad-free, and open source under the MIT License with no paid tiers or watermarks. Voluntary contributions help support ongoing maintenance:
 
 - **Buy Me a Coffee:** [buymeacoffee.com/framely](https://buymeacoffee.com/framely)
-- **UPI (India):** `rhythmsanghi06@pingpay` (`RHYTHM SANGHI`, QR code available in-app via **Support Framely** or [`public/upi-qr.png`](./public/upi-qr.png))
+- **UPI (India):** `rhythmsanghi06@pingpay` (`RHYTHM SANGHI` — QR code available via **Support Framely** in-app or [`public/upi-qr.png`](./public/upi-qr.png))
 
 ---
 
-## License & Brand Attribution
+## License & Attribution
 
-- Application source code and custom Framely B03-R3.1 SVG brand geometry are released under the [MIT License](./LICENSE).
+- Application source code and custom Framely B03-R3.1 SVG brand geometry are licensed under the [MIT License](./LICENSE).
 - Outlined lowercase `framely` wordmark paths are derived from [Inter Medium](https://rsms.me/inter/) (SIL Open Font License 1.1).

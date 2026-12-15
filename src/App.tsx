@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { usePresetsStore } from './store/usePresetsStore';
 import { useProjectStore } from './store/useProjectStore';
 import { ToastContainer } from './components/common/ToastContainer';
@@ -93,7 +93,15 @@ function StudioFallback() {
   );
 }
 
+const isKnownAppPath = (pathname: string) =>
+  pathname === '/' || pathname === '/index.html';
+
 export function App() {
+  const [unknownPath, setUnknownPath] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return isKnownAppPath(window.location.pathname) ? null : window.location.pathname;
+  });
+
   const isDevDesignSystem =
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
@@ -107,6 +115,19 @@ export function App() {
   const isCommandPaletteOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const isThumbnailModalOpen = useProjectStore((s) => s.isThumbnailModalOpen);
   useKeyboardShortcuts();
+
+  useEffect(() => {
+    if (!unknownPath) return;
+    document.title = 'Page not found — Framely';
+    const meta = document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex';
+    document.head.appendChild(meta);
+    return () => {
+      meta.remove();
+      document.title = 'Framely — Free Browser Screen Recorder & Video Editor';
+    };
+  }, [unknownPath]);
 
   useEffect(() => {
     const applyHashPreset = async () => {
@@ -151,6 +172,42 @@ export function App() {
       <Suspense fallback={<StudioFallback />}>
         <DesignSystemPage />
       </Suspense>
+    );
+  }
+
+  if (unknownPath) {
+    return (
+      <main className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-6 py-16">
+        <div className="max-w-md w-full space-y-5 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-7">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[var(--text-accent)]">404 &middot; Route not found</p>
+            <h1 className="text-2xl font-medium tracking-tight">This page does not exist.</h1>
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              The path <code className="text-[var(--text-primary)]">{unknownPath}</code> is not part of
+              Framely. Return to the recorder and editor, or open the documentation.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                window.history.replaceState(null, '', '/');
+                setUnknownPath(null);
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--action-primary)] px-4 text-sm font-medium text-white hover:bg-[var(--action-primary-hover)]"
+            >
+              Go to Framely
+            </a>
+            <a
+              href="/docs/"
+              className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              Documentation
+            </a>
+          </div>
+        </div>
+      </main>
     );
   }
 
