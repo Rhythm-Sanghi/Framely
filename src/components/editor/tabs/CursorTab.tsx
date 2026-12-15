@@ -19,7 +19,7 @@ import {
   type SyntheticCursorTheme,
   type TelemetryTrack,
 } from '../../../types/telemetry';
-import { Button, IconButton, InspectorSection } from '../../ui';
+import { Button, EmptyState, IconButton, InspectorSection } from '../../ui';
 import { AdvancedSection, SliderField, ToggleField } from '../InspectorControls';
 
 export function CursorTab() {
@@ -89,6 +89,18 @@ export function CursorTab() {
   const cal = cursorConfig.calibration ?? DEFAULT_CURSOR_CALIBRATION;
   const isCalTuned =
     cal.offsetX !== 0 || cal.offsetY !== 0 || cal.scaleX !== 1 || cal.scaleY !== 1;
+
+  if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -192,7 +204,19 @@ export function CursorTab() {
                   ] as [SyntheticCursorTheme, string][]
                 ).map(([theme, label]) => {
                   const active = cursorConfig.theme === theme;
-                  return (
+                  if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
+
+  return (
                     <button
                       key={theme}
                       type="button"
@@ -265,7 +289,19 @@ export function CursorTab() {
                     ] as const
                   ).map(([styleId, label]) => {
                     const active = (cursorConfig.clickSoundStyle ?? 'macos-trackpad') === styleId;
-                    return (
+                    if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
+
+  return (
                       <button
                         key={styleId}
                         type="button"
@@ -369,7 +405,19 @@ export function CursorTab() {
           <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Keystroke HUD position">
             {(['bottom-left', 'bottom-center', 'bottom-right'] as const).map((pos) => {
               const active = keyHudConfig.position === pos;
-              return (
+              if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
+
+  return (
                 <button
                   key={pos}
                   type="button"

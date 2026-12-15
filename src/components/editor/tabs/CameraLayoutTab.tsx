@@ -231,8 +231,16 @@ export function CameraLayoutTab() {
         {!project.media.webcamBlobId ? (
           <EmptyState
             icon={<Camera className="w-4 h-4" strokeWidth={1.75} />}
-            title="No Camera Track"
-            description="Record with Webcam enabled to style Picture-in-Picture, Presenter, and Split layouts."
+            title={
+              project.media.captureSource === 'camera'
+                ? 'Camera is Primary Canvas Track'
+                : 'No Camera Track'
+            }
+            description={
+              project.media.captureSource === 'camera'
+                ? 'Your camera-only recording is edited as the main stage layer. Adjust framing in Style & Frame or apply Layout keyframes.'
+                : 'Record with Webcam enabled to style Picture-in-Picture, Presenter, and Split layouts.'
+            }
           />
         ) : (
           <div className="space-y-3">

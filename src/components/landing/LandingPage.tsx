@@ -31,6 +31,7 @@ import {
 } from '../../db/database';
 import { subscribeDataSync } from '../../db/recordingSessionLocks';
 import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
+import { getBrowserCapabilities } from '../../engine/capture/capabilities';
 import { importVideoFile } from '../../engine/capture/mediaImport';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
 import { exportFramelyArchive, importFramelyArchive } from '../../engine/storage/projectArchive';
@@ -134,12 +135,10 @@ export function LandingPage() {
     if (!isMobileViewport) setMobileMenuOpen(false);
   }, [isMobileViewport]);
 
-  const supportsDisplayCapture =
-    typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
-  const supportsWebCodecs =
-    typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
-  const supportsMediaRecorder = typeof MediaRecorder !== 'undefined';
+  const capabilities = getBrowserCapabilities();
+  const supportsDisplayCapture = capabilities.canRecordScreen;
+  const supportsWebCodecs = capabilities.canExportWebCodecs;
+  const supportsMediaRecorder = capabilities.canExportWebM;
 
   const refreshProjectsAndStorage = async () => {
     const revision = ++projectRefresh.current;
@@ -580,13 +579,33 @@ export function LandingPage() {
               </p>
               <div data-testid={isMobileShowcase ? 'mobile-showcase-cta' : undefined} className="mt-4 sm:mt-7 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {supportsDisplayCapture && (
+                  {supportsDisplayCapture ? (
                     <Button variant="primary" size="lg" className="min-h-11" onClick={handleStartRecording}>
                       Start recording
                     </Button>
-                  )}
+                  ) : capabilities.canRecordCamera ? (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      data-testid="mobile-record-camera-btn"
+                      className="min-h-11"
+                      onClick={handleStartRecording}
+                    >
+                      Record camera
+                    </Button>
+                  ) : capabilities.canRecordMicrophone ? (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      data-testid="mobile-record-audio-btn"
+                      className="min-h-11"
+                      onClick={handleStartRecording}
+                    >
+                      Record voice
+                    </Button>
+                  ) : null}
                   <Button
-                    variant={supportsDisplayCapture ? 'secondary' : 'primary'}
+                    variant={supportsDisplayCapture || capabilities.canRecordAny ? 'secondary' : 'primary'}
                     size="lg"
                     className="min-h-11"
                     loading={isGeneratingDemo}
@@ -614,7 +633,9 @@ export function LandingPage() {
                 <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
                   {supportsDisplayCapture
                     ? 'Free, ad-free, and open source.'
-                    : 'Try the demo or import a clip here. Capture is available in supported desktop browsers.'}
+                    : capabilities.canRecordCamera
+                    ? 'Record your camera directly here, or record your screen with your device’s built-in screen recorder and import the video into Framely.'
+                    : 'Try the demo or import a clip here. Browser capture is unavailable in this environment.'}
                 </p>
               </div>
               <input

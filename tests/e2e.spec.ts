@@ -1358,7 +1358,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       const pDenied = await deniedCtx.newPage();
       await pDenied.goto(baseURL!);
       await pDenied.getByRole('button', { name: /Start Recording/i }).click();
-      await expect(pDenied.getByText(/Permission denied|camera.*denied|mic.*denied/i)).toBeVisible({
+      await expect(pDenied.getByText(/Permission denied|camera.*denied|mic.*denied/i).first()).toBeVisible({
         timeout: 10_000,
       });
       await deniedCtx.close();
@@ -2084,11 +2084,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(noCapPage.getByText(/Limited Browser Media Support Detected/i)).toBeVisible();
     await expect(noCapPage.getByTestId('mobile-showcase-cta')).toHaveCount(0);
 
-    // 1b. Mobile viewport without getDisplayMedia hides Start recording and shows mobile copy
+    // 1b. Mobile viewport without getDisplayMedia hides Start recording and offers genuine camera recording + screen-recorder import copy
     await noCapPage.setViewportSize({ width: 390, height: 844 });
     await expect(noCapPage.getByTestId('mobile-showcase-cta')).toBeVisible();
     await expect(noCapPage.getByTestId('mobile-showcase-cta').getByRole('button', { name: /Start recording/i })).toHaveCount(0);
-    await expect(noCapPage.getByText(/Try the demo or import a clip here/i)).toBeVisible();
+    await expect(noCapPage.getByTestId('mobile-record-camera-btn')).toBeVisible();
+    await expect(noCapPage.getByText(/Record your camera directly here|built-in screen recorder and import/i)).toBeVisible();
     await noCapPage.getByTestId('mobile-copy-link-btn').click();
     await noCapCtx.close();
 

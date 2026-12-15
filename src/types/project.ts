@@ -339,6 +339,7 @@ export interface SilenceRegion {
 export interface MediaMetadata {
   screenBlobId: string;
   webcamBlobId?: string;
+  captureSource?: 'screen' | 'camera' | 'import';
   width: number;
   height: number;
   durationMs: number;

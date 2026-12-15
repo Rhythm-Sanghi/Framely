@@ -85,25 +85,63 @@ function patchEbmlDuration(bytes: Uint8Array, durationMs: number): Uint8Array | 
 }
 
 /**
- * Probes an HTMLVideoElement for accurate width, height, durationMs, and audio presence.
+ * Probes an HTMLVideoElement for accurate width, height, durationMs, video-frame decodability, and audio presence.
  */
 export async function probeVideoMetadata(blob: Blob): Promise<{
   width: number;
   height: number;
   durationMs: number;
   hasAudio: boolean;
+  hasVideoTrack: boolean;
 }> {
   const url = URL.createObjectURL(blob);
   const video = document.createElement('video');
-  video.preload = 'metadata';
+  video.preload = 'auto';
   video.muted = true;
   video.playsInline = true;
   video.src = url;
 
   try {
     await new Promise<void>((resolve, reject) => {
-      video.onloadedmetadata = () => resolve();
-      video.onerror = () => reject(new Error('Unable to read video metadata.'));
+      let settled = false;
+      const done = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        video.removeEventListener('loadeddata', onReady);
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onError);
+        if (err) reject(err);
+        else resolve();
+      };
+      const onReady = () => done();
+      const onMeta = () => {
+        // Resolve fast once video dimensions are known; only wait briefly for a first frame if dimensions are still 0
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+          done();
+          return;
+        }
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          done();
+          return;
+        }
+        setTimeout(() => {
+          if (!settled && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+            done();
+          }
+        }, 500);
+      };
+      const onError = () => done(new Error('Unable to decode video stream or metadata.'));
+      const timer = setTimeout(() => {
+        if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+          done();
+        } else {
+          done(new Error('Timed out reading video metadata.'));
+        }
+      }, 6000);
+      video.addEventListener('loadeddata', onReady);
+      video.addEventListener('loadedmetadata', onMeta);
+      video.addEventListener('error', onError);
     });
 
     let durationSec = video.duration;
@@ -122,8 +160,11 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       video.currentTime = 0;
     }
 
-    const width = video.videoWidth || 1920;
-    const height = video.videoHeight || 1080;
+    const rawWidth = video.videoWidth;
+    const rawHeight = video.videoHeight;
+    const hasVideoTrack = rawWidth > 0 && rawHeight > 0;
+    const width = rawWidth || 1920;
+    const height = rawHeight || 1080;
 
     // Detect audio presence via browser-specific properties or AudioContext fallback
     const vidAny = video as unknown as {
@@ -137,7 +178,7 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       (typeof vidAny.webkitAudioDecodedByteCount === 'number' &&
         vidAny.webkitAudioDecodedByteCount > 0);
 
-    if (!hasAudio) {
+    if (!hasAudio && typeof AudioContext !== 'undefined') {
       try {
         const sampleSlice = await blob.slice(0, Math.min(blob.size, 8 * 1024 * 1024)).arrayBuffer();
         const audioCtx = new AudioContext();
@@ -147,7 +188,7 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
         } catch {
           hasAudio = false;
         } finally {
-          await audioCtx.close();
+          await audioCtx.close().catch(() => {});
         }
       } catch {
         hasAudio = false;
@@ -159,6 +200,7 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       height,
       durationMs: Math.round(durationSec * 1000),
       hasAudio,
+      hasVideoTrack,
     };
   } finally {
     video.removeAttribute('src');
