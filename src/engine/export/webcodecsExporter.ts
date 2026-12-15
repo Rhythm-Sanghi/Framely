@@ -40,11 +40,60 @@ export interface ExportResult {
 }
 
 const activeOpfsTempNames = new Set<string>();
+const opfsLockReleasers = new Map<string, () => void>();
 const STALE_OPFS_TEMP_MAX_AGE_MS = 30 * 60 * 1000;
+
+function acquireOpfsCrossTabLock(tempName: string): void {
+  if (opfsLockReleasers.has(tempName)) return;
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks || typeof locks.request !== 'function') return;
+  let released = false;
+  let releaseFn: (() => void) | null = null;
+  const release = () => {
+    released = true;
+    releaseFn?.();
+    releaseFn = null;
+  };
+  opfsLockReleasers.set(tempName, release);
+  void locks
+    .request(`framely_opfs_${tempName}`, { mode: 'exclusive' }, () => {
+      if (released) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        releaseFn = resolve;
+      });
+    })
+    .catch(() => {});
+}
+
+function releaseOpfsTempLock(tempName: string): void {
+  activeOpfsTempNames.delete(tempName);
+  const rel = opfsLockReleasers.get(tempName);
+  if (rel) {
+    opfsLockReleasers.delete(tempName);
+    rel();
+  }
+}
+
+async function isOpfsFileLockedCrossTab(tempName: string): Promise<boolean> {
+  if (activeOpfsTempNames.has(tempName)) return true;
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks || typeof locks.request !== 'function') return false;
+  try {
+    const acquired = await locks.request(
+      `framely_opfs_${tempName}`,
+      { mode: 'exclusive', ifAvailable: true },
+      (lock) => Boolean(lock)
+    );
+    return !acquired;
+  } catch {
+    return false;
+  }
+}
 
 export async function pruneStaleOpfsTempFiles(
   opfsRoot: FileSystemDirectoryHandle,
-  maxAgeMs = STALE_OPFS_TEMP_MAX_AGE_MS
+  maxAgeMs = STALE_OPFS_TEMP_MAX_AGE_MS,
+  isLocked: (name: string) => Promise<boolean> = isOpfsFileLockedCrossTab
 ): Promise<void> {
   const entriesFn = (
     opfsRoot as unknown as {
@@ -60,6 +109,7 @@ export async function pruneStaleOpfsTempFiles(
       if (!match) continue;
       const createdAt = Number(match[1]);
       if (Number.isFinite(createdAt) && now - createdAt >= maxAgeMs) {
+        if (await isLocked(name)) continue;
         await opfsRoot.removeEntry(name).catch(() => {});
       }
     }
@@ -81,7 +131,7 @@ export async function createDeferredOpfsBlobResult(
   const opfsBlob =
     file.type === 'video/mp4' ? file : file.slice(0, file.size, 'video/mp4');
   const cleanup = async () => {
-    activeOpfsTempNames.delete(tempName);
+    releaseOpfsTempLock(tempName);
     await opfsRoot.removeEntry(tempName).catch(() => {});
   };
   return { blob: opfsBlob, cleanup };
@@ -363,6 +413,7 @@ export async function exportWithWebCodecs(
 
     let opfsWriteChain: Promise<void> = Promise.resolve();
     let opfsWriteError: Error | null = null;
+    let opfsBytesWritten = false;
 
     if (!directWritable && wantStreaming && typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
       try {
@@ -370,11 +421,12 @@ export async function exportWithWebCodecs(
         await pruneStaleOpfsTempFiles(opfsRoot);
         opfsTempName = `framely_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`;
         activeOpfsTempNames.add(opfsTempName);
+        acquireOpfsCrossTabLock(opfsTempName);
         const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
         opfsWritable = await handle.createWritable();
       } catch {
         if (opfsTempName) {
-          activeOpfsTempNames.delete(opfsTempName);
+          releaseOpfsTempLock(opfsTempName);
         }
         opfsTempName = null;
         opfsRoot = null;
@@ -401,6 +453,7 @@ export async function exportWithWebCodecs(
             chunked: true,
             chunkSize: 4 * 1024 * 1024,
             onData: (data, position) => {
+              opfsBytesWritten = true;
               const copy = new Uint8Array(data);
               opfsWriteChain = opfsWriteChain
                 .then(async () => {
@@ -647,14 +700,33 @@ export async function exportWithWebCodecs(
     };
 
     type ActiveMuxer = Muxer<ArrayBufferTarget | FileSystemWritableFileStreamTarget | StreamTarget>;
-    let muxer: ActiveMuxer;
+    let preferHardwareSupported = false;
     try {
-      muxer = (await runAttempt('prefer-hardware')) as ActiveMuxer;
-    } catch (hwErr) {
-      if (hwErr instanceof DOMException && hwErr.name === 'AbortError') throw hwErr;
-      if (directWritable || opfsWritable) throw hwErr; // Don't retry onto already-written stream
-      console.warn('Hardware WebCodecs attempt failed, retrying software encoder:', hwErr);
+      const hwCheck = await VideoEncoder.isConfigSupported({
+        codec,
+        width,
+        height,
+        bitrate,
+        framerate: fps,
+        hardwareAcceleration: 'prefer-hardware',
+      });
+      preferHardwareSupported = Boolean(hwCheck.supported);
+    } catch {
+      preferHardwareSupported = false;
+    }
+
+    let muxer: ActiveMuxer;
+    if (!preferHardwareSupported) {
       muxer = (await runAttempt('prefer-software')) as ActiveMuxer;
+    } else {
+      try {
+        muxer = (await runAttempt('prefer-hardware')) as ActiveMuxer;
+      } catch (hwErr) {
+        if (hwErr instanceof DOMException && hwErr.name === 'AbortError') throw hwErr;
+        if (directWritable || (opfsWritable && opfsBytesWritten)) throw hwErr; // Don't retry onto already-written stream
+        console.warn('Hardware WebCodecs attempt failed, retrying software encoder:', hwErr);
+        muxer = (await runAttempt('prefer-software')) as ActiveMuxer;
+      }
     }
     mixedAudio = null;
 
@@ -729,7 +801,7 @@ export async function exportWithWebCodecs(
       await opfsWritable.abort().catch(() => {});
     }
     if (opfsRoot && opfsTempName) {
-      activeOpfsTempNames.delete(opfsTempName);
+      releaseOpfsTempLock(opfsTempName);
       await opfsRoot.removeEntry(opfsTempName).catch(() => {});
     }
     if (usedSegmentation) {

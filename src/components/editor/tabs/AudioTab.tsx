@@ -28,7 +28,6 @@ import {
 
 export function AudioTab() {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
 
   const updateAudioConfig = useProjectStore((s) => s.updateAudioConfig);
   const updateMusicTrack = useProjectStore((s) => s.updateMusicTrack);
@@ -70,7 +69,7 @@ export function AudioTab() {
       setIsRecordingVo(false);
       addVoiceoverClip({
         blobId: saved.blobId,
-        startTimeMs: Math.round(currentTimeMs),
+        startTimeMs: Math.round(useProjectStore.getState().currentTimeMs),
         durationMs: saved.durationMs,
         volume: 1.0,
       });
@@ -308,11 +307,12 @@ export function AudioTab() {
             <button
               key={kind}
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const nowMs = useProjectStore.getState().currentTimeMs;
                 addTitleCard({
                   kind,
-                  startTimeMs: Math.round(currentTimeMs),
-                  endTimeMs: Math.round(currentTimeMs + 2200),
+                  startTimeMs: Math.round(nowMs),
+                  endTimeMs: Math.round(nowMs + 2200),
                   headline:
                     kind === 'intro'
                       ? project.title
@@ -322,8 +322,8 @@ export function AudioTab() {
                   subheadline:
                     kind === 'outro' ? 'Built with Framely' : 'Product Walkthrough',
                   accentColor: '#596FC9',
-                })
-              }
+                });
+              }}
               className="h-7 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium capitalize text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer transition-colors"
             >
               <Type className="w-3 h-3 text-[var(--text-accent)]" strokeWidth={1.75} />

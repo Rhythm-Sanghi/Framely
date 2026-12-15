@@ -47,7 +47,6 @@ const BORDER_SWATCHES = ['rgba(255,255,255,0.24)', '#FFFFFF', '#596FC9', '#14151
 
 export function CameraLayoutTab() {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const selectedLayoutId = useProjectStore((s) => s.selectedLayoutId);
 
   const updateWebcamConfig = useProjectStore((s) => s.updateWebcamConfig);
@@ -491,14 +490,15 @@ export function CameraLayoutTab() {
             <button
               key={m.id}
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const nowMs = useProjectStore.getState().currentTimeMs;
                 addLayoutSegment({
-                  startTimeMs: currentTimeMs,
-                  endTimeMs: currentTimeMs + 3000,
+                  startTimeMs: nowMs,
+                  endTimeMs: nowMs + 3000,
                   layout: m.id,
                   origin: 'user',
-                })
-              }
+                });
+              }}
               className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
             >
               <Plus className="w-3 h-3 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />

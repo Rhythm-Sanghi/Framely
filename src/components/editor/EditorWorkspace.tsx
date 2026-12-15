@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
+import { clearLookThumbnailCache } from '../../engine/compositor/lookThumbnailRenderer';
 import { disposeClickAudioContext } from '../../engine/audio/clickSoundSynthesizer';
-import { exportFramelyArchive } from '../../engine/storage/projectArchive';
 import { disposeTiltGL } from '../../engine/compositor/deviceFrameRenderer';
 import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
 import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
@@ -249,6 +249,7 @@ export function EditorWorkspace({
       disposeTiltGL();
       disposeClickAudioContext();
       clearFilmstripCache();
+      clearLookThumbnailCache();
     };
   }, []);
 
@@ -270,6 +271,7 @@ export function EditorWorkspace({
   const handleSaveArchive = async () => {
     setIsArchiving(true);
     try {
+      const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
       const { blob, filename } = await exportFramelyArchive(project);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

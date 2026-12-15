@@ -210,9 +210,11 @@ function applyMicroFadeInPlace(
 
 /**
  * Deterministic pure-TS WSOLA (Waveform Similarity Overlap-Add) pitch-preserving
- * time-stretcher using a 25ms Hann window (50% COLA overlap) at 48kHz stereo.
+ * time-stretcher writing directly into preallocated target subarrays (zero extra clip buffers).
  */
-function stretchStereoClipWSOLA(
+function stretchStereoClipWSOLAInto(
+  outL: Float32Array,
+  outR: Float32Array,
   srcL: Float32Array,
   srcR: Float32Array,
   srcStartSample: number,
@@ -220,10 +222,8 @@ function stretchStereoClipWSOLA(
   outSamples: number,
   speed: number,
   sampleRate: number
-): { left: Float32Array; right: Float32Array } {
-  const outL = new Float32Array(outSamples);
-  const outR = new Float32Array(outSamples);
-  if (outSamples <= 0) return { left: outL, right: outR };
+): void {
+  if (outSamples <= 0) return;
 
   // Unity speed fast path
   if (Math.abs(speed - 1) < 0.01) {
@@ -231,7 +231,7 @@ function stretchStereoClipWSOLA(
     const copyLen = Math.min(outSamples, Math.max(0, srcL.length - startInt));
     outL.set(srcL.subarray(startInt, startInt + copyLen), 0);
     outR.set(srcR.subarray(startInt, startInt + copyLen), 0);
-    return { left: outL, right: outR };
+    return;
   }
 
   // 25ms COLA Hann window (1200 samples @ 48kHz, Hs = 600 = W/2)
@@ -246,7 +246,7 @@ function stretchStereoClipWSOLA(
 
   // Guard micro-clips (< ~60ms or smaller than 2 Hann windows) against NaN/attenuation
   if (srcSpan < winSize * 2 || outSamples < winSize * 2) {
-    if (srcL.length === 0 || srcSpan === 0) return { left: outL, right: outR };
+    if (srcL.length === 0 || srcSpan === 0) return;
     const maxOffset = Math.max(0, srcSpan - 1);
     const denomOut = Math.max(1, outSamples - 1);
     for (let i = 0; i < outSamples; i++) {
@@ -259,7 +259,7 @@ function stretchStereoClipWSOLA(
       outL[i] = Number.isFinite(l) ? l : 0;
       outR[i] = Number.isFinite(r) ? r : 0;
     }
-    return { left: outL, right: outR };
+    return;
   }
 
   const hann = new Float32Array(winSize);
@@ -340,8 +340,6 @@ function stretchStereoClipWSOLA(
 
     prevNaturalNext = bestStart + halfWin;
   }
-
-  return { left: outL, right: outR };
 }
 
 /**
@@ -412,6 +410,10 @@ export async function renderDeterministicExportAudio(
       }
 
       const blobId = clip.sourceBlobId ?? project.media.screenBlobId;
+      if (blobId === project.media.screenBlobId && !project.media.hasAudio) {
+        outOffset += clipOutSamples;
+        continue;
+      }
       const buf = await loadClipAudio(blobId);
 
       if (buf) {
@@ -421,7 +423,11 @@ export async function renderDeterministicExportAudio(
         const startSample = (clip.sourceStartMs / 1000) * targetRate;
         const endSample = (clip.sourceEndMs / 1000) * targetRate;
 
-        const stretched = stretchStereoClipWSOLA(
+        const targetL = speechLeft.subarray(outOffset, outOffset + clipOutSamples);
+        const targetR = speechRight.subarray(outOffset, outOffset + clipOutSamples);
+        stretchStereoClipWSOLAInto(
+          targetL,
+          targetR,
           srcL,
           srcR,
           startSample,
@@ -436,12 +442,7 @@ export async function renderDeterministicExportAudio(
           (prevClip && prevClip.speed !== clip.speed) ||
           (nextClip && nextClip.speed !== clip.speed);
         const transitionFade = speedTransition ? Math.round(0.015 * targetRate) : fadeSamples;
-        applyMicroFadeInPlace(stretched.left, stretched.right, 0, clipOutSamples, transitionFade);
-
-        for (let i = 0; i < clipOutSamples; i++) {
-          speechLeft[outOffset + i] += stretched.left[i];
-          speechRight[outOffset + i] += stretched.right[i];
-        }
+        applyMicroFadeInPlace(speechLeft, speechRight, outOffset, clipOutSamples, transitionFade);
       }
       outOffset += clipOutSamples;
     }
@@ -504,17 +505,33 @@ export async function renderDeterministicExportAudio(
       }
     }
 
-    const speechCtx = new OfflineAudioContext(2, totalSamples, targetRate);
-    const speechBuf = speechCtx.createBuffer(2, totalSamples, targetRate);
-    speechBuf.copyToChannel(speechLeft, 0);
-    speechBuf.copyToChannel(speechRight, 1);
-    const src = speechCtx.createBufferSource();
-    src.buffer = speechBuf;
-    buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
-    src.start(0);
-    const processedSpeech = await speechCtx.startRendering();
-    speechLeft.set(processedSpeech.getChannelData(0));
-    speechRight.set(processedSpeech.getChannelData(1));
+    const needsOfflineDsp =
+      project.audioConfig.voiceEnhance ||
+      project.audioConfig.noiseReduction ||
+      project.audioConfig.autoLevel;
+
+    if (needsOfflineDsp) {
+      const speechCtx = new OfflineAudioContext(2, totalSamples, targetRate);
+      const speechBuf = speechCtx.createBuffer(2, totalSamples, targetRate);
+      speechBuf.copyToChannel(speechLeft, 0);
+      speechBuf.copyToChannel(speechRight, 1);
+      const src = speechCtx.createBufferSource();
+      src.buffer = speechBuf;
+      buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
+      src.start(0);
+      const processedSpeech = await speechCtx.startRendering();
+      speechLeft.set(processedSpeech.getChannelData(0));
+      speechRight.set(processedSpeech.getChannelData(1));
+    } else if (project.audioConfig.muted) {
+      speechLeft.fill(0);
+      speechRight.fill(0);
+    } else if (Math.abs(project.audioConfig.volume - 1) > 1e-4) {
+      const gain = Math.max(0, Math.min(2, project.audioConfig.volume));
+      for (let i = 0; i < totalSamples; i++) {
+        speechLeft[i] *= gain;
+        speechRight[i] *= gain;
+      }
+    }
 
     // Normalize toward -14 LUFS approx (~0.2 RMS) if autoLevel is enabled
     if (project.audioConfig.autoLevel) {

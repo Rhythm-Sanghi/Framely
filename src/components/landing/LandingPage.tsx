@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   FolderOpen,
   AlertTriangle,
@@ -30,20 +30,22 @@ import {
   type StorageBreakdownReport,
 } from '../../db/database';
 import { subscribeDataSync } from '../../db/recordingSessionLocks';
-import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
 import { getBrowserCapabilities } from '../../engine/capture/capabilities';
-import { importVideoFile } from '../../engine/capture/mediaImport';
-import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
-import { exportFramelyArchive, importFramelyArchive } from '../../engine/storage/projectArchive';
 import { getNetworkAuditSnapshot, subscribeNetworkAudit } from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { usePresetsStore } from '../../store/usePresetsStore';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
-import { DiagnosticsModal } from '../common/DiagnosticsModal';
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import { HeroProof } from './HeroProof';
-import { ProductInfoModal, type ProductInfoTab } from './ProductInfoModal';
+import type { ProductInfoTab } from './ProductInfoModal';
 import { ProjectLibrary } from './ProjectLibrary';
+
+const DiagnosticsModal = lazy(() =>
+  import('../common/DiagnosticsModal').then((m) => ({ default: m.DiagnosticsModal }))
+);
+const ProductInfoModal = lazy(() =>
+  import('./ProductInfoModal').then((m) => ({ default: m.ProductInfoModal }))
+);
 
 function formatDuration(ms: number): string {
   const totalSec = Math.max(0, Math.round(ms / 1000));
@@ -180,6 +182,7 @@ export function LandingPage() {
     demoRequest.current?.abort();
     setIsRecovering(true);
     try {
+      const { recoverOrphanedRecordingSession } = await import('../../engine/capture/captureEngine');
       const recovered = await recoverOrphanedRecordingSession(sessionId);
       if (recovered) {
         setProject(recovered);
@@ -213,10 +216,16 @@ export function LandingPage() {
       const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
       const isZipSignature = head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b;
       const isFramely = file.name.toLowerCase().endsWith('.framely') || isZipSignature;
-      let project = isFramely
-        ? await importFramelyArchive(file)
-        : await importVideoFile(file);
+      let project: Project;
+      if (isFramely) {
+        const { importFramelyArchive } = await import('../../engine/storage/projectArchive');
+        project = await importFramelyArchive(file);
+      } else {
+        const { importVideoFile } = await import('../../engine/capture/mediaImport');
+        project = await importVideoFile(file);
+      }
       if (!isFramely && stagedSharedPreset) {
+        const { applySharedPresetToProject } = await import('../../engine/presets/presetUrlCodec');
         project = applySharedPresetToProject(project, stagedSharedPreset);
         await saveProject(project);
         setStagedSharedPreset(null);
@@ -250,6 +259,7 @@ export function LandingPage() {
   const handleExportProjectArchive = async (e: React.MouseEvent, project: Project) => {
     e.stopPropagation();
     try {
+      const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
       const { blob, filename } = await exportFramelyArchive(project);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -293,8 +303,10 @@ export function LandingPage() {
     try {
       const response = await fetch(SHOWCASE_ARCHIVE, { signal: request.signal });
       if (!response.ok) throw new Error('The release project could not be downloaded.');
+      const { importFramelyArchive } = await import('../../engine/storage/projectArchive');
       let demo = await importFramelyArchive(await response.blob(), { demo: true, signal: request.signal });
       if (stagedSharedPreset) {
+        const { applySharedPresetToProject } = await import('../../engine/presets/presetUrlCodec');
         demo = applySharedPresetToProject(demo, stagedSharedPreset);
         setStagedSharedPreset(null);
       }
@@ -897,12 +909,20 @@ export function LandingPage() {
         </div>
       </footer>
 
-      <DiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
-      <ProductInfoModal
-        open={infoModalOpen}
-        initialTab={infoModalTab}
-        onClose={() => setInfoModalOpen(false)}
-      />
+      {diagnosticsOpen && (
+        <Suspense fallback={null}>
+          <DiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+        </Suspense>
+      )}
+      {infoModalOpen && (
+        <Suspense fallback={null}>
+          <ProductInfoModal
+            open={infoModalOpen}
+            initialTab={infoModalTab}
+            onClose={() => setInfoModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

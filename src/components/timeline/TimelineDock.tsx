@@ -36,9 +36,41 @@ import type { ClipTransition, PlaybackSpeed } from '../../types/project';
 
 const SPEEDS: PlaybackSpeed[] = [0.5, 1, 1.25, 1.5, 2];
 
+function TimelinePlayhead({ pxPerMs }: { pxPerMs: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const updatePos = (ms: number) => {
+      if (ref.current) {
+        ref.current.style.left = `${ms * pxPerMs}px`;
+      }
+    };
+    updatePos(useProjectStore.getState().currentTimeMs);
+    return useProjectStore.subscribe((state, prev) => {
+      if (state.currentTimeMs !== prev.currentTimeMs) {
+        updatePos(state.currentTimeMs);
+      }
+    });
+  }, [pxPerMs]);
+
+  return (
+    <div
+      ref={ref}
+      data-testid="timeline-playhead"
+      style={{ left: '0px' }}
+      className="absolute top-0 bottom-0 pointer-events-none z-20"
+    >
+      <div
+        className="w-3 h-3.5 -ml-[5.25px] bg-[var(--playhead-color)] shadow-[0_1px_6px_rgba(89,111,201,0.55)]"
+        style={{ clipPath: 'polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%)' }}
+      />
+      <div className="w-[1.5px] -ml-[0.25px] h-[calc(100%-14px)] bg-[var(--playhead-color)]" />
+    </div>
+  );
+}
+
 export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'overlays') => void }) {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedLayoutId = useProjectStore((s) => s.selectedLayoutId);
@@ -185,9 +217,14 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     };
   }, [project?.id, clipBlobKey, project?.media.durationMs]);
 
-  // Decode audio once per media blob and immediately release full 48kHz stereo buffer
+  // Decode audio once per media blob and immediately release full 48kHz stereo buffer; skip silent video tracks
   useEffect(() => {
     if (!project) return;
+    if (!project.media.hasAudio) {
+      audioSummaryRef.current = null;
+      setWaveformPeaks([]);
+      return;
+    }
     let cancelled = false;
 
     void loadMediaBlob(project.media.screenBlobId).then(async (rec) => {
@@ -203,7 +240,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
       cancelled = true;
       audioSummaryRef.current = null;
     };
-  }, [project?.id, project?.media.screenBlobId]);
+  }, [project?.id, project?.media.screenBlobId, project?.media.hasAudio]);
 
   // Recompute waveform peaks whenever clips change
   useEffect(() => {
@@ -323,7 +360,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const handleScrollToPlayhead = () => {
     const el = tracksScrollRef.current;
     if (!el) return;
-    const playheadX = currentTimeMs * pxPerMs;
+    const playheadX = useProjectStore.getState().currentTimeMs * pxPerMs;
     const targetLeft = Math.max(0, playheadX - el.clientWidth * 0.45);
     el.scrollTo({ left: targetLeft, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
@@ -349,7 +386,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     if (altPressed) return { snappedMs: candidateMs, guideMs: null };
     const thresholdMs = Math.max(60, 10 / pxPerMs);
     const targets: number[] = [0, totalDurationMs];
-    if (includePlayhead) targets.push(currentTimeMs);
+    if (includePlayhead) targets.push(useProjectStore.getState().currentTimeMs);
     for (let i = 0; i < project.clips.length; i++) {
       const b = getClipTimelineBounds(project.clips, i);
       targets.push(b.startMs, b.endMs);
@@ -546,13 +583,15 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const selectZoom = (zoom: (typeof project.zoomSegments)[number], showFraming: boolean) => {
     setSelectedZoomId(zoom.id);
     setActiveInspectorTab('zoom');
-    if (showFraming && (currentTimeMs <= zoom.startTimeMs || currentTimeMs >= zoom.endTimeMs)) {
+    const playheadMs = useProjectStore.getState().currentTimeMs;
+    if (showFraming && (playheadMs <= zoom.startTimeMs || playheadMs >= zoom.endTimeMs)) {
       setCurrentTimeMs(zoom.startTimeMs + Math.min(350, (zoom.endTimeMs - zoom.startTimeMs) / 2));
     }
   };
 
   const revealRange = (startMs: number, endMs: number) => {
-    if (currentTimeMs < startMs || currentTimeMs >= endMs) {
+    const playheadMs = useProjectStore.getState().currentTimeMs;
+    if (playheadMs < startMs || playheadMs >= endMs) {
       setCurrentTimeMs(startMs + Math.min(200, (endMs - startMs) / 2));
     }
   };
@@ -648,9 +687,10 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   }
 
   const addZoomAtPlayhead = () => {
+    const nowMs = useProjectStore.getState().currentTimeMs;
     addZoomSegment({
-      startTimeMs: currentTimeMs,
-      endTimeMs: currentTimeMs + 2200,
+      startTimeMs: nowMs,
+      endTimeMs: nowMs + 2200,
       scale: 1.8,
       targetX: 0.5,
       targetY: 0.5,
@@ -660,7 +700,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   const insertFreezeAtPlayhead = () => {
-    insertFreezeFrameAt(currentTimeMs, 2000);
+    insertFreezeFrameAt(useProjectStore.getState().currentTimeMs, 2000);
     addToast('Inserted 2s Freeze Frame at playhead', 'success');
   };
 
@@ -694,7 +734,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     moreItems.push({ id: 'freeze', label: 'Freeze frame', shortcut: 'F', onSelect: insertFreezeAtPlayhead });
   }
   if (!showChapterBtn) {
-    moreItems.push({ id: 'chapter', label: 'Add chapter marker', shortcut: 'M', onSelect: () => addChapter(currentTimeMs) });
+    moreItems.push({ id: 'chapter', label: 'Add chapter marker', shortcut: 'M', onSelect: () => addChapter(useProjectStore.getState().currentTimeMs) });
   }
   if (!showAddZoomBtn) {
     moreItems.push({ id: 'add-zoom', label: 'Add zoom keyframe', shortcut: 'Z', onSelect: addZoomAtPlayhead });
@@ -756,7 +796,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
         <div className="flex items-center gap-1 sm:gap-2 min-w-0">
           <div role="group" aria-label="Cut and mark" className="flex items-center gap-0.5 shrink-0">
             <ToolbarButton
-              onClick={() => splitClipAt(currentTimeMs)}
+              onClick={() => splitClipAt(useProjectStore.getState().currentTimeMs)}
               icon={<Scissors className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />}
               shortcut={toolbarW >= 740 ? 'S' : undefined}
               aria-label="Split"
@@ -780,7 +820,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
             {showChapterBtn && (
               <ToolbarButton
-                onClick={() => addChapter(currentTimeMs)}
+                onClick={() => addChapter(useProjectStore.getState().currentTimeMs)}
                 icon={<Flag className="w-3.5 h-3.5 text-[var(--status-success-text)]" strokeWidth={1.75} />}
                 shortcut={toolbarW >= 820 ? 'M' : undefined}
                 aria-label="Chapter"
@@ -1457,17 +1497,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             )}
 
             {/* Signature Framely Playhead (Cap in Time Ruler, subtle needle through tracks) */}
-            <div
-              data-testid="timeline-playhead"
-              style={{ left: `${currentTimeMs * pxPerMs}px` }}
-              className="absolute top-0 bottom-0 pointer-events-none z-20"
-            >
-              <div
-                className="w-3 h-3.5 -ml-[5.25px] bg-[var(--playhead-color)] shadow-[0_1px_6px_rgba(89,111,201,0.55)]"
-                style={{ clipPath: 'polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%)' }}
-              />
-              <div className="w-[1.5px] -ml-[0.25px] h-[calc(100%-14px)] bg-[var(--playhead-color)]" />
-            </div>
+            <TimelinePlayhead pxPerMs={pxPerMs} />
           </div>
         </div>
       </div>

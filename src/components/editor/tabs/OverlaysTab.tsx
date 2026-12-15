@@ -48,7 +48,6 @@ const OVERLAY_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#596FC9', '#ffffff'];
 
 export function OverlaysTab() {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
 
   const addAnnotation = useProjectStore((s) => s.addAnnotation);
@@ -75,10 +74,11 @@ export function OverlaysTab() {
 
   const handleAdd = (type: AnnotationType) => {
     const isSquare = type === 'loupe';
+    const nowMs = useProjectStore.getState().currentTimeMs;
     addAnnotation({
       type,
-      startTimeMs: currentTimeMs,
-      endTimeMs: currentTimeMs + 3500,
+      startTimeMs: nowMs,
+      endTimeMs: nowMs + 3500,
       x: 0.35,
       y: 0.35,
       width: isSquare ? 0.22 : 0.26,
@@ -108,7 +108,8 @@ export function OverlaysTab() {
           video.onerror = () => reject(new Error('Failed to load frame'));
         });
 
-        const mapping = mapTimelineToSource(project.clips, currentTimeMs);
+        const nowMs = useProjectStore.getState().currentTimeMs;
+        const mapping = mapTimelineToSource(project.clips, nowMs);
         if (mapping) {
           video.currentTime = mapping.sourceTimeMs / 1000;
           await new Promise<void>((r) => {
@@ -117,7 +118,7 @@ export function OverlaysTab() {
           });
         }
 
-        const proposals = await scanFrameForSensitiveText(video, currentTimeMs);
+        const proposals = await scanFrameForSensitiveText(video, nowMs);
         if (proposals.length === 0) {
           addToast('No emails, API keys, or tokens detected in this frame.', 'info');
         } else {
@@ -432,7 +433,7 @@ export function OverlaysTab() {
                 variant="subtle"
                 size="sm"
                 iconLeft={<Plus className="w-3 h-3" strokeWidth={1.75} />}
-                onClick={() => addChapter(currentTimeMs)}
+                onClick={() => addChapter(useProjectStore.getState().currentTimeMs)}
                 title="Mark Chapter (M)"
               >
                 Add (M)

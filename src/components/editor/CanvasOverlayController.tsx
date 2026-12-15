@@ -27,7 +27,7 @@ export function CanvasOverlayController({
   isPlaying: boolean;
 }) {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
+  const currentTimeMs = useProjectStore((s) => (isPlaying ? 0 : s.currentTimeMs));
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
   const setSelectedAnnotationId = useProjectStore((s) => s.setSelectedAnnotationId);
   const setSelectedCanvasItem = useProjectStore((s) => s.setSelectedCanvasItem);

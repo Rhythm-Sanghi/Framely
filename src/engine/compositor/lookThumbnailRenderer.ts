@@ -46,6 +46,11 @@ export function captureLookThumbnailSource(
   }
 }
 
+export function clearLookThumbnailCache(): void {
+  activeSourceSnapshot = null;
+  thumbnailCache.clear();
+}
+
 export function renderLookThumbnailDataUrl(
   project: Project,
   recipe: LookRecipe

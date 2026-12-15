@@ -60,7 +60,6 @@ export function InspectorSidebar({
   const project = useProjectStore((s) => s.project);
   const activeTab = useProjectStore((s) => s.activeInspectorTab);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
 
   const updateCanvasStyle = useProjectStore((s) => s.updateCanvasStyle);
   const addZoomSegment = useProjectStore((s) => s.addZoomSegment);
@@ -509,16 +508,17 @@ export function InspectorSidebar({
               size="md"
               className="w-full"
               iconLeft={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() =>
+              onClick={() => {
+                const nowMs = useProjectStore.getState().currentTimeMs;
                 addZoomSegment({
-                  startTimeMs: currentTimeMs,
-                  endTimeMs: currentTimeMs + 2200,
+                  startTimeMs: nowMs,
+                  endTimeMs: nowMs + 2200,
                   scale: 1.8,
                   targetX: 0.5,
                   targetY: 0.5,
                   preset: 'snappy',
-                })
-              }
+                });
+              }}
             >
               Add Zoom at Playhead
             </Button>}
@@ -757,16 +757,17 @@ export function InspectorSidebar({
                 title="No Zoom Selected"
                 description="Select a zoom block on the timeline or add one at the playhead."
                 actionLabel="Add Zoom at Playhead"
-                onAction={() =>
+                onAction={() => {
+                  const nowMs = useProjectStore.getState().currentTimeMs;
                   addZoomSegment({
-                    startTimeMs: currentTimeMs,
-                    endTimeMs: currentTimeMs + 2200,
+                    startTimeMs: nowMs,
+                    endTimeMs: nowMs + 2200,
                     scale: 1.8,
                     targetX: 0.5,
                     targetY: 0.5,
                     preset: 'snappy',
-                  })
-                }
+                  });
+                }}
               />
             )}
 

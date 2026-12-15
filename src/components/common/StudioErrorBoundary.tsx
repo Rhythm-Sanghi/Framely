@@ -2,7 +2,6 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Archive, Copy, Check, ExternalLink, RotateCcw } from 'lucide-react';
 import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
-import { exportFramelyArchive } from '../../engine/storage/projectArchive';
 import { useProjectStore } from '../../store/useProjectStore';
 
 interface StudioErrorBoundaryProps {
@@ -56,6 +55,7 @@ export class StudioErrorBoundary extends Component<
 
     this.setState({ isExportingBackup: true, backupMessage: null });
     try {
+      const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
       const { blob, filename } = await exportFramelyArchive(project);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

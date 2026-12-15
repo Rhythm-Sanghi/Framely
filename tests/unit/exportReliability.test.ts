@@ -144,3 +144,27 @@ test('exportErrorClassifier separates abort, storage, permission, source, runtim
   assert.ok(disclosure.differences.some((d) => d.includes('.webm')));
   assert.ok(disclosure.differences.some((d) => d.includes('real time')));
 });
+
+test('pruneStaleOpfsTempFiles preserves files held under cross-tab Web Locks regardless of age', async () => {
+  const removed: string[] = [];
+  const oldLocked = `framely_stream_${Date.now() - 3 * 60 * 60 * 1000}_tabB.mp4`;
+  const oldOrphan = `framely_stream_${Date.now() - 3 * 60 * 60 * 1000}_dead.mp4`;
+  const store = new Set([oldLocked, oldOrphan]);
+
+  const fakeOpfsRoot = {
+    async *entries(): AsyncIterable<[string, FileSystemHandle]> {
+      for (const name of store) {
+        yield [name, { kind: 'file', name } as FileSystemHandle];
+      }
+    },
+    async removeEntry(name: string) {
+      removed.push(name);
+      store.delete(name);
+    },
+  } as unknown as FileSystemDirectoryHandle;
+
+  await pruneStaleOpfsTempFiles(fakeOpfsRoot, 30 * 60 * 1000, async (name) => name === oldLocked);
+  assert.deepEqual(removed, [oldOrphan]);
+  assert.equal(store.has(oldLocked), true);
+  assert.equal(store.has(oldOrphan), false);
+});

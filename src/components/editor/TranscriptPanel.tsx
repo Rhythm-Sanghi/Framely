@@ -90,6 +90,8 @@ export function TranscriptPanel() {
     return () => {
       window.removeEventListener('online', syncOnline);
       window.removeEventListener('offline', syncOnline);
+      workerRef.current?.terminate();
+      workerRef.current = null;
     };
   }, []);
 

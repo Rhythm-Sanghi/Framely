@@ -318,6 +318,8 @@ export function HeroProof() {
               <source media={mobile} srcSet={`${media}/review-queue-${item}-phone.webp`} width={540} height={960} />
               <img src={`${media}/review-queue-${item}-wide.webp`} width={1280} height={720}
                 alt={item === 'finished' ? 'The review filter and the two remaining checks in the finished tutorial' : 'The same moment in the full review workspace recording'}
+                loading={item === 'raw' ? 'lazy' : undefined}
+                decoding="async"
                 fetchPriority={item === 'finished' ? 'high' : 'low'}
                 className={`absolute inset-0 h-full w-full object-contain ${showVideo ? 'invisible' : ''}`} />
             </picture>
