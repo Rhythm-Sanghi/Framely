@@ -1,4 +1,4 @@
-import type { AspectRatio, Clip, ExportResolution } from '../../types/project';
+import type { AspectRatio, ChapterMarker, Clip, ExportResolution } from '../../types/project';
 
 export interface TimelineSourceMapping {
   clip: Clip;
@@ -94,4 +94,70 @@ export function getCanvasDimensions(
       return { width: even(baseHeight), height: even(baseHeight / ratio) };
     }
   }
+}
+
+function mergeCutRanges(ranges: { startTimeMs: number; endTimeMs: number }[]) {
+  const sorted = [...ranges]
+    .filter((r) => r.endTimeMs > r.startTimeMs)
+    .sort((a, b) => a.startTimeMs - b.startTimeMs);
+  const merged: { startTimeMs: number; endTimeMs: number }[] = [];
+  for (const r of sorted) {
+    const prev = merged[merged.length - 1];
+    if (prev && r.startTimeMs <= prev.endTimeMs) {
+      prev.endTimeMs = Math.max(prev.endTimeMs, r.endTimeMs);
+    } else {
+      merged.push({ startTimeMs: r.startTimeMs, endTimeMs: r.endTimeMs });
+    }
+  }
+  return merged;
+}
+
+export function shiftTimelinePointForCuts(
+  tMs: number,
+  ranges: { startTimeMs: number; endTimeMs: number }[],
+  newTotalMs: number
+): number {
+  let removedBefore = 0;
+  for (const r of mergeCutRanges(ranges)) {
+    if (tMs <= r.startTimeMs) break;
+    if (tMs >= r.endTimeMs) {
+      removedBefore += r.endTimeMs - r.startTimeMs;
+    } else {
+      removedBefore += tMs - r.startTimeMs;
+      break;
+    }
+  }
+  return Math.max(0, Math.min(Math.round(tMs - removedBefore), newTotalMs));
+}
+
+export function shiftChaptersForCuts(
+  chapters: ChapterMarker[] | undefined,
+  ranges: { startTimeMs: number; endTimeMs: number }[],
+  newTotalMs: number
+): ChapterMarker[] | undefined {
+  if (!chapters) return undefined;
+  return chapters
+    .map((ch) => ({
+      ...ch,
+      timeMs: shiftTimelinePointForCuts(ch.timeMs, ranges, newTotalMs),
+    }))
+    .sort((a, b) => a.timeMs - b.timeMs);
+}
+
+export function shiftSegmentsForCuts<T extends { startTimeMs: number; endTimeMs: number }>(
+  segments: T[] | undefined,
+  ranges: { startTimeMs: number; endTimeMs: number }[],
+  newTotalMs: number,
+  minDurationMs = 200
+): T[] | undefined {
+  if (!segments) return undefined;
+  const out: T[] = [];
+  for (const seg of segments) {
+    const startTimeMs = shiftTimelinePointForCuts(seg.startTimeMs, ranges, newTotalMs);
+    const endTimeMs = shiftTimelinePointForCuts(seg.endTimeMs, ranges, newTotalMs);
+    if (endTimeMs - startTimeMs >= minDurationMs) {
+      out.push({ ...seg, startTimeMs, endTimeMs });
+    }
+  }
+  return out;
 }

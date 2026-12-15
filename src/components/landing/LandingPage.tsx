@@ -21,11 +21,14 @@ import {
   cleanupOrphanedStorage,
   clearSessionChunks,
   deleteProjectAndMedia,
+  duplicateProject,
   getProjectStorageBreakdown,
   getStorageEstimate,
   listOrphanedRecordingSessions,
   listProjects,
+  markProjectOpened,
   saveProject,
+  toggleProjectPinned,
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
 } from '../../db/database';
@@ -246,16 +249,29 @@ export function LandingPage() {
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, project: Project) => {
-    e.stopPropagation();
+  const handleDelete = async (project: Project) => {
     await deleteProjectAndMedia(project);
-    addToast('Deleted project & freed local IndexedDB media', 'info');
+    addToast('Deleted project & updated local IndexedDB media', 'info');
     await refreshProjectsAndStorage();
   };
 
   const handleRenameProject = async (project: Project, nextTitle: string) => {
     await saveProject({ ...project, title: nextTitle, updatedAt: Date.now() });
     addToast(`Renamed project to "${nextTitle}"`, 'success');
+    await refreshProjectsAndStorage();
+  };
+
+  const handleDuplicateProject = async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    const copy = await duplicateProject(project);
+    addToast(`Duplicated "${copy.title}" without copying media blobs`, 'success');
+    await refreshProjectsAndStorage();
+  };
+
+  const handleTogglePinProject = async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    const nextPinned = await toggleProjectPinned(project.id);
+    addToast(nextPinned ? `Pinned "${project.title}"` : `Unpinned "${project.title}"`, 'info');
     await refreshProjectsAndStorage();
   };
 
@@ -289,6 +305,7 @@ export function LandingPage() {
 
   const handleOpenProject = (project: Project) => {
     demoRequest.current?.abort();
+    void markProjectOpened(project.id);
     setProject(project);
     setView('editor');
   };
@@ -701,8 +718,10 @@ export function LandingPage() {
               onLaunchDemo={() => void handleLaunchDemo()}
               onOpenProject={handleOpenProject}
               onRenameProject={handleRenameProject}
+              onDuplicateProject={handleDuplicateProject}
+              onTogglePinProject={handleTogglePinProject}
               onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
-              onDeleteProject={(e, proj) => void handleDelete(e, proj)}
+              onDeleteProject={handleDelete}
               onRecoverSession={(id) => void handleRecoverSession(id)}
               onDiscardSession={(id) => void handleDiscardSession(id)}
               onCleanupOrphans={() => void handleCleanupOrphans()}

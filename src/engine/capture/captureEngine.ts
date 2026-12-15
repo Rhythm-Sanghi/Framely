@@ -16,6 +16,7 @@ import {
   DEFAULT_CANVAS_STYLE,
   DEFAULT_WEBCAM_CONFIG,
   ensureProjectDefaults,
+  type ChapterMarker,
   type Project,
 } from '../../types/project';
 import { DEFAULT_CURSOR_CONFIG, type TelemetryTrack } from '../../types/telemetry';
@@ -43,7 +44,48 @@ export interface NegotiatedCaptureInfo {
   facingMode?: string;
 }
 
+export interface RecordingDiagnosticsSnapshot {
+  mode: 'screen' | 'camera';
+  requestedPreset: RecordingQualityPreset;
+  negotiatedWidth?: number;
+  negotiatedHeight?: number;
+  negotiatedFps?: number;
+  durationMs: number;
+  chunkCount: number;
+  interrupted: boolean;
+  recordedAt: number;
+}
+
+const SESSION_DIAG_KEY = 'framely_last_recording_diag_v1';
+
+export function recordLastSessionDiagnostics(snap: RecordingDiagnosticsSnapshot): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(SESSION_DIAG_KEY, JSON.stringify(snap));
+    }
+  } catch {
+    // Ignore restricted sessionStorage environments
+  }
+}
+
+export function getLastSessionDiagnostics(): RecordingDiagnosticsSnapshot | null {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(SESSION_DIAG_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as RecordingDiagnosticsSnapshot;
+      if (parsed && typeof parsed.durationMs === 'number' && typeof parsed.mode === 'string') {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed snapshot
+  }
+  return null;
+}
+
 const SESSION_MODE_PREFIX = 'framely_rec_mode_';
+const SESSION_BOOKMARK_PREFIX = 'framely_rec_bm_';
 
 function persistSessionMode(sessionId: string, mode: 'screen' | 'camera'): void {
   try {
@@ -72,6 +114,46 @@ function clearSessionModeTag(sessionId: string): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(`${SESSION_MODE_PREFIX}${sessionId}`);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function persistSessionBookmarks(sessionId: string, bookmarks: ChapterMarker[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`, JSON.stringify(bookmarks));
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
+function readAndClearSessionBookmarks(sessionId: string): ChapterMarker[] {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
+      localStorage.removeItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (b): b is ChapterMarker =>
+            b && typeof b.id === 'string' && typeof b.timeMs === 'number' && typeof b.title === 'string'
+        );
+      }
+    }
+  } catch {
+    // Ignore malformed bookmarks
+  }
+  return [];
+}
+
+function clearSessionBookmarksTag(sessionId: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
     }
   } catch {
     // Ignore
@@ -199,6 +281,8 @@ export class StudioRecorderSession {
   private isPaused = false;
   private didPause = false;
   private isStopping = false;
+  private requestedPreset: RecordingQualityPreset = '1080p30';
+  private bookmarks: ChapterMarker[] = [];
   private onEndedExternally?: () => void;
   private onTrackLost?: (kind: 'webcam' | 'mic') => void;
   private onChunkError?: (err: Error) => void;
@@ -237,6 +321,23 @@ export class StudioRecorderSession {
     return this.accumulatedMs + (performance.now() - this.startTimestamp);
   }
 
+  addBookmark(title?: string): ChapterMarker {
+    const timeMs = Math.max(0, Math.round(this.getElapsedMs()));
+    const idx = this.bookmarks.length + 1;
+    const marker: ChapterMarker = {
+      id: `ch_${Date.now().toString(36)}_${idx}`,
+      timeMs,
+      title: title?.trim() || `Bookmark ${idx}`,
+    };
+    this.bookmarks = [...this.bookmarks, marker].sort((a, b) => a.timeMs - b.timeMs);
+    persistSessionBookmarks(this.sessionId, this.bookmarks);
+    return marker;
+  }
+
+  getBookmarkCount(): number {
+    return this.bookmarks.length;
+  }
+
   async prepareStreams(
     config: CaptureConfig,
     callbacks?: {
@@ -246,6 +347,8 @@ export class StudioRecorderSession {
     }
   ): Promise<{ webcamError?: string; micError?: string }> {
     this.mode = config.mode ?? 'screen';
+    this.requestedPreset = config.qualityPreset ?? '1080p30';
+    this.bookmarks = [];
     this.onEndedExternally = callbacks?.onExternalStop;
     this.onTrackLost = callbacks?.onTrackLost;
     this.onChunkError = callbacks?.onChunkError;
@@ -510,6 +613,14 @@ export class StudioRecorderSession {
 
   async preserveForRecovery(): Promise<void> {
     if (this.isStopping) return;
+    recordLastSessionDiagnostics({
+      mode: this.mode,
+      requestedPreset: this.requestedPreset,
+      durationMs: Math.round(this.getElapsedMs()),
+      chunkCount: this.screenChunkIdx,
+      interrupted: true,
+      recordedAt: Date.now(),
+    });
     await this.stopWithoutProject(false);
   }
 
@@ -523,6 +634,7 @@ export class StudioRecorderSession {
       if (discardChunks) {
         await clearSessionChunks(this.sessionId, { force: true });
         clearSessionModeTag(this.sessionId);
+        clearSessionBookmarksTag(this.sessionId);
       }
     } finally {
       this.sessionLock?.release();
@@ -566,6 +678,11 @@ export class StudioRecorderSession {
     }
 
     const hadMixedAudio = (this.mixedStream?.getAudioTracks().length ?? 0) > 0;
+    const negotiatedSnapshot = this.getNegotiatedCaptureInfo();
+    const persistedBookmarks = readAndClearSessionBookmarks(this.sessionId);
+    const mergedBookmarks = [...persistedBookmarks, ...this.bookmarks].filter(
+      (b, idx, arr) => arr.findIndex((x) => x.id === b.id) === idx
+    );
     let screenBlobId: string | undefined;
     let webcamBlobId: string | undefined;
 
@@ -595,6 +712,18 @@ export class StudioRecorderSession {
       const durationMs =
         !hasContainerInflation && rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
       const { blob: fixedScreenBlob } = await fixWebmDuration(assembledScreen.blob, durationMs);
+
+      recordLastSessionDiagnostics({
+        mode: this.mode,
+        requestedPreset: this.requestedPreset,
+        negotiatedWidth: negotiatedSnapshot.width ?? rawMeta.width,
+        negotiatedHeight: negotiatedSnapshot.height ?? rawMeta.height,
+        negotiatedFps: negotiatedSnapshot.frameRate,
+        durationMs,
+        chunkCount: this.screenChunkIdx,
+        interrupted: false,
+        recordedAt: Date.now(),
+      });
 
       const idPrefix = this.mode === 'camera' ? 'media_cam_primary' : 'media_screen';
       screenBlobId = `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -651,6 +780,9 @@ export class StudioRecorderSession {
           enabled: !isCameraOnly && Boolean(webcamBlobId),
         },
         audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+        chapters: mergedBookmarks
+          .filter((b) => b.timeMs <= durationMs)
+          .sort((a, b) => a.timeMs - b.timeMs),
         cursorConfig: isCameraOnly ? { ...DEFAULT_CURSOR_CONFIG, enabled: false } : undefined,
         telemetry:
           !isCameraOnly && telemetry && (telemetry.cursorEvents.length > 0 || telemetry.keyEvents.length > 0)
@@ -736,6 +868,7 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
     }
 
     const recoveredMode = readAndClearSessionMode(sessionId);
+    const recoveredBookmarks = readAndClearSessionBookmarks(sessionId);
     const isCameraOnly = recoveredMode === 'camera';
     const isPortraitRecovered = (finalMeta.height || 1080) > (finalMeta.width || 1920);
     const now = Date.now();
@@ -772,6 +905,9 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
         enabled: !isCameraOnly && Boolean(webcamBlobId),
       },
       audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+      chapters: recoveredBookmarks
+        .filter((b) => b.timeMs <= durationMs)
+        .sort((a, b) => a.timeMs - b.timeMs),
       cursorConfig: isCameraOnly ? { ...DEFAULT_CURSOR_CONFIG, enabled: false } : undefined,
     });
 

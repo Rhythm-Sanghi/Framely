@@ -5,7 +5,12 @@ import {
   resolveAspectCameraPlacement,
   resolveCompositionLayoutForAspect,
 } from '../engine/compositor/cameraLayout';
-import { getClipDurationMs } from '../engine/compositor/timelineMath';
+import {
+  getClipDurationMs,
+  getClipTimelineBounds,
+  shiftChaptersForCuts,
+  shiftSegmentsForCuts,
+} from '../engine/compositor/timelineMath';
 import {
   applyLookRecipe,
   findLookRecipe,
@@ -23,6 +28,7 @@ import {
   DEFAULT_RETENTION_BAR,
   DEFAULT_WEBCAM_CONFIG,
   ensureProjectDefaults,
+  MAX_PROJECT_SNAPSHOTS,
   type AnnotationSegment,
   type AspectCameraPlacement,
   type AudioConfig,
@@ -39,6 +45,7 @@ import {
   type MusicTrackConfig,
   type PlaybackSpeed,
   type Project,
+  type ProjectSnapshot,
   type RetentionBarConfig,
   type SilenceRegion,
   type TitleCardSegment,
@@ -161,10 +168,17 @@ interface ProjectActions {
   deleteClip: (clipId: string) => void;
   trimClip: (clipId: string, sourceStartMs: number, sourceEndMs: number) => void;
   setClipSpeed: (clipId: string, speed: PlaybackSpeed) => void;
+  setClipVolume: (clipId: string, volume: number) => void;
   setClipTransition: (clipId: string, transition: ClipTransition) => void;
   appendClip: (clip: Omit<Clip, 'id'>) => void;
   removeSilenceRegions: (silences: SilenceRegion[]) => void;
   removeTimelineRanges: (ranges: { startTimeMs: number; endTimeMs: number }[]) => void;
+  resetActiveComposition: () => void;
+
+  // Bounded project snapshots (metadata-only, no media duplication)
+  createProjectSnapshot: (name?: string) => string | null;
+  restoreProjectSnapshot: (snapshotId: string) => void;
+  deleteProjectSnapshot: (snapshotId: string) => void;
 
   // Zoom keyframe mutations
   addZoomSegment: (segment: Omit<ZoomSegment, 'id'>) => string;
@@ -185,6 +199,7 @@ interface ProjectActions {
 
   // Overlays / Annotations Track
   addAnnotation: (ann: Omit<AnnotationSegment, 'id'>) => string;
+  duplicateAnnotation: (id: string) => string | null;
   updateAnnotation: (id: string, partial: Partial<AnnotationSegment>) => void;
   deleteAnnotation: (id: string) => void;
 
@@ -1107,14 +1122,21 @@ export const useProjectStore = create<ProjectStore>()(
       deleteClip: (clipId) =>
         set((state) => {
           if (!state.project || state.project.clips.length <= 1) return state;
+          const idx = state.project.clips.findIndex((c) => c.id === clipId);
+          if (idx < 0) return state;
+          const bounds = getClipTimelineBounds(state.project.clips, idx);
+          const cutRanges = [{ startTimeMs: bounds.startMs, endTimeMs: bounds.endMs }];
           const nextClips = state.project.clips.filter((c) => c.id !== clipId);
           const newTotal = getEditedDurationMs(nextClips);
           const updated: Project = {
             ...state.project,
             clips: nextClips,
-            zoomSegments: state.project.zoomSegments
-              .filter((z) => z.startTimeMs < newTotal)
-              .map((z) => ({ ...z, endTimeMs: Math.min(z.endTimeMs, newTotal) })),
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, cutRanges, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, cutRanges, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, cutRanges, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, cutRanges, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, cutRanges, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1128,6 +1150,8 @@ export const useProjectStore = create<ProjectStore>()(
       trimClip: (clipId, sourceStartMs, sourceEndMs) =>
         set((state) => {
           if (!state.project) return state;
+          const idx = state.project.clips.findIndex((c) => c.id === clipId);
+          const oldBounds = idx >= 0 ? getClipTimelineBounds(state.project.clips, idx) : null;
           const nextClips = state.project.clips.map((c) => {
             if (c.id !== clipId) return c;
             const safeStart = Math.max(0, Math.min(sourceStartMs, sourceEndMs - 200));
@@ -1135,7 +1159,25 @@ export const useProjectStore = create<ProjectStore>()(
             const safeEnd = Math.min(maxEnd, Math.max(sourceEndMs, safeStart + 200));
             return { ...c, sourceStartMs: safeStart, sourceEndMs: safeEnd };
           });
-          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          const newTotal = getEditedDurationMs(nextClips);
+          let nextChapters = state.project.chapters;
+          if (oldBounds && idx >= 0) {
+            const newBounds = getClipTimelineBounds(nextClips, idx);
+            const delta = newBounds.endMs - oldBounds.endMs;
+            if (Math.abs(delta) > 1 && nextChapters) {
+              nextChapters = nextChapters.map((ch) =>
+                ch.timeMs >= oldBounds.endMs
+                  ? { ...ch, timeMs: Math.max(0, Math.min(newTotal, Math.round(ch.timeMs + delta))) }
+                  : { ...ch, timeMs: Math.min(newTotal, ch.timeMs) }
+              );
+            }
+          }
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            chapters: nextChapters,
+            updatedAt: Date.now(),
+          };
           schedulePersist(updated);
           return { project: updated };
         }),
@@ -1145,6 +1187,18 @@ export const useProjectStore = create<ProjectStore>()(
           if (!state.project) return state;
           const nextClips = state.project.clips.map((c) =>
             c.id === clipId ? { ...c, speed } : c
+          );
+          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setClipVolume: (clipId, volume) =>
+        set((state) => {
+          if (!state.project) return state;
+          const safeVol = Math.max(0, Math.min(1.5, volume));
+          const nextClips = state.project.clips.map((c) =>
+            c.id === clipId ? { ...c, volume: safeVol } : c
           );
           const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
           schedulePersist(updated);
@@ -1183,6 +1237,12 @@ export const useProjectStore = create<ProjectStore>()(
           const updated: Project = {
             ...state.project,
             clips: nextClips,
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, silences, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, silences, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, silences, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, silences, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, silences, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1202,6 +1262,12 @@ export const useProjectStore = create<ProjectStore>()(
           const updated: Project = {
             ...state.project,
             clips: nextClips,
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, ranges, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, ranges, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, ranges, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, ranges, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, ranges, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1210,6 +1276,109 @@ export const useProjectStore = create<ProjectStore>()(
             currentTimeMs: Math.min(state.currentTimeMs, newTotal),
             selectedClipId: nextClips[0]?.id ?? null,
           };
+        }),
+
+      resetActiveComposition: () =>
+        set((state) => {
+          if (!state.project) return state;
+          const activeAspect = state.project.canvasStyle.aspectRatio;
+          const updated: Project = {
+            ...state.project,
+            canvasStyle: {
+              ...state.project.canvasStyle,
+              compositionLayout: 'floating',
+              compositionByAspect: {
+                ...(state.project.canvasStyle.compositionByAspect ?? {}),
+                [activeAspect]: 'floating',
+              },
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      createProjectSnapshot: (name) => {
+        const cur = get().project;
+        if (!cur) return null;
+        const id = createId('snap');
+        const snap: ProjectSnapshot = {
+          id,
+          name: name?.trim() || `Snapshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          createdAt: Date.now(),
+          clips: JSON.parse(JSON.stringify(cur.clips)) as Clip[],
+          zoomSegments: JSON.parse(JSON.stringify(cur.zoomSegments)),
+          canvasStyle: JSON.parse(JSON.stringify(cur.canvasStyle)),
+          webcamConfig: JSON.parse(JSON.stringify(cur.webcamConfig)),
+          audioConfig: JSON.parse(JSON.stringify(cur.audioConfig)),
+          appliedLook: cur.appliedLook ? JSON.parse(JSON.stringify(cur.appliedLook)) : null,
+          cursorConfig: cur.cursorConfig ? JSON.parse(JSON.stringify(cur.cursorConfig)) : undefined,
+          keystrokeHudConfig: cur.keystrokeHudConfig ? JSON.parse(JSON.stringify(cur.keystrokeHudConfig)) : undefined,
+          captionConfig: cur.captionConfig ? JSON.parse(JSON.stringify(cur.captionConfig)) : undefined,
+          layoutSegments: cur.layoutSegments ? JSON.parse(JSON.stringify(cur.layoutSegments)) : undefined,
+          annotations: cur.annotations ? JSON.parse(JSON.stringify(cur.annotations)) : undefined,
+          titleCards: cur.titleCards ? JSON.parse(JSON.stringify(cur.titleCards)) : undefined,
+          chapters: cur.chapters ? JSON.parse(JSON.stringify(cur.chapters)) : undefined,
+          lowerThird: cur.lowerThird ? JSON.parse(JSON.stringify(cur.lowerThird)) : undefined,
+          retentionBar: cur.retentionBar ? JSON.parse(JSON.stringify(cur.retentionBar)) : undefined,
+        };
+        set((state) => {
+          if (!state.project) return state;
+          const nextSnaps = [snap, ...(state.project.snapshots ?? [])].slice(0, MAX_PROJECT_SNAPSHOTS);
+          const updated: Project = {
+            ...state.project,
+            snapshots: nextSnaps,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        });
+        return id;
+      },
+
+      restoreProjectSnapshot: (snapshotId) =>
+        set((state) => {
+          if (!state.project) return state;
+          const snap = (state.project.snapshots ?? []).find((s) => s.id === snapshotId);
+          if (!snap) return state;
+          const updated: Project = ensureProjectDefaults({
+            ...state.project,
+            clips: JSON.parse(JSON.stringify(snap.clips)),
+            zoomSegments: JSON.parse(JSON.stringify(snap.zoomSegments)),
+            canvasStyle: JSON.parse(JSON.stringify(snap.canvasStyle)),
+            webcamConfig: JSON.parse(JSON.stringify(snap.webcamConfig)),
+            audioConfig: JSON.parse(JSON.stringify(snap.audioConfig)),
+            appliedLook: snap.appliedLook ? JSON.parse(JSON.stringify(snap.appliedLook)) : null,
+            cursorConfig: snap.cursorConfig ? JSON.parse(JSON.stringify(snap.cursorConfig)) : state.project.cursorConfig,
+            keystrokeHudConfig: snap.keystrokeHudConfig ? JSON.parse(JSON.stringify(snap.keystrokeHudConfig)) : state.project.keystrokeHudConfig,
+            captionConfig: snap.captionConfig ? JSON.parse(JSON.stringify(snap.captionConfig)) : state.project.captionConfig,
+            layoutSegments: snap.layoutSegments ? JSON.parse(JSON.stringify(snap.layoutSegments)) : state.project.layoutSegments,
+            annotations: snap.annotations ? JSON.parse(JSON.stringify(snap.annotations)) : state.project.annotations,
+            titleCards: snap.titleCards ? JSON.parse(JSON.stringify(snap.titleCards)) : state.project.titleCards,
+            chapters: snap.chapters ? JSON.parse(JSON.stringify(snap.chapters)) : state.project.chapters,
+            lowerThird: snap.lowerThird ? JSON.parse(JSON.stringify(snap.lowerThird)) : state.project.lowerThird,
+            retentionBar: snap.retentionBar ? JSON.parse(JSON.stringify(snap.retentionBar)) : state.project.retentionBar,
+            updatedAt: Date.now(),
+          });
+          const newTotal = getEditedDurationMs(updated.clips);
+          schedulePersist(updated);
+          return {
+            project: updated,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+            selectedClipId: updated.clips[0]?.id ?? null,
+          };
+        }),
+
+      deleteProjectSnapshot: (snapshotId) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            snapshots: (state.project.snapshots ?? []).filter((s) => s.id !== snapshotId),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
         }),
 
       addZoomSegment: (segment) => {
@@ -1352,6 +1521,12 @@ export const useProjectStore = create<ProjectStore>()(
             ...state.project,
             transcript: nextTranscript,
             clips: nextClips,
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, ranges, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, ranges, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, ranges, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, ranges, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, ranges, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1442,6 +1617,24 @@ export const useProjectStore = create<ProjectStore>()(
           };
         });
         return id;
+      },
+
+      duplicateAnnotation: (id) => {
+        const cur = get().project;
+        const src = cur?.annotations?.find((a) => a.id === id);
+        if (!cur || !src) return null;
+        const total = getEditedDurationMs(cur.clips);
+        const offsetX = src.x + 0.04 <= 0.85 ? src.x + 0.04 : Math.max(0.02, src.x - 0.04);
+        const offsetY = src.y + 0.04 <= 0.85 ? src.y + 0.04 : Math.max(0.02, src.y - 0.04);
+        const dur = Math.max(300, src.endTimeMs - src.startTimeMs);
+        const nextStart = Math.min(src.startTimeMs, Math.max(0, total - 300));
+        return get().addAnnotation({
+          ...src,
+          x: offsetX,
+          y: offsetY,
+          startTimeMs: nextStart,
+          endTimeMs: Math.min(total, nextStart + dur),
+        });
       },
 
       updateAnnotation: (id, partial) =>

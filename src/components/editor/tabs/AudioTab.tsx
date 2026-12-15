@@ -2,21 +2,30 @@ import { useRef, useState } from 'react';
 import {
   AudioLines,
   Film,
+  Loader2,
   Mic,
   Music,
   RotateCcw,
+  Scissors,
+  Search,
   Square,
   Trash2,
   Type,
   Upload,
 } from 'lucide-react';
-import { saveMediaBlob } from '../../../db/database';
+import { loadMediaBlob, saveMediaBlob } from '../../../db/database';
+import {
+  decodeAudioFromBlob,
+  detectSilences,
+  downsampleToMono16k,
+} from '../../../engine/analysis/audioAnalyzer';
 import { VoiceoverRecorder } from '../../../engine/capture/voiceoverRecorder';
 import { probeVideoMetadata } from '../../../engine/capture/webmDurationFix';
 import { useProjectStore } from '../../../store/useProjectStore';
 import {
   DEFAULT_AUDIO_CONFIG,
   DEFAULT_MUSIC_TRACK,
+  type SilenceRegion,
   type SynthMusicPreset,
 } from '../../../types/project';
 import { Button, IconButton, InspectorSection, Select, TextInput } from '../../ui';
@@ -28,8 +37,13 @@ import {
 
 export function AudioTab() {
   const project = useProjectStore((s) => s.project);
+  const selectedClipId = useProjectStore((s) => s.selectedClipId);
+  const detectedSilences = useProjectStore((s) => s.detectedSilences);
 
   const updateAudioConfig = useProjectStore((s) => s.updateAudioConfig);
+  const setClipVolume = useProjectStore((s) => s.setClipVolume);
+  const setDetectedSilences = useProjectStore((s) => s.setDetectedSilences);
+  const removeSilenceRegions = useProjectStore((s) => s.removeSilenceRegions);
   const updateMusicTrack = useProjectStore((s) => s.updateMusicTrack);
   const addVoiceoverClip = useProjectStore((s) => s.addVoiceoverClip);
   const deleteVoiceoverClip = useProjectStore((s) => s.deleteVoiceoverClip);
@@ -40,6 +54,8 @@ export function AudioTab() {
   const addToast = useProjectStore((s) => s.addToast);
 
   const [isRecordingVo, setIsRecordingVo] = useState(false);
+  const [isScanningSilence, setIsScanningSilence] = useState(false);
+  const [selectedSilenceIds, setSelectedSilenceIds] = useState<string[]>([]);
   const voRecorderRef = useRef<VoiceoverRecorder | null>(null);
   const musicInputRef = useRef<HTMLInputElement>(null);
   const clipInputRef = useRef<HTMLInputElement>(null);
@@ -47,9 +63,50 @@ export function AudioTab() {
   if (!project) return null;
 
   const { audioConfig } = project;
+  const selectedClip = project.clips.find((c) => c.id === selectedClipId) ?? null;
   const music = project.musicTrack ?? DEFAULT_MUSIC_TRACK;
   const voiceovers = project.voiceoverClips ?? [];
   const titleCards = project.titleCards ?? [];
+
+  const handleScanSilences = async () => {
+    if (!project.media.hasAudio) {
+      addToast('This recording has no primary audio track to analyze.', 'info');
+      return;
+    }
+    setIsScanningSilence(true);
+    try {
+      const rec = await loadMediaBlob(project.media.screenBlobId);
+      if (!rec) {
+        addToast('Source media blob not found for audio scan.', 'error');
+        return;
+      }
+      const decoded = await decodeAudioFromBlob(rec.blob);
+      if (!decoded) {
+        addToast('No decodable audio stream found in source media.', 'info');
+        return;
+      }
+      const summary = downsampleToMono16k(decoded);
+      const regions: SilenceRegion[] = detectSilences(
+        summary,
+        project.clips,
+        audioConfig.silenceThresholdDb,
+        audioConfig.minSilenceMs,
+        150
+      );
+      setDetectedSilences(regions);
+      setSelectedSilenceIds(regions.map((r) => r.id));
+      addToast(
+        regions.length > 0
+          ? `Found ${regions.length} silent pause${regions.length > 1 ? 's' : ''} ready for review.`
+          : 'No silent pauses matched the current floor and duration.',
+        'info'
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Failed to analyze audio silences.', 'error');
+    } finally {
+      setIsScanningSilence(false);
+    }
+  };
 
   const handleToggleVoiceover = async () => {
     if (!isRecordingVo) {
@@ -157,6 +214,120 @@ export function AudioTab() {
           unit="%"
           onChange={(v) => updateAudioConfig({ volume: v / 100 })}
         />
+        <SliderField
+          label="Fade In"
+          value={audioConfig.fadeInMs ?? 0}
+          min={0}
+          max={3000}
+          step={100}
+          unit="ms"
+          onChange={(v) => updateAudioConfig({ fadeInMs: v })}
+        />
+        <SliderField
+          label="Fade Out"
+          value={audioConfig.fadeOutMs ?? 0}
+          min={0}
+          max={3000}
+          step={100}
+          unit="ms"
+          onChange={(v) => updateAudioConfig({ fadeOutMs: v })}
+        />
+        {selectedClip && !selectedClip.isFreeze && (
+          <SliderField
+            label="Selected Clip Volume"
+            value={Math.round((selectedClip.volume ?? 1) * 100)}
+            min={0}
+            max={150}
+            unit="%"
+            onChange={(v) => setClipVolume(selectedClip.id, v / 100)}
+          />
+        )}
+      </InspectorSection>
+
+      {/* Silence Detection & Review */}
+      <InspectorSection title="Pause & Silence Cleanup">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="w-full"
+          loading={isScanningSilence}
+          disabled={!project.media.hasAudio}
+          data-testid="detect-silences-btn"
+          iconLeft={
+            isScanningSilence ? (
+              <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin" />
+            ) : (
+              <Search className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />
+            )
+          }
+          onClick={() => void handleScanSilences()}
+        >
+          {!project.media.hasAudio
+            ? 'No Audio Track'
+            : isScanningSilence
+            ? 'Scanning Audio...'
+            : 'Find Pauses'}
+        </Button>
+
+        {detectedSilences.length > 0 && (
+          <div className="space-y-2 pt-1" data-testid="silence-review-list">
+            <div className="space-y-1 max-h-36 overflow-y-auto">
+              {detectedSilences.map((gap, idx) => {
+                const checked = selectedSilenceIds.includes(gap.id);
+                const durSec = ((gap.endTimeMs - gap.startTimeMs) / 1000).toFixed(1);
+                return (
+                  <div
+                    key={gap.id}
+                    data-testid={`silence-gap-row-${idx}`}
+                    className="flex items-center gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      aria-label={`Select pause ${idx + 1}`}
+                      onChange={(e) => {
+                        setSelectedSilenceIds((prev) =>
+                          e.target.checked
+                            ? [...prev, gap.id]
+                            : prev.filter((id) => id !== gap.id)
+                        );
+                      }}
+                      className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer shrink-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        useProjectStore.getState().setCurrentTimeMs(gap.startTimeMs)
+                      }
+                      title="Jump playhead to pause"
+                      className="flex-1 text-left font-mono tabular-nums text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate cursor-pointer"
+                    >
+                      {(gap.startTimeMs / 1000).toFixed(1)}s · {durSec}s quiet
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              data-testid="cut-selected-silences-btn"
+              disabled={selectedSilenceIds.length === 0}
+              iconLeft={<Scissors className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => {
+                const chosen = detectedSilences.filter((g) => selectedSilenceIds.includes(g.id));
+                if (chosen.length > 0) {
+                  removeSilenceRegions(chosen);
+                  setSelectedSilenceIds([]);
+                  addToast(`Cut ${chosen.length} silent pause${chosen.length > 1 ? 's' : ''} (Ctrl+Z to undo).`, 'success');
+                }
+              }}
+            >
+              Cut Selected ({selectedSilenceIds.length})
+            </Button>
+          </div>
+        )}
       </InspectorSection>
 
       {/* Voiceover Recording */}

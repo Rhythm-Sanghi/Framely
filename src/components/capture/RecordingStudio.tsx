@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Download,
   AudioLines,
+  Bookmark,
 } from 'lucide-react';
 import {
   getBrowserCapabilities,
@@ -69,6 +70,22 @@ function formatClock(ms: number): string {
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+function describeDeviceError(kind: 'Camera' | 'Microphone', err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return `${kind} permission denied — allow access in browser site settings and tap Retry.`;
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return `No ${kind.toLowerCase()} detected — connect a device or disable it.`;
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return `${kind} is in use by another app — close other apps and retry.`;
+  }
+  return err instanceof Error && err.message
+    ? `${kind} unavailable: ${err.message}`
+    : `${kind} unavailable.`;
 }
 
 export function RecordingStudio() {
@@ -130,6 +147,8 @@ export function RecordingStudio() {
   const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
   const [showTeleprompter, setShowTeleprompter] = useState(false);
   const [cameraPreviewReady, setCameraPreviewReady] = useState(false);
+  const [bookmarkCount, setBookmarkCount] = useState(0);
+  const [micLoopbackState, setMicLoopbackState] = useState<'idle' | 'recording' | 'playing'>('idle');
   const [activeAudioModeRecording, setActiveAudioModeRecording] = useState(false);
   const [recordedAudioNote, setRecordedAudioNote] = useState<{
     blob: Blob;
@@ -148,6 +167,7 @@ export function RecordingStudio() {
   const captureAbortRef = useRef(false);
   const isMountedRef = useRef(true);
   const releaseSetupPreviewRef = useRef<(() => void) | null>(null);
+  const micLoopbackCleanupRef = useRef<(() => void) | null>(null);
   const recordedAudioUrlRef = useRef<string | null>(null);
   recordedAudioUrlRef.current = recordedAudioNote?.url ?? null;
 
@@ -165,6 +185,7 @@ export function RecordingStudio() {
         audioSessionRef.current.discard();
         audioSessionRef.current = null;
       }
+      micLoopbackCleanupRef.current?.();
       if (recordedAudioUrlRef.current) {
         URL.revokeObjectURL(recordedAudioUrlRef.current);
       }
@@ -256,22 +277,6 @@ export function RecordingStudio() {
     let audioCtx: AudioContext | null = null;
     let rafId = 0;
     let cancelled = false;
-
-    const describeDeviceError = (kind: 'Camera' | 'Microphone', err: unknown): string => {
-      const name = err instanceof DOMException ? err.name : '';
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        return `${kind} permission denied — allow access in browser site settings and tap Retry.`;
-      }
-      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        return `No ${kind.toLowerCase()} detected — connect a device or disable it.`;
-      }
-      if (name === 'NotReadableError' || name === 'TrackStartError') {
-        return `${kind} is in use by another app — close other apps and retry.`;
-      }
-      return err instanceof Error && err.message
-        ? `${kind} unavailable: ${err.message}`
-        : `${kind} unavailable.`;
-    };
 
     const refreshDevices = async () => {
       try {
@@ -440,6 +445,7 @@ export function RecordingStudio() {
 
     const releaseSetupPreview = () => {
       cancelled = true;
+      micLoopbackCleanupRef.current?.();
       navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       cancelAnimationFrame(rafId);
       if (previewCamRef.current) previewCamRef.current.srcObject = null;
@@ -477,6 +483,30 @@ export function RecordingStudio() {
     capabilities.canRecordCamera,
     capabilities.canRecordMicrophone,
   ]);
+
+  // Press M during active screen/camera recording to drop a timestamped bookmark
+  useEffect(() => {
+    if (view !== 'recording' || activeAudioModeRecording) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'm' && e.key !== 'M') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      const session = sessionRef.current;
+      if (!session) return;
+      e.preventDefault();
+      const marker = session.addBookmark();
+      setBookmarkCount(session.getBookmarkCount());
+      addToast(`Bookmarked ${(marker.timeMs / 1000).toFixed(1)}s`, 'info');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view, activeAudioModeRecording, addToast]);
 
   // Update elapsed timer during active recording (only re-render when the displayed second changes)
   useEffect(() => {
@@ -741,6 +771,7 @@ export function RecordingStudio() {
     }
     setIsPaused(false);
     setElapsedMs(0);
+    setBookmarkCount(0);
     setView('recording');
   };
 
@@ -1068,6 +1099,25 @@ export function RecordingStudio() {
             <span>Script</span>
           </button>
 
+          {!activeAudioModeRecording && (
+            <button
+              type="button"
+              data-testid="recording-bookmark-btn"
+              onClick={() => {
+                const session = sessionRef.current;
+                if (!session) return;
+                const marker = session.addBookmark();
+                setBookmarkCount(session.getBookmarkCount());
+                addToast(`Bookmarked ${(marker.timeMs / 1000).toFixed(1)}s`, 'info');
+              }}
+              title="Drop chapter bookmark at current time (M)"
+              className="inline-flex items-center gap-1.5 min-h-10 sm:min-h-8 px-3 rounded-[var(--radius-xs)] hover:bg-[var(--bg-interactive)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors cursor-pointer"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+              <span>{bookmarkCount > 0 ? `Bookmark (${bookmarkCount})` : 'Bookmark (M)'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="recording-stop-btn"
@@ -1101,6 +1151,102 @@ export function RecordingStudio() {
       </div>
     );
   }
+
+  const handleRunMicLoopbackTest = async () => {
+    if (micLoopbackState !== 'idle') {
+      micLoopbackCleanupRef.current?.();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      addToast('Browser microphone test is unavailable here.', 'info');
+      return;
+    }
+
+    let testStream: MediaStream | null = null;
+    let testRecorder: MediaRecorder | null = null;
+    let testAudio: HTMLAudioElement | null = null;
+    let testUrl: string | null = null;
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
+      if (stopTimer) clearTimeout(stopTimer);
+      try {
+        if (testRecorder && testRecorder.state !== 'inactive') {
+          testRecorder.stop();
+        }
+      } catch {
+        // Ignore already stopped recorder
+      }
+      testStream?.getTracks().forEach((t) => t.stop());
+      testStream = null;
+      if (testAudio) {
+        testAudio.pause();
+        testAudio.src = '';
+        testAudio = null;
+      }
+      if (testUrl) {
+        URL.revokeObjectURL(testUrl);
+        testUrl = null;
+      }
+      if (micLoopbackCleanupRef.current === cleanup) {
+        micLoopbackCleanupRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setMicLoopbackState('idle');
+      }
+    };
+
+    micLoopbackCleanupRef.current = cleanup;
+    setMicLoopbackState('recording');
+
+    try {
+      testStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: micDeviceId ? { exact: micDeviceId } : undefined,
+          echoCancellation,
+          noiseSuppression,
+        },
+        video: false,
+      });
+      if (disposed) {
+        testStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const chunks: BlobPart[] = [];
+      testRecorder = new MediaRecorder(testStream);
+      testRecorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      testRecorder.onstop = () => {
+        testStream?.getTracks().forEach((t) => t.stop());
+        testStream = null;
+        if (disposed) return;
+        const blob = new Blob(chunks, { type: testRecorder?.mimeType || 'audio/webm' });
+        if (blob.size === 0) {
+          cleanup();
+          return;
+        }
+        testUrl = URL.createObjectURL(blob);
+        testAudio = new Audio(testUrl);
+        setMicLoopbackState('playing');
+        testAudio.onended = cleanup;
+        testAudio.onerror = cleanup;
+        void testAudio.play().catch(cleanup);
+      };
+      testRecorder.start();
+      stopTimer = setTimeout(() => {
+        if (testRecorder && testRecorder.state === 'recording') {
+          testRecorder.stop();
+        }
+      }, 2500);
+    } catch (err) {
+      cleanup();
+      addToast(describeDeviceError('Microphone', err), 'error');
+    }
+  };
 
   const startBtnLabel =
     captureMode === 'screen'
@@ -1551,19 +1697,39 @@ export function RecordingStudio() {
                         {micErrorMsg}
                       </p>
                     ) : (
-                      <div className="relative h-2 rounded-full bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-75 ${
-                            micClipping ? 'bg-[var(--status-error)]' : 'bg-[var(--status-success)]'
-                          }`}
-                          style={{ width: `${Math.round(micLevel * 100)}%` }}
-                        />
-                        {micPeakHold > 0.04 && (
+                      <div className="space-y-1.5">
+                        <div className="relative h-2 rounded-full bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
                           <div
-                            className="absolute top-0 bottom-0 w-0.5 bg-white/90 transition-all duration-75"
-                            style={{ left: `${Math.min(99, Math.round(micPeakHold * 100))}%` }}
+                            className={`h-full transition-all duration-75 ${
+                              micClipping ? 'bg-[var(--status-error)]' : 'bg-[var(--status-success)]'
+                            }`}
+                            style={{ width: `${Math.round(micLevel * 100)}%` }}
                           />
-                        )}
+                          {micPeakHold > 0.04 && (
+                            <div
+                              className="absolute top-0 bottom-0 w-0.5 bg-white/90 transition-all duration-75"
+                              style={{ left: `${Math.min(99, Math.round(micPeakHold * 100))}%` }}
+                            />
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] text-[var(--text-muted)]">
+                            Temporary test audio plays locally and is never saved.
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="mic-loopback-test-btn"
+                            onClick={() => void handleRunMicLoopbackTest()}
+                            disabled={!micReady}
+                            className="px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] shrink-0 cursor-pointer disabled:opacity-45"
+                          >
+                            {micLoopbackState === 'recording'
+                              ? 'Recording 2.5s...'
+                              : micLoopbackState === 'playing'
+                              ? 'Playing (Stop)'
+                              : 'Mic Check (2.5s)'}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

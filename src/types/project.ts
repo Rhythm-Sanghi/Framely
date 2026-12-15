@@ -54,6 +54,7 @@ export type CaptionFontFamily = 'sans' | 'geometric' | 'mono' | 'serif';
 export type AnnotationType =
   | 'privacy-blur'
   | 'privacy-mosaic'
+  | 'privacy-solid'
   | 'loupe'
   | 'spotlight'
   | 'arrow'
@@ -191,6 +192,8 @@ export interface WebcamConfig {
 export interface AudioConfig {
   volume: number; // 0 - 1.5
   muted: boolean;
+  fadeInMs?: number; // 0 - 3000
+  fadeOutMs?: number; // 0 - 3000
   silenceThresholdDb: number; // e.g., -42 dB
   minSilenceMs: number; // e.g., 800 ms
   // V2.0 Studio Voice Enhance
@@ -205,6 +208,7 @@ export interface Clip {
   sourceStartMs: number;
   sourceEndMs: number;
   speed: PlaybackSpeed;
+  volume?: number; // Optional per-clip multiplier 0..1.5
   transition?: ClipTransition;
   isFreeze?: boolean;
   freezeDurationMs?: number;
@@ -347,11 +351,36 @@ export interface MediaMetadata {
   mimeType: string;
 }
 
+export interface ProjectSnapshot {
+  id: string;
+  name: string;
+  createdAt: number;
+  clips: Clip[];
+  zoomSegments: ZoomSegment[];
+  canvasStyle: CanvasStyle;
+  webcamConfig: WebcamConfig;
+  audioConfig: AudioConfig;
+  appliedLook?: AppliedLookState | null;
+  cursorConfig?: CursorConfig;
+  keystrokeHudConfig?: KeystrokeHudConfig;
+  captionConfig?: CaptionConfig;
+  layoutSegments?: LayoutSegment[];
+  annotations?: AnnotationSegment[];
+  titleCards?: TitleCardSegment[];
+  chapters?: ChapterMarker[];
+  lowerThird?: LowerThirdConfig;
+  retentionBar?: RetentionBarConfig;
+}
+
+export const MAX_PROJECT_SNAPSHOTS = 8;
+
 export interface Project {
   id: string;
   title: string;
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
+  lastOpenedAt?: number;
   media: MediaMetadata;
   clips: Clip[];
   zoomSegments: ZoomSegment[];
@@ -375,6 +404,7 @@ export interface Project {
   retentionBar?: RetentionBarConfig;
   chapters?: ChapterMarker[];
   lowerThird?: LowerThirdConfig;
+  snapshots?: ProjectSnapshot[];
 }
 
 export interface BrandPreset {
@@ -455,6 +485,8 @@ export const DEFAULT_WEBCAM_CONFIG: WebcamConfig = {
 export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
   volume: 1,
   muted: false,
+  fadeInMs: 0,
+  fadeOutMs: 0,
   silenceThresholdDb: -40,
   minSilenceMs: 650,
   voiceEnhance: false,
@@ -529,6 +561,27 @@ export function clampWebcamSize(sizePercent: number): number {
 }
 
 /**
+ * Collects every IndexedDB media blob ID referenced by a project (including bounded snapshots).
+ */
+export function collectProjectBlobIds(project: Project): string[] {
+  const ids = new Set<string>();
+  if (project.media?.screenBlobId) ids.add(project.media.screenBlobId);
+  if (project.media?.webcamBlobId) ids.add(project.media.webcamBlobId);
+  if (project.canvasStyle?.customImageId) ids.add(project.canvasStyle.customImageId);
+  if (project.musicTrack?.blobId) ids.add(project.musicTrack.blobId);
+  if (project.brandWatermark?.logoBlobId) ids.add(project.brandWatermark.logoBlobId);
+  project.clips?.forEach((c) => c.sourceBlobId && ids.add(c.sourceBlobId));
+  project.voiceoverClips?.forEach((v) => v.blobId && ids.add(v.blobId));
+  project.titleCards?.forEach((t) => t.logoBlobId && ids.add(t.logoBlobId));
+  project.snapshots?.forEach((snap) => {
+    if (snap.canvasStyle?.customImageId) ids.add(snap.canvasStyle.customImageId);
+    snap.clips?.forEach((c) => c.sourceBlobId && ids.add(c.sourceBlobId));
+    snap.titleCards?.forEach((t) => t.logoBlobId && ids.add(t.logoBlobId));
+  });
+  return Array.from(ids);
+}
+
+/**
  * Ensures any legacy v1/v2.0.1 project loaded from IndexedDB or .framely archive
  * has all composition defaults hydrated safely without destructive mutations.
  */
@@ -566,6 +619,8 @@ export function ensureProjectDefaults(project: Project): Project {
     audioConfig: {
       ...DEFAULT_AUDIO_CONFIG,
       ...project.audioConfig,
+      fadeInMs: Math.max(0, Math.min(3000, project.audioConfig?.fadeInMs ?? 0)),
+      fadeOutMs: Math.max(0, Math.min(3000, project.audioConfig?.fadeOutMs ?? 0)),
     },
     cursorConfig: {
       ...DEFAULT_CURSOR_CONFIG,
@@ -601,5 +656,8 @@ export function ensureProjectDefaults(project: Project): Project {
       ...DEFAULT_LOWER_THIRD,
       ...project.lowerThird,
     },
+    snapshots: Array.isArray(project.snapshots)
+      ? project.snapshots.slice(0, MAX_PROJECT_SNAPSHOTS)
+      : [],
   };
 }

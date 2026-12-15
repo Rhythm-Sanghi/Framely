@@ -11,6 +11,30 @@ import { decodeAudioFromBlob } from '../analysis/audioAnalyzer';
 import { synthesizeClickSamples } from './clickSoundSynthesizer';
 
 /**
+ * Computes deterministic playback/export gain multiplier combining fade-in/fade-out
+ * ramps and optional per-clip volume.
+ */
+export function computeEnvelopeGain(
+  timelineMs: number,
+  totalDurationMs: number,
+  audioConfig: Pick<AudioConfig, 'fadeInMs' | 'fadeOutMs'>,
+  clipVolume = 1
+): number {
+  const halfDur = Math.max(0, totalDurationMs / 2);
+  const fadeIn = Math.min(halfDur, Math.max(0, audioConfig.fadeInMs ?? 0));
+  const fadeOut = Math.min(halfDur, Math.max(0, audioConfig.fadeOutMs ?? 0));
+  let fadeEnv = 1;
+  if (fadeIn > 0 && timelineMs < fadeIn) {
+    fadeEnv *= Math.max(0, Math.min(1, timelineMs / fadeIn));
+  }
+  if (fadeOut > 0 && totalDurationMs > 0 && timelineMs > totalDurationMs - fadeOut) {
+    fadeEnv *= Math.max(0, Math.min(1, (totalDurationMs - timelineMs) / fadeOut));
+  }
+  const clipGain = Math.max(0, Math.min(2, clipVolume));
+  return fadeEnv * clipGain;
+}
+
+/**
  * Attaches the deterministic Studio Voice Enhance Web Audio graph for live preview.
  */
 export function buildVoiceProcessingGraph(
@@ -18,8 +42,14 @@ export function buildVoiceProcessingGraph(
   sourceNode: AudioNode,
   destination: AudioNode,
   config: AudioConfig
-): { updateConfig: (next: AudioConfig) => void; pulseCutFade: () => void; disconnect: () => void } {
+): {
+  updateConfig: (next: AudioConfig) => void;
+  setEnvelopeScale: (scale: number) => void;
+  pulseCutFade: () => void;
+  disconnect: () => void;
+} {
   let activeConfig = config;
+  let envelopeScale = 1;
   const highPass = ctx.createBiquadFilter();
   highPass.type = 'highpass';
   highPass.frequency.value = config.voiceEnhance || config.noiseReduction ? 85 : 20;
@@ -51,7 +81,7 @@ export function buildVoiceProcessingGraph(
   const gainNode = ctx.createGain();
   const computeTargetGain = (c: AudioConfig) => {
     const makeup = c.autoLevel ? 1.35 : 1.0;
-    return c.muted ? 0 : Math.max(0, Math.min(2, c.volume * makeup));
+    return c.muted ? 0 : Math.max(0, Math.min(2, c.volume * makeup)) * envelopeScale;
   };
   gainNode.gain.value = computeTargetGain(config);
 
@@ -74,6 +104,14 @@ export function buildVoiceProcessingGraph(
       compressor.threshold.value = next.autoLevel ? -22 : -14;
       compressor.ratio.value = next.voiceEnhance || next.autoLevel ? 4.5 : 1.0;
       gainNode.gain.value = computeTargetGain(next);
+    },
+    setEnvelopeScale: (scale: number) => {
+      envelopeScale = Math.max(0, Math.min(2, scale));
+      try {
+        gainNode.gain.setTargetAtTime(computeTargetGain(activeConfig), ctx.currentTime, 0.012);
+      } catch {
+        gainNode.gain.value = computeTargetGain(activeConfig);
+      }
     },
     pulseCutFade: () => {
       try {
@@ -443,6 +481,13 @@ export async function renderDeterministicExportAudio(
           (nextClip && nextClip.speed !== clip.speed);
         const transitionFade = speedTransition ? Math.round(0.015 * targetRate) : fadeSamples;
         applyMicroFadeInPlace(speechLeft, speechRight, outOffset, clipOutSamples, transitionFade);
+        const clipVol = Math.max(0, Math.min(2, clip.volume ?? 1));
+        if (Math.abs(clipVol - 1) > 1e-4) {
+          for (let sIdx = 0; sIdx < clipOutSamples; sIdx++) {
+            targetL[sIdx] *= clipVol;
+            targetR[sIdx] *= clipVol;
+          }
+        }
       }
       outOffset += clipOutSamples;
     }
@@ -623,10 +668,25 @@ export async function renderDeterministicExportAudio(
 
   if (!hasAnyAudio) return null;
 
-  // Soft limiter to prevent digital clipping
+  // Soft limiter + project-level fade-in / fade-out envelope (zero extra pass)
+  const fadeInSamples = Math.min(
+    Math.floor(totalSamples / 2),
+    Math.max(0, Math.round(((project.audioConfig.fadeInMs ?? 0) / 1000) * targetRate))
+  );
+  const fadeOutSamples = Math.min(
+    Math.floor(totalSamples / 2),
+    Math.max(0, Math.round(((project.audioConfig.fadeOutMs ?? 0) / 1000) * targetRate))
+  );
   for (let i = 0; i < totalSamples; i++) {
-    speechLeft[i] = Math.tanh(speechLeft[i]);
-    speechRight[i] = Math.tanh(speechRight[i]);
+    let fadeEnv = 1;
+    if (fadeInSamples > 0 && i < fadeInSamples) {
+      fadeEnv *= i / fadeInSamples;
+    }
+    if (fadeOutSamples > 0 && i >= totalSamples - fadeOutSamples) {
+      fadeEnv *= (totalSamples - 1 - i) / fadeOutSamples;
+    }
+    speechLeft[i] = Math.tanh(speechLeft[i] * fadeEnv);
+    speechRight[i] = Math.tanh(speechRight[i] * fadeEnv);
   }
 
   return { left: speechLeft, right: speechRight, totalSamples };

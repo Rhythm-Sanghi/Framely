@@ -11,7 +11,10 @@ import {
 } from 'lucide-react';
 import { IconButton, ToolbarButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
-import { buildVoiceProcessingGraph } from '../../engine/audio/audioProcessor';
+import {
+  buildVoiceProcessingGraph,
+  computeEnvelopeGain,
+} from '../../engine/audio/audioProcessor';
 import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
 import {
   computeScreenFrameRect,
@@ -77,6 +80,7 @@ export function PreviewStage({
   const voiceGraphRef = useRef<{
     ctx: AudioContext;
     updateConfig: (cfg: NonNullable<typeof project>['audioConfig']) => void;
+    setEnvelopeScale: (scale: number) => void;
     pulseCutFade: () => void;
     disconnect: () => void;
   } | null>(null);
@@ -398,6 +402,7 @@ export function PreviewStage({
         voiceGraphRef.current = {
           ctx: audioCtx,
           updateConfig: graph.updateConfig,
+          setEnvelopeScale: graph.setEnvelopeScale,
           pulseCutFade: graph.pulseCutFade,
           disconnect: graph.disconnect,
         };
@@ -564,6 +569,18 @@ export function PreviewStage({
           if (mapping.clip.id !== prevClipId) {
             prevClipId = mapping.clip.id;
             voiceGraphRef.current?.pulseCutFade();
+          }
+
+          const envGain = computeEnvelopeGain(
+            activeTimeMs,
+            totalDuration,
+            latestProject.audioConfig,
+            mapping.clip.volume ?? 1
+          );
+          if (voiceGraphRef.current) {
+            voiceGraphRef.current.setEnvelopeScale(envGain);
+          } else {
+            sv.volume = Math.max(0, Math.min(1, latestProject.audioConfig.volume * envGain));
           }
 
           const expectedSec = mapping.sourceTimeMs / 1000;

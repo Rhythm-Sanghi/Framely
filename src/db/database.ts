@@ -1,5 +1,10 @@
 import Dexie, { type Table } from 'dexie';
-import type { BrandPreset, Project } from '../types/project';
+import {
+  collectProjectBlobIds,
+  ensureProjectDefaults,
+  type BrandPreset,
+  type Project,
+} from '../types/project';
 import { isRecordingSessionActive, notifyDataSync } from './recordingSessionLocks';
 
 export interface MediaBlobRecord {
@@ -33,6 +38,12 @@ class ScreenStudioDatabase extends Dexie {
     });
     this.version(2).stores({
       projects: 'id, updatedAt, createdAt',
+      mediaBlobs: 'id, createdAt',
+      recordingChunks: '++id, [sessionId+track], sessionId',
+      brandPresets: 'id, createdAt',
+    });
+    this.version(3).stores({
+      projects: 'id, updatedAt, createdAt, pinned',
       mediaBlobs: 'id, createdAt',
       recordingChunks: '++id, [sessionId+track], sessionId',
       brandPresets: 'id, createdAt',
@@ -104,20 +115,120 @@ export async function listProjects(): Promise<Project[]> {
   return db.projects.orderBy('updatedAt').reverse().toArray();
 }
 
-export async function deleteProjectAndMedia(project: Project): Promise<void> {
+function collectBrandPresetBlobIds(presets: BrandPreset[]): string[] {
+  const ids: string[] = [];
+  for (const preset of presets) {
+    if (preset.canvasStyle?.customImageId) ids.push(preset.canvasStyle.customImageId);
+    if (preset.brandWatermark?.logoBlobId) ids.push(preset.brandWatermark.logoBlobId);
+  }
+  return ids;
+}
+
+export async function duplicateProject(source: Project, customTitle?: string): Promise<Project> {
+  const now = Date.now();
+  const base = ensureProjectDefaults(source);
+  const cloned = JSON.parse(JSON.stringify(base)) as Project;
+  const nextTitle =
+    customTitle?.trim() ||
+    (base.title.endsWith(' (Copy)') ? `${base.title} 2` : `${base.title} (Copy)`);
+
+  const duplicate: Project = {
+    ...cloned,
+    id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    title: nextTitle,
+    createdAt: now,
+    updatedAt: now,
+    lastOpenedAt: now,
+    pinned: false,
+  };
+
   await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+    // If duplicating from live Demo session, ensure all referenced demo media blobs exist in IndexedDB.
+    if (demoMedia) {
+      const records: MediaBlobRecord[] = [];
+      for (const blobId of collectProjectBlobIds(duplicate)) {
+        const rec = demoMedia.get(blobId);
+        if (rec) records.push(rec);
+      }
+      if (records.length > 0) {
+        await db.mediaBlobs.bulkPut(records);
+      }
+    }
+    await putProject(duplicate);
+  });
+
+  notifyDataSync('projects-changed');
+  return duplicate;
+}
+
+export async function toggleProjectPinned(projectId: string): Promise<boolean> {
+  const existing = await db.projects.get(projectId);
+  if (!existing) return false;
+  const nextPinned = !existing.pinned;
+  await db.projects.put({
+    ...existing,
+    pinned: nextPinned,
+  });
+  notifyDataSync('projects-changed');
+  return nextPinned;
+}
+
+export async function markProjectOpened(projectId: string): Promise<void> {
+  const existing = await db.projects.get(projectId);
+  if (!existing) return;
+  await db.projects.put({
+    ...existing,
+    lastOpenedAt: Date.now(),
+  });
+}
+
+export async function countSharedMediaReferences(project: Project): Promise<{
+  exclusiveBlobCount: number;
+  sharedBlobCount: number;
+  exclusiveBytes: number;
+}> {
+  const targetIds = collectProjectBlobIds(project);
+  if (targetIds.length === 0) {
+    return { exclusiveBlobCount: 0, sharedBlobCount: 0, exclusiveBytes: 0 };
+  }
+  const [otherProjects, presets] = await Promise.all([
+    db.projects.where('id').notEqual(project.id).toArray(),
+    db.brandPresets.toArray(),
+  ]);
+  const sharedByOthers = new Set<string>(collectBrandPresetBlobIds(presets));
+  for (const other of otherProjects) {
+    for (const id of collectProjectBlobIds(other)) {
+      sharedByOthers.add(id);
+    }
+  }
+
+  let exclusiveBlobCount = 0;
+  let sharedBlobCount = 0;
+  let exclusiveBytes = 0;
+  for (const id of targetIds) {
+    if (sharedByOthers.has(id)) {
+      sharedBlobCount += 1;
+    } else {
+      exclusiveBlobCount += 1;
+      const rec = await db.mediaBlobs.get(id);
+      if (rec) exclusiveBytes += rec.blob.size;
+    }
+  }
+  return { exclusiveBlobCount, sharedBlobCount, exclusiveBytes };
+}
+
+export async function deleteProjectAndMedia(project: Project): Promise<void> {
+  await db.transaction('rw', db.projects, db.mediaBlobs, db.brandPresets, async () => {
     await db.projects.delete(project.id);
-    const remaining = await db.projects.toArray();
-    const stillReferenced = new Set<string>();
+    const [remaining, presets] = await Promise.all([
+      db.projects.toArray(),
+      db.brandPresets.toArray(),
+    ]);
+    const stillReferenced = new Set<string>(collectBrandPresetBlobIds(presets));
     for (const p of remaining) {
-      if (p.media.screenBlobId) stillReferenced.add(p.media.screenBlobId);
-      if (p.media.webcamBlobId) stillReferenced.add(p.media.webcamBlobId);
-      if (p.canvasStyle.customImageId) stillReferenced.add(p.canvasStyle.customImageId);
-      if (p.musicTrack?.blobId) stillReferenced.add(p.musicTrack.blobId);
-      if (p.brandWatermark?.logoBlobId) stillReferenced.add(p.brandWatermark.logoBlobId);
-      p.clips?.forEach((c) => c.sourceBlobId && stillReferenced.add(c.sourceBlobId));
-      p.voiceoverClips?.forEach((v) => v.blobId && stillReferenced.add(v.blobId));
-      p.titleCards?.forEach((t) => t.logoBlobId && stillReferenced.add(t.logoBlobId));
+      for (const id of collectProjectBlobIds(p)) {
+        stillReferenced.add(id);
+      }
     }
 
     // Only delete unreferenced media blobs; never wipe active or recoverable recording chunks.
@@ -133,18 +244,16 @@ export async function deleteProjectAndMedia(project: Project): Promise<void> {
 
 export async function cleanupOrphanedStorage(): Promise<number> {
   let removed = 0;
-  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    const projects = await db.projects.toArray();
-    const referenced = new Set<string>();
+  await db.transaction('rw', db.projects, db.mediaBlobs, db.brandPresets, async () => {
+    const [projects, presets] = await Promise.all([
+      db.projects.toArray(),
+      db.brandPresets.toArray(),
+    ]);
+    const referenced = new Set<string>(collectBrandPresetBlobIds(presets));
     for (const p of projects) {
-      if (p.media.screenBlobId) referenced.add(p.media.screenBlobId);
-      if (p.media.webcamBlobId) referenced.add(p.media.webcamBlobId);
-      if (p.canvasStyle.customImageId) referenced.add(p.canvasStyle.customImageId);
-      if (p.musicTrack?.blobId) referenced.add(p.musicTrack.blobId);
-      if (p.brandWatermark?.logoBlobId) referenced.add(p.brandWatermark.logoBlobId);
-      p.clips?.forEach((c) => c.sourceBlobId && referenced.add(c.sourceBlobId));
-      p.voiceoverClips?.forEach((v) => v.blobId && referenced.add(v.blobId));
-      p.titleCards?.forEach((t) => t.logoBlobId && referenced.add(t.logoBlobId));
+      for (const id of collectProjectBlobIds(p)) {
+        referenced.add(id);
+      }
     }
 
     const allBlobIds = await db.mediaBlobs.toCollection().primaryKeys();
@@ -234,15 +343,7 @@ export async function getProjectStorageBreakdown(): Promise<StorageBreakdownRepo
   const projectItems: ProjectStorageBreakdownItem[] = [];
 
   for (const p of projects) {
-    const ids = new Set<string>();
-    if (p.media.screenBlobId) ids.add(p.media.screenBlobId);
-    if (p.media.webcamBlobId) ids.add(p.media.webcamBlobId);
-    if (p.canvasStyle.customImageId) ids.add(p.canvasStyle.customImageId);
-    if (p.musicTrack?.blobId) ids.add(p.musicTrack.blobId);
-    if (p.brandWatermark?.logoBlobId) ids.add(p.brandWatermark.logoBlobId);
-    p.clips?.forEach((c) => c.sourceBlobId && ids.add(c.sourceBlobId));
-    p.voiceoverClips?.forEach((v) => v.blobId && ids.add(v.blobId));
-    p.titleCards?.forEach((t) => t.logoBlobId && ids.add(t.logoBlobId));
+    const ids = collectProjectBlobIds(p);
 
     let bytes = 0;
     let blobCount = 0;

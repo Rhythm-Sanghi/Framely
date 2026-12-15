@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -35,6 +36,7 @@ import {
 import { SliderField, ToggleField } from '../InspectorControls';
 
 const OVERLAY_BUTTONS: { type: AnnotationType; label: string; icon: typeof ShieldAlert }[] = [
+  { type: 'privacy-solid', label: 'Solid Mask', icon: ShieldCheck },
   { type: 'privacy-blur', label: 'Privacy Blur', icon: ShieldAlert },
   { type: 'privacy-mosaic', label: 'Mosaic Box', icon: Grid },
   { type: 'loupe', label: 'Glass Loupe', icon: Search },
@@ -52,6 +54,7 @@ export function OverlaysTab() {
 
   const addAnnotation = useProjectStore((s) => s.addAnnotation);
   const updateAnnotation = useProjectStore((s) => s.updateAnnotation);
+  const duplicateAnnotation = useProjectStore((s) => s.duplicateAnnotation);
   const deleteAnnotation = useProjectStore((s) => s.deleteAnnotation);
   const setSelectedAnnotationId = useProjectStore((s) => s.setSelectedAnnotationId);
   const updateRetentionBar = useProjectStore((s) => s.updateRetentionBar);
@@ -83,7 +86,12 @@ export function OverlaysTab() {
       y: 0.35,
       width: isSquare ? 0.22 : 0.26,
       height: isSquare ? 0.22 : 0.14,
-      color: type === 'box' ? '#ef4444' : '#596FC9',
+      color:
+        type === 'privacy-solid'
+          ? '#09090b'
+          : type === 'box'
+          ? '#ef4444'
+          : '#596FC9',
       text: type === 'text' ? 'Look here' : undefined,
       magnification: type === 'loupe' ? 2.0 : undefined,
       blurStrength: type === 'privacy-blur' ? 16 : type === 'privacy-mosaic' ? 12 : undefined,
@@ -195,6 +203,7 @@ export function OverlaysTab() {
                   <button
                     key={btn.type}
                     type="button"
+                    data-testid={`add-overlay-${btn.type}`}
                     onClick={() => handleAdd(btn.type)}
                     className="h-8 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5 text-left cursor-pointer transition-colors"
                   >
@@ -204,6 +213,9 @@ export function OverlaysTab() {
                 );
               })}
             </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              Solid Mask provides irreversible opaque concealment. Blur, Mosaic, and Auto-Scan OCR suggestions should always be checked before sharing.
+            </p>
           </InspectorSection>
 
           <InspectorSection title="Selected Overlay">
@@ -213,16 +225,27 @@ export function OverlaysTab() {
                   <span className="font-medium text-[var(--status-warning-text)] capitalize">
                     {selected.type.replace('-', ' ')}
                   </span>
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    aria-label="Delete overlay"
-                    title="Delete overlay"
-                    onClick={() => deleteAnnotation(selected.id)}
-                    className="hover:text-[var(--status-error-text)]"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </IconButton>
+                  <div className="flex items-center gap-1">
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Duplicate overlay"
+                      title="Duplicate overlay"
+                      onClick={() => duplicateAnnotation(selected.id)}
+                    >
+                      <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Delete overlay"
+                      title="Delete overlay"
+                      onClick={() => deleteAnnotation(selected.id)}
+                      className="hover:text-[var(--status-error-text)]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  </div>
                 </div>
 
                 <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
@@ -282,7 +305,8 @@ export function OverlaysTab() {
                 {(selected.type === 'arrow' ||
                   selected.type === 'box' ||
                   selected.type === 'text' ||
-                  selected.type === 'spotlight') && (
+                  selected.type === 'spotlight' ||
+                  selected.type === 'privacy-solid') && (
                   <div className="space-y-1.5">
                     <span className="block text-xs text-[var(--text-secondary)]">Accent Color</span>
                     <ColorSwatchPicker
@@ -450,11 +474,17 @@ export function OverlaysTab() {
                   {chapters.map((ch) => (
                     <div
                       key={ch.id}
+                      data-testid={`chapter-row-${ch.id}`}
                       className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
                     >
-                      <span className="font-mono tabular-nums text-[11px] text-[var(--status-success-text)] shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => useProjectStore.getState().setCurrentTimeMs(ch.timeMs)}
+                        title="Jump playhead to chapter"
+                        className="font-mono tabular-nums text-[11px] text-[var(--status-success-text)] hover:underline shrink-0 cursor-pointer"
+                      >
                         {(ch.timeMs / 1000).toFixed(1)}s
-                      </span>
+                      </button>
                       <input
                         type="text"
                         value={ch.title}
@@ -462,6 +492,19 @@ export function OverlaysTab() {
                         onChange={(e) => updateChapter(ch.id, { title: e.target.value })}
                         className="flex-1 bg-transparent text-xs text-[var(--text-primary)] focus:outline-none min-w-0"
                       />
+                      <button
+                        type="button"
+                        aria-label={`Move ${ch.title} to playhead`}
+                        title="Move chapter to current playhead"
+                        onClick={() =>
+                          updateChapter(ch.id, {
+                            timeMs: Math.round(useProjectStore.getState().currentTimeMs),
+                          })
+                        }
+                        className="px-1.5 py-0.5 rounded text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] shrink-0 cursor-pointer"
+                      >
+                        Set
+                      </button>
                       <IconButton
                         variant="ghost"
                         size="sm"

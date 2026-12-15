@@ -268,10 +268,11 @@
             <h2 id="h-audio">8. Audio cleanup &amp; voiceover narration</h2>
             <p>
               In the <strong>Audio</strong> tab you can enable <strong>Voice Enhance</strong>
-              (85 Hz high-pass warmth filter), <strong>Noise Reduction</strong>, and
-              <strong>Auto-Level</strong> loudness normalization, add click sound effects where
-              clicks are tracked, layer background music with automatic speech ducking, or record an
-              in-editor voiceover clip.
+              (85 Hz high-pass warmth filter), <strong>Noise Reduction</strong>,
+              <strong>Auto-Level</strong> loudness normalization, adjust master volume, per-clip
+              volume, and audio <strong>Fade In / Fade Out</strong> ramps, scan and cut
+              detected silent pauses, add click sound effects where clicks are tracked, layer
+              background music with automatic speech ducking, or record an in-editor voiceover clip.
             </p>
           </section>
 
@@ -279,8 +280,9 @@
             <h2 id="h-overlays">9. Overlays &amp; privacy redaction (including OCR)</h2>
             <p>
               Use the <strong>Overlays</strong> track to add text callouts, arrows, highlight
-              boxes, spotlights, lower-thirds, chapters, title cards, custom watermarks, and
-              <strong>Privacy Blur / Mosaic</strong> regions.
+              boxes, spotlights, lower-thirds, clickable timeline chapters (drop live bookmarks via
+              <strong>M</strong> during recording or inside Studio), title cards, custom watermarks,
+              and <strong>Solid Mask</strong> (irreversible opaque concealment) / <strong>Privacy Blur / Mosaic</strong> regions.
             </p>
             <p>
               For sensitive screens, the <strong>Scan for sensitive text (OCR)</strong> tool runs
@@ -308,6 +310,11 @@
                 lossless composite PNG frame directly from the current playhead.
               </li>
               <li>
+                <strong>Custom Export Presets &amp; Batch Pack:</strong> Save, rename, duplicate, or
+                delete custom export settings locally without modifying your project, or run a
+                sequential Batch Export Pack across 16:9, 9:16, 1:1 Square, GIF, and Cover PNG.
+              </li>
+              <li>
                 <strong>Large exports (&gt;150 MB):</strong> Framely automatically streams long or
                 high-bitrate MP4 exports through Origin Private File System (OPFS) or native File
                 System Access disk saving so the entire file is not duplicated in memory.
@@ -320,8 +327,11 @@
             <p>
               All projects save automatically inside your browser&rsquo;s IndexedDB database. From
               the landing page&rsquo;s <strong>Recent Local Projects</strong> section you can
-              reopen, rename, delete, inspect storage usage per project, clean up orphaned blobs,
-              or recover interrupted recording sessions.
+              search, sort, pin, rename, duplicate (safely sharing immutable media until deletion),
+              back up, delete with confirmation, inspect storage usage per project and temporary
+              OPFS exports, clean up orphaned blobs, or recover interrupted recording sessions. Inside
+              Studio, use <strong>Project Snapshots</strong> to save lightweight edit checkpoints
+              and <strong>Saved Styles</strong> to reuse backgrounds, frames, and camera layouts.
             </p>
             <div class="callout">
               <p>

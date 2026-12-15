@@ -55,7 +55,10 @@ export function drawAnnotations(
   for (const ann of annotations) {
     if (timelineMs < ann.startTimeMs || timelineMs > ann.endTimeMs) continue;
 
-    const isPrivacyRedaction = ann.type === 'privacy-blur' || ann.type === 'privacy-mosaic';
+    const isPrivacyRedaction =
+      ann.type === 'privacy-blur' ||
+      ann.type === 'privacy-mosaic' ||
+      ann.type === 'privacy-solid';
     const anim = isPrivacyRedaction
       ? 1
       : solveSpringScalar(
@@ -79,7 +82,19 @@ export function drawAnnotations(
     const cx = bx + bw / 2;
     const cy = by + bh / 2;
 
-    if (ann.type === 'privacy-blur') {
+    if (ann.type === 'privacy-solid') {
+      // Irreversible opaque concealment mask — draws no pixels from the underlying video
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = ann.color && ann.color !== '#ffffff' ? ann.color : '#09090b';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 6 * s);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = Math.max(1, 1.5 * s);
+      ctx.stroke();
+      ctx.restore();
+    } else if (ann.type === 'privacy-blur') {
       ctx.save();
       ctx.globalAlpha = 1;
       ctx.beginPath();

@@ -1,25 +1,12 @@
 import { deleteMediaBlob, loadMediaBlob, openDemoMedia, saveMediaBlob, saveProject, type MediaBlobRecord } from '../../db/database';
 import { sanitizeExportFilename } from '../export/filenameUtils';
-import { ensureProjectDefaults, type Project } from '../../types/project';
+import { collectProjectBlobIds, ensureProjectDefaults, type Project } from '../../types/project';
 import {
   crc32Bytes,
   isSafeMediaMime,
   MAX_ARCHIVE_BYTES,
   parseStoreZipEntries,
 } from './archiveValidation';
-
-function collectProjectBlobIds(project: Project): string[] {
-  const ids = new Set<string>();
-  if (project.media.screenBlobId) ids.add(project.media.screenBlobId);
-  if (project.media.webcamBlobId) ids.add(project.media.webcamBlobId);
-  if (project.canvasStyle.customImageId) ids.add(project.canvasStyle.customImageId);
-  if (project.musicTrack?.blobId) ids.add(project.musicTrack.blobId);
-  if (project.brandWatermark?.logoBlobId) ids.add(project.brandWatermark.logoBlobId);
-  project.clips.forEach((c) => c.sourceBlobId && ids.add(c.sourceBlobId));
-  project.voiceoverClips?.forEach((v) => v.blobId && ids.add(v.blobId));
-  project.titleCards?.forEach((t) => t.logoBlobId && ids.add(t.logoBlobId));
-  return Array.from(ids);
-}
 
 interface ArchiveEntry {
   name: string;

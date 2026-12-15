@@ -937,6 +937,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 
     await page.getByRole('button', { name: 'Delete' }).first().click();
+    await page.getByTestId('confirm-delete-project-btn').click();
     await expect(page.getByText(/Deleted project/i)).toBeVisible();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 

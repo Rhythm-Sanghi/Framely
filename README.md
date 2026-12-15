@@ -19,10 +19,11 @@ Record your screen, camera, or microphone, polish edits in Studio with zooms, on
   - **Studio Looks & Visual Polish:** Wallpaper/gradient backdrops, macOS/Windows/browser/phone device frames, WebGL2 3D perspective tilt, and optional on-device MediaPipe webcam background blur/cutout.
 - **Captions, Audio Cleanup & Privacy Redaction:**
   - **Caption Editing & On-Device Transcription:** Edit captions inline offline or import/export `.SRT`/`.VTT` files; optionally generate timed speech captions locally via on-device **Whisper** (`@huggingface/transformers`, WebGPU with WASM fallback).
-  - **Audio Cleanup:** Local 85 Hz Voice Enhance high-pass filter, Noise Reduction, Auto-Level normalization, voiceover recording, click SFX (when clicks are tracked), and ducked background music.
-  - **Overlays & Privacy Blur:** Opaque Privacy Blur and Mosaic boxes, Spotlight Dimmer, arrows, shapes, text callouts, chapters, lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for masking.
-- **Local Export & Storage Architecture:**
-  - Non-realtime WebCodecs H.264 + AAC/Opus `.mp4` export (`mp4-muxer`) with automatic Origin Private File System (OPFS) streaming and Web Locks protection for exports over 150 MB, plus File System Access **Stream to Disk** where supported.
+  - **Audio Cleanup:** Local 85 Hz Voice Enhance high-pass filter, Noise Reduction, Auto-Level normalization, master/clip volume, fade-in/out ramps, reviewable silence/pause detection & cut, voiceover recording, click SFX (when clicks are tracked), and ducked background music.
+  - **Overlays & Privacy Redaction:** Irreversible **Solid Mask** concealment, Privacy Blur and Mosaic boxes, Spotlight Dimmer, arrows, shapes, text callouts, timeline-aligned chapters & recording bookmarks (`M`), lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for review.
+- **Local Export, Organization & Storage Architecture:**
+  - Non-realtime WebCodecs H.264 + AAC/Opus `.mp4` export (`mp4-muxer`) with custom saved export presets, multi-aspect batch pack (`16:9`, `9:16`, `1:1`), automatic Origin Private File System (OPFS) streaming and Web Locks protection for exports over 150 MB, plus File System Access **Stream to Disk** where supported.
+  - Local Project Library supporting search, sort, pins, safe shared-media duplication, lightweight edit snapshots, reusable Styles, and safe deletion confirmation alongside `.framely` portable archives.
   - Explicit user-confirmed **WebM (`MediaRecorder`)** fallback disclosure when WebCodecs cannot initialize, alongside Animated GIF (`gifenc`) and lossless PNG frame export.
   - Inspectable session network diagnostics (`Zero-Upload Network Audit`) verifying outgoing HTTP payload bytes.
 

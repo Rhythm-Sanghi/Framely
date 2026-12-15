@@ -51,6 +51,7 @@ export function CameraLayoutTab() {
 
   const updateWebcamConfig = useProjectStore((s) => s.updateWebcamConfig);
   const setCompositionLayout = useProjectStore((s) => s.setCompositionLayout);
+  const resetActiveComposition = useProjectStore((s) => s.resetActiveComposition);
   const resetCameraPosition = useProjectStore((s) => s.resetCameraPosition);
   const resetCameraAppearance = useProjectStore((s) => s.resetCameraAppearance);
   const recoverLegacyLayouts = useProjectStore((s) => s.recoverLegacyLayouts);
@@ -164,6 +165,22 @@ export function CameraLayoutTab() {
       <InspectorSection
         title={`Composition (${activeAspect.toUpperCase()})`}
         noBorder={!selectedLayout}
+        action={
+          activeComposition !== 'floating' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="reset-composition-btn"
+              onClick={() => {
+                resetActiveComposition();
+                addToast(`Reset ${activeAspect.toUpperCase()} layout to Floating`, 'info');
+              }}
+              title="Reset active aspect ratio composition without changing other ratios"
+            >
+              Reset
+            </Button>
+          ) : undefined
+        }
       >
         <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Spatial composition layout">
           {COMPOSITION_MODES.map((m) => {

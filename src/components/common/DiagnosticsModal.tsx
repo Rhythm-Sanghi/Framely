@@ -4,6 +4,10 @@ import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
 import { getStorageEstimate } from '../../db/database';
 import { getBrowserCapabilities } from '../../engine/capture/capabilities';
+import {
+  getLastSessionDiagnostics,
+  type RecordingDiagnosticsSnapshot,
+} from '../../engine/capture/captureEngine';
 import { getAiModelCacheSummary } from '../../engine/storage/aiModelCache';
 import { formatAuditBytes, getNetworkAuditSnapshot } from '../../engine/storage/networkAudit';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -25,6 +29,7 @@ export function DiagnosticsModal({
   const addToast = useProjectStore((s) => s.addToast);
   const [checks, setChecks] = useState<DiagCheck[]>([]);
   const [storageText, setStorageText] = useState('Checking...');
+  const [lastRecordingDiag, setLastRecordingDiag] = useState<RecordingDiagnosticsSnapshot | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -72,6 +77,8 @@ export function DiagnosticsModal({
       if (cancelled) return;
       setStorageText(`${usedMb} MB used / ${quotaGb} GB quota`);
       const audit = getNetworkAuditSnapshot();
+      const lastRec = getLastSessionDiagnostics();
+      setLastRecordingDiag(lastRec);
       setChecks([
         {
           label: 'Zero-Upload Network Audit (HTTP)',
@@ -119,6 +126,15 @@ export function DiagnosticsModal({
           ok: typeof indexedDB !== 'undefined',
           detail: hasOpfs ? `IndexedDB + OPFS (${usedMb} MB used)` : `IndexedDB (${usedMb} MB used)`,
         },
+        ...(lastRec
+          ? [
+              {
+                label: 'Last Recording Session Quality',
+                ok: !lastRec.interrupted,
+                detail: `${lastRec.mode.toUpperCase()} · Requested ${lastRec.requestedPreset} · Negotiated ${lastRec.negotiatedWidth ?? '?'}x${lastRec.negotiatedHeight ?? '?'}${lastRec.negotiatedFps ? ` @ ${lastRec.negotiatedFps}fps` : ''} · ${(lastRec.durationMs / 1000).toFixed(1)}s · ${lastRec.chunkCount} chunks${lastRec.interrupted ? ' (interrupted)' : ''}`,
+              },
+            ]
+          : []),
       ]);
     };
 
@@ -138,6 +154,7 @@ export function DiagnosticsModal({
         userAgent: navigator.userAgent,
         crossOriginIsolated: Boolean(self.crossOriginIsolated),
         storage: storageText,
+        lastRecording: lastRecordingDiag,
         checks,
       },
       null,
