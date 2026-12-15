@@ -4,7 +4,6 @@ import {
   Muxer,
   StreamTarget,
 } from 'mp4-muxer';
-import { loadMediaBlob } from '../../db/database';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { ExportFps, ExportResolution, ExportSettings, Project } from '../../types/project';
 import { projectExpectsAudio, renderDeterministicExportAudio } from '../audio/audioProcessor';
@@ -12,6 +11,7 @@ import { renderFrame } from '../compositor/renderFrame';
 import { getCanvasDimensions, mapTimelineToSource } from '../compositor/timelineMath';
 import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegmenter';
 import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
+import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport } from './audioCodecSupport';
 export { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport };
 import { sanitizeExportFilename } from './filenameUtils';
@@ -36,6 +36,55 @@ export interface ExportResult {
   hasAudioTrack?: boolean;
   audioCodec?: 'aac' | 'opus';
   audioOmittedReason?: string;
+  cleanup?: () => Promise<void>;
+}
+
+const activeOpfsTempNames = new Set<string>();
+const STALE_OPFS_TEMP_MAX_AGE_MS = 30 * 60 * 1000;
+
+export async function pruneStaleOpfsTempFiles(
+  opfsRoot: FileSystemDirectoryHandle,
+  maxAgeMs = STALE_OPFS_TEMP_MAX_AGE_MS
+): Promise<void> {
+  const entriesFn = (
+    opfsRoot as unknown as {
+      entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+    }
+  ).entries;
+  if (typeof entriesFn !== 'function') return;
+  const now = Date.now();
+  try {
+    for await (const [name] of entriesFn.call(opfsRoot)) {
+      if (activeOpfsTempNames.has(name)) continue;
+      const match = /^framely_stream_(\d+)(?:_[a-z0-9]+)?\.mp4$/i.exec(name);
+      if (!match) continue;
+      const createdAt = Number(match[1]);
+      if (Number.isFinite(createdAt) && now - createdAt >= maxAgeMs) {
+        await opfsRoot.removeEntry(name).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore enumeration errors on restricted OPFS implementations
+  }
+}
+
+export async function createDeferredOpfsBlobResult(
+  opfsRoot: FileSystemDirectoryHandle,
+  tempName: string
+): Promise<{ blob: Blob; cleanup: () => Promise<void> }> {
+  const handle = await opfsRoot.getFileHandle(tempName);
+  const file = await handle.getFile();
+  if (file.size === 0) {
+    throw new Error('Export produced an empty MP4 file.');
+  }
+  // Keep a disk-backed File/Blob slice rather than loading the entire OPFS file into JS heap
+  const opfsBlob =
+    file.type === 'video/mp4' ? file : file.slice(0, file.size, 'video/mp4');
+  const cleanup = async () => {
+    activeOpfsTempNames.delete(tempName);
+    await opfsRoot.removeEntry(tempName).catch(() => {});
+  };
+  return { blob: opfsBlob, cleanup };
 }
 
 export function getPreferredH264Codecs(resolution: ExportResolution, fps: ExportFps): string[] {
@@ -182,24 +231,6 @@ async function seekVideoTo(
   return clamped;
 }
 
-async function loadVideoElementFromBlobId(
-  blobId: string
-): Promise<{ video: HTMLVideoElement; url: string } | null> {
-  const rec = await loadMediaBlob(blobId);
-  if (!rec) return null;
-  const url = URL.createObjectURL(rec.blob);
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'auto';
-  video.src = url;
-  await new Promise<void>((resolve, reject) => {
-    video.onloadeddata = () => resolve();
-    video.onerror = () => reject(new Error(`Could not load video blob ${blobId}`));
-  });
-  return { video, url };
-}
-
 export async function exportWithWebCodecs(
   project: Project,
   settings: ExportSettings,
@@ -242,11 +273,7 @@ export async function exportWithWebCodecs(
     etaMs: 0,
   });
 
-  const urlsToRevoke: string[] = [];
-  const videoMap = new Map<string, HTMLVideoElement>();
-  let webcamVideo: HTMLVideoElement | null = null;
-  let customBgImg: HTMLImageElement | null = null;
-  let brandLogoImg: HTMLImageElement | null = null;
+  let mediaAssets: LoadedExportMediaAssets | null = null;
   let usedSegmentation = false;
   const clock = createBackgroundClock();
   const wakeLock = await acquireScreenWakeLock();
@@ -257,61 +284,10 @@ export async function exportWithWebCodecs(
   let directCompleted = false;
 
   try {
-    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-    const primary = await loadVideoElementFromBlobId(project.media.screenBlobId);
-    if (!primary) throw new Error('Source screen recording not found in IndexedDB.');
-    videoMap.set(project.media.screenBlobId, primary.video);
-    urlsToRevoke.push(primary.url);
-    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-
-    // Load any additional stitched clip source videos
-    for (const clip of project.clips) {
-      if (clip.sourceBlobId && !videoMap.has(clip.sourceBlobId)) {
-        const extra = await loadVideoElementFromBlobId(clip.sourceBlobId);
-        if (extra) {
-          videoMap.set(clip.sourceBlobId, extra.video);
-          urlsToRevoke.push(extra.url);
-        }
-        if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-      }
-    }
-
-    if (project.media.webcamBlobId && project.webcamConfig.enabled) {
-      const cam = await loadVideoElementFromBlobId(project.media.webcamBlobId);
-      if (cam) {
-        webcamVideo = cam.video;
-        urlsToRevoke.push(cam.url);
-      }
-      if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-    }
-
-    if (project.canvasStyle.backgroundType === 'image' && project.canvasStyle.customImageId) {
-      const bgRec = await loadMediaBlob(project.canvasStyle.customImageId);
-      if (bgRec) {
-        const bgUrl = URL.createObjectURL(bgRec.blob);
-        urlsToRevoke.push(bgUrl);
-        customBgImg = new Image();
-        customBgImg.src = bgUrl;
-        await new Promise<void>((resolve) => {
-          customBgImg!.onload = () => resolve();
-          customBgImg!.onerror = () => resolve();
-        });
-      }
-    }
-
-    if (project.brandWatermark?.logoBlobId) {
-      const logoRec = await loadMediaBlob(project.brandWatermark.logoBlobId);
-      if (logoRec) {
-        const logoUrl = URL.createObjectURL(logoRec.blob);
-        urlsToRevoke.push(logoUrl);
-        brandLogoImg = new Image();
-        brandLogoImg.src = logoUrl;
-        await new Promise<void>((resolve) => {
-          brandLogoImg!.onload = () => resolve();
-          brandLogoImg!.onerror = () => resolve();
-        });
-      }
-    }
+    mediaAssets = await loadExportMediaAssets(project, signal);
+    const { videoMap, webcamVideo, customBgImg, brandLogoImg } = mediaAssets;
+    const primaryVideo = videoMap.get(project.media.screenBlobId);
+    if (!primaryVideo) throw new Error('Source screen recording not found in IndexedDB.');
 
     // Prepare deterministic audio mix (voice enhance + voiceovers + ducked music)
     const targetSampleRate = 48000;
@@ -386,14 +362,20 @@ export async function exportWithWebCodecs(
     const wantStreaming = Boolean(settings.streamToDisk || estBytes > 150 * 1024 * 1024);
 
     let opfsWriteChain: Promise<void> = Promise.resolve();
+    let opfsWriteError: Error | null = null;
 
     if (!directWritable && wantStreaming && typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
       try {
         opfsRoot = await navigator.storage.getDirectory();
-        opfsTempName = `framely_stream_${Date.now()}.mp4`;
+        await pruneStaleOpfsTempFiles(opfsRoot);
+        opfsTempName = `framely_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`;
+        activeOpfsTempNames.add(opfsTempName);
         const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
         opfsWritable = await handle.createWritable();
       } catch {
+        if (opfsTempName) {
+          activeOpfsTempNames.delete(opfsTempName);
+        }
         opfsTempName = null;
         opfsRoot = null;
         opfsWritable = null;
@@ -420,11 +402,18 @@ export async function exportWithWebCodecs(
             chunkSize: 4 * 1024 * 1024,
             onData: (data, position) => {
               const copy = new Uint8Array(data);
-              opfsWriteChain = opfsWriteChain.then(async () => {
-                if (!opfsWritable) return;
-                await opfsWritable.seek(position);
-                await opfsWritable.write(copy);
-              });
+              opfsWriteChain = opfsWriteChain
+                .then(async () => {
+                  if (!opfsWritable || opfsWriteError) return;
+                  await opfsWritable.seek(position);
+                  await opfsWritable.write(copy);
+                })
+                .catch((err) => {
+                  opfsWriteError ??=
+                    err instanceof Error
+                      ? err
+                      : new Error('Failed writing streamed MP4 data to origin-private storage.');
+                });
             },
           }),
           video: { codec: 'avc', width, height },
@@ -473,12 +462,13 @@ export async function exportWithWebCodecs(
             throw new DOMException('Export cancelled', 'AbortError');
           }
           if (encoderError) throw encoderError;
+          if (opfsWriteError) throw opfsWriteError;
 
           const timelineMs = (i / fps) * 1000;
           const mapping = mapTimelineToSource(project.clips, timelineMs);
           const activeScreenVideo =
             (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
-            primary.video;
+            primaryVideo;
 
           const opaqueTitleCoversFrame = (project.titleCards ?? []).some(
             (tc) => timelineMs >= tc.startTimeMs + 250 && timelineMs <= tc.endTimeMs - 250
@@ -532,6 +522,7 @@ export async function exportWithWebCodecs(
               throw new DOMException('Export cancelled', 'AbortError');
             }
             if (encoderError) throw encoderError;
+            if (opfsWriteError) throw opfsWriteError;
             await clock.waitMs(8);
           }
 
@@ -603,6 +594,7 @@ export async function exportWithWebCodecs(
               throw new DOMException('Export cancelled', 'AbortError');
             }
             if (encoderError) throw encoderError;
+            if (opfsWriteError) throw opfsWriteError;
 
             while (localAudioEncoder.encodeQueueSize > 16) {
               if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
@@ -695,12 +687,14 @@ export async function exportWithWebCodecs(
 
     if (opfsWritable && opfsRoot && opfsTempName) {
       await opfsWriteChain;
+      if (opfsWriteError) throw opfsWriteError;
       await opfsWritable.close();
       opfsWritable = null;
-      const handle = await opfsRoot.getFileHandle(opfsTempName);
-      const file = await handle.getFile();
-      const opfsBlob = new Blob([await file.arrayBuffer()], { type: 'video/mp4' });
-      await opfsRoot.removeEntry(opfsTempName).catch(() => {});
+      const rootRef = opfsRoot;
+      const nameRef = opfsTempName;
+      const { blob: opfsBlob, cleanup } = await createDeferredOpfsBlobResult(rootRef, nameRef);
+      // Transfer ownership to result.cleanup() so finally does not delete the backing file while download URLs use it
+      opfsTempName = null;
       return {
         blob: opfsBlob,
         filename: outFilename,
@@ -710,6 +704,7 @@ export async function exportWithWebCodecs(
         hasAudioTrack: encodeAudio,
         audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
         audioOmittedReason,
+        cleanup,
       };
     }
 
@@ -734,6 +729,7 @@ export async function exportWithWebCodecs(
       await opfsWritable.abort().catch(() => {});
     }
     if (opfsRoot && opfsTempName) {
+      activeOpfsTempNames.delete(opfsTempName);
       await opfsRoot.removeEntry(opfsTempName).catch(() => {});
     }
     if (usedSegmentation) {
@@ -741,16 +737,6 @@ export async function exportWithWebCodecs(
     }
     clock.dispose();
     await wakeLock.release();
-    videoMap.forEach((v) => {
-      v.pause();
-      v.removeAttribute('src');
-      v.load();
-    });
-    if (webcamVideo) {
-      webcamVideo.pause();
-      webcamVideo.removeAttribute('src');
-      webcamVideo.load();
-    }
-    urlsToRevoke.forEach((u) => URL.revokeObjectURL(u));
+    mediaAssets?.dispose();
   }
 }

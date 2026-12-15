@@ -193,7 +193,7 @@ export function EditorToolbar({
               type="button"
               onClick={() => setIsEditingTitle(true)}
               data-testid="editor-project-title"
-              className="text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate min-w-0 sm:min-w-[116px] max-w-[190px] lg:max-w-[240px] 2xl:max-w-[300px] cursor-text rounded-[var(--radius-xs)] px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+              className="text-[13px] font-semibold text-[var(--text-primary)] hover:text-[var(--text-accent)] truncate min-w-0 max-w-[130px] lg:max-w-[160px] xl:max-w-[190px] 2xl:max-w-[280px] cursor-text rounded-[var(--radius-xs)] px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
               title={`${project.title} — Click to rename`}
             >
               {project.title}
@@ -254,8 +254,8 @@ export function EditorToolbar({
       </div>
 
       {/* Center: Canvas Aspect Ratio */}
-      <div className="flex items-center justify-center gap-2 shrink-0">
-        <span className="hidden lg:inline text-xs text-[var(--text-secondary)]">Output format</span>
+      <div className="flex items-center justify-center gap-1.5 shrink-0">
+        <span className="hidden 2xl:inline text-xs text-[var(--text-secondary)]">Output format</span>
         <div
           role="group"
           aria-label="Output aspect ratio"
@@ -304,7 +304,7 @@ export function EditorToolbar({
       </div>
 
       {/* Right: Commands, Secondary Utilities, Overflow & Primary Export */}
-      <div className="flex flex-1 items-center justify-end gap-1 sm:gap-1.5 min-w-0 shrink-0 max-sm:flex-none">
+      <div className="flex items-center justify-end gap-1 sm:gap-1.5 shrink-0">
         <button
           type="button"
           data-testid="command-palette-trigger"
@@ -315,7 +315,7 @@ export function EditorToolbar({
         >
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
           <span className="hidden 2xl:inline">Commands</span>
-          <kbd className="hidden xl:inline px-1 rounded-[3px] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">
+          <kbd className="hidden 2xl:inline px-1 rounded-[3px] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-muted)]">
             Ctrl+K
           </kbd>
         </button>
@@ -363,7 +363,7 @@ export function EditorToolbar({
           )}
         </IconButton>
 
-        <div className="hidden xl:flex shrink-0">
+        <div className="hidden 2xl:flex shrink-0">
           <IconButton
             variant="ghost"
             size="sm"

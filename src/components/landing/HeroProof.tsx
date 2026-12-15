@@ -9,6 +9,41 @@ const media = '/media/showcase/reset';
 const frame = 1 / 30;
 const other = (version: Version): Version => version === 'raw' ? 'finished' : 'raw';
 
+function clampVideoTime(video: HTMLVideoElement, time: number): number {
+  if (!Number.isFinite(time) || time <= 0) return 0;
+  if (Number.isFinite(video.duration) && video.duration > frame) {
+    return Math.min(time, video.duration - frame);
+  }
+  return time;
+}
+
+function waitForMetadata(video: HTMLVideoElement): Promise<void> {
+  if (video.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(video.duration)) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const clean = () => {
+      clearTimeout(timer);
+      video.removeEventListener('loadedmetadata', onReady);
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('error', onFail);
+    };
+    const onReady = () => {
+      if (!Number.isFinite(video.duration)) return;
+      clean();
+      resolve();
+    };
+    const onFail = () => {
+      clean();
+      reject(new Error('Comparison metadata unavailable'));
+    };
+    const timer = window.setTimeout(onFail, 5000);
+    video.addEventListener('loadedmetadata', onReady);
+    video.addEventListener('loadeddata', onReady);
+    video.addEventListener('error', onFail);
+  });
+}
+
 function waitForFrame(video: HTMLVideoElement) {
   const hasFrame = () => !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
   if (hasFrame()) return Promise.resolve();
@@ -35,13 +70,15 @@ function waitForFrame(video: HTMLVideoElement) {
   });
 }
 
-async function align(video: HTMLVideoElement, time: number, tolerance = frame / 2) {
+async function align(video: HTMLVideoElement, time: number, tolerance = frame / 2): Promise<number> {
+  await waitForMetadata(video);
   await waitForFrame(video);
-  const destination = Math.max(0, Math.min(time, video.duration - frame));
+  const destination = clampVideoTime(video, time);
   if (Math.abs(video.currentTime - destination) > tolerance) {
     video.currentTime = destination;
     await waitForFrame(video);
   }
+  return destination;
 }
 
 export function HeroProof() {
@@ -117,6 +154,15 @@ export function HeroProof() {
     };
   }, []);
 
+  function syncSharedDuration() {
+    const durations = versions
+      .map((v) => videos.current[v]?.duration ?? NaN)
+      .filter((d) => Number.isFinite(d) && d > 0);
+    if (durations.length > 0) {
+      setDuration(Math.min(...durations));
+    }
+  }
+
   async function selectVersion(next: Version) {
     if (next === visible.current && !pending.current) return;
     const serial = ++request.current;
@@ -134,18 +180,41 @@ export function HeroProof() {
     pending.current = true;
     setSwitching(true);
     try {
+      await Promise.all([waitForMetadata(source), waitForMetadata(target)]);
+      if (serial !== request.current) return;
       await waitForFrame(source);
       if (serial !== request.current) return;
-      // The visible video keeps running while the alternate is brought to its frame.
+      const shouldResumePlay = playing.current && !source.ended;
+      const tolerance = shouldResumePlay ? frame * 1.5 : frame / 2;
+
+      // Keep the visible stream running while seeking the shadow stream to the valid matching timestamp.
       for (let attempt = 0; attempt < 3; attempt++) {
-        await align(target, source.currentTime, playing.current ? frame * 1.5 : frame / 2);
+        const requestedTime = source.currentTime;
+        const targetDestination = await align(target, requestedTime, tolerance);
         if (serial !== request.current) return;
-        if (!source.seeking && Math.abs(target.currentTime - source.currentTime) <= frame * 1.5) {
-          if (playing.current && target.paused && !target.ended) await target.play();
+
+        if (!shouldResumePlay && !source.paused) {
+          source.pause();
+        }
+        if (!shouldResumePlay && Math.abs(source.currentTime - targetDestination) > tolerance) {
+          await align(source, targetDestination, tolerance);
+          if (serial !== request.current) return;
+        }
+
+        const expectedNow = clampVideoTime(target, source.currentTime);
+        const matchWindow = shouldResumePlay ? frame * 1.5 : frame;
+        if (!source.seeking && Math.abs(target.currentTime - expectedNow) <= matchWindow) {
+          const activePlay = playing.current && !source.ended;
+          if (activePlay && target.paused && !target.ended) {
+            await target.play().catch(() => undefined);
+          }
           if (serial !== request.current) return;
           visible.current = next;
           setVersion(next);
           setPosition(target.currentTime);
+          if (!activePlay) {
+            setPlayback(source.ended || target.ended ? 'ended' : 'paused');
+          }
           return;
         }
       }
@@ -255,7 +324,7 @@ export function HeroProof() {
             <video ref={(element) => { videos.current[item] = element; }} data-version={item}
               muted playsInline preload="none"
               aria-label={item === 'finished' ? 'Finished walkthrough' : 'Raw capture'}
-              onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+              onLoadedMetadata={() => syncSharedDuration()}
               onTimeUpdate={(event) => updatePosition(item, event.currentTarget)}
               onEnded={() => {
                 if (item !== visible.current) return;

@@ -1,14 +1,19 @@
-import { loadMediaBlob } from '../../db/database';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { ExportSettings, Project } from '../../types/project';
+import { projectExpectsAudio, renderDeterministicExportAudio } from '../audio/audioProcessor';
 import { pickSupportedMimeType } from '../capture/captureEngine';
 import { renderFrame } from '../compositor/renderFrame';
 import { getCanvasDimensions, mapTimelineToSource } from '../compositor/timelineMath';
+import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegmenter';
+import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
+import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { sanitizeExportFilename } from './filenameUtils';
 import type { ExportProgress, ExportResult } from './webcodecsExporter';
 
 /**
- * Real-time Canvas.captureStream() + MediaRecorder fallback for browsers without WebCodecs.
+ * Real-time Canvas.captureStream() + MediaRecorder fallback using the shared compositor
+ * and deterministic Web Audio mixer (voice enhance, voiceovers, music bed, click SFX)
+ * for full creative parity where WebCodecs H.264 MP4 is unavailable.
  */
 export async function exportWithWebmFallback(
   project: Project,
@@ -27,45 +32,30 @@ export async function exportWithWebmFallback(
   const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
   const totalFrames = Math.max(1, Math.ceil((editedDurationMs / 1000) * fps));
 
-  const screenRec = await loadMediaBlob(project.media.screenBlobId);
-  if (!screenRec) throw new Error('Source screen recording not found in IndexedDB.');
+  onProgress({
+    phase: 'preparing',
+    currentFrame: 0,
+    totalFrames,
+    percent: 0,
+    elapsedMs: 0,
+    etaMs: 0,
+  });
 
-  const screenUrl = URL.createObjectURL(screenRec.blob);
-  const screenVideo = document.createElement('video');
-  screenVideo.playsInline = true;
-  screenVideo.preload = 'auto';
-  screenVideo.src = screenUrl;
-  screenVideo.muted = project.audioConfig.muted;
-  screenVideo.volume = Math.max(0, Math.min(1, project.audioConfig.volume));
-
-  let webcamUrl: string | null = null;
-  let webcamVideo: HTMLVideoElement | null = null;
+  let mediaAssets: LoadedExportMediaAssets | null = null;
   let captureStream: MediaStream | null = null;
   let audioCtx: AudioContext | null = null;
+  let audioSource: AudioBufferSourceNode | null = null;
+  let usedSegmentation = false;
   let hasAudioTrack = false;
+  let audioOmittedReason: string | undefined;
+  const clock = createBackgroundClock();
+  const wakeLock = await acquireScreenWakeLock();
 
   try {
-    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-    await new Promise<void>((resolve, reject) => {
-      screenVideo.onloadeddata = () => resolve();
-      screenVideo.onerror = () => reject(new Error('Failed to load source video.'));
-    });
-    if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-
-    if (project.media.webcamBlobId && project.webcamConfig.enabled) {
-      const camRec = await loadMediaBlob(project.media.webcamBlobId);
-      if (camRec) {
-        webcamUrl = URL.createObjectURL(camRec.blob);
-        webcamVideo = document.createElement('video');
-        webcamVideo.muted = true;
-        webcamVideo.playsInline = true;
-        webcamVideo.src = webcamUrl;
-        await new Promise<void>((resolve) => {
-          webcamVideo!.onloadeddata = () => resolve();
-          webcamVideo!.onerror = () => resolve();
-        });
-      }
-    }
+    mediaAssets = await loadExportMediaAssets(project, signal);
+    const { videoMap, webcamVideo, customBgImg, brandLogoImg } = mediaAssets;
+    const primaryVideo = videoMap.get(project.media.screenBlobId);
+    if (!primaryVideo) throw new Error('Source screen recording not found in IndexedDB.');
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -74,26 +64,55 @@ export async function exportWithWebmFallback(
     if (!ctx) throw new Error('Unable to create canvas context.');
 
     const stream = canvas.captureStream(fps);
-    if (project.media.hasAudio && !project.audioConfig.muted && typeof AudioContext !== 'undefined') {
-      try {
-        audioCtx = new AudioContext({ sampleRate: 48000 });
-        if (audioCtx.state === 'suspended') {
-          await audioCtx.resume().catch(() => {});
+
+    // Mix full studio audio (Voice Enhance, Noise Gate, Auto-Level, Voiceovers, Ducked Music, Click SFX)
+    if (projectExpectsAudio(project)) {
+      if (typeof AudioContext === 'undefined') {
+        audioOmittedReason = 'Web Audio API is unavailable in this browser.';
+        if (!settings.allowSilentFallback) {
+          throw new Error(
+            'Cannot mix WebM audio because Web Audio API is unavailable. Enable silent export or use a desktop browser.'
+          );
         }
-        const sourceNode = audioCtx.createMediaElementSource(screenVideo);
-        const destNode = audioCtx.createMediaStreamDestination();
-        sourceNode.connect(destNode);
-        for (const audioTrack of destNode.stream.getAudioTracks()) {
-          stream.addTrack(audioTrack);
-          hasAudioTrack = true;
+      } else {
+        try {
+          const targetRate = 48000;
+          const mixed = await renderDeterministicExportAudio(project);
+          if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
+          if (mixed && mixed.totalSamples > 0) {
+            audioCtx = new AudioContext({ sampleRate: targetRate });
+            if (audioCtx.state === 'suspended') {
+              await audioCtx.resume().catch(() => {});
+            }
+            const buf = audioCtx.createBuffer(2, mixed.totalSamples, targetRate);
+            buf.copyToChannel(new Float32Array(mixed.left), 0);
+            buf.copyToChannel(new Float32Array(mixed.right), 1);
+            audioSource = audioCtx.createBufferSource();
+            audioSource.buffer = buf;
+            const destNode = audioCtx.createMediaStreamDestination();
+            audioSource.connect(destNode);
+            for (const audioTrack of destNode.stream.getAudioTracks()) {
+              stream.addTrack(audioTrack);
+              hasAudioTrack = true;
+            }
+          }
+        } catch (audioErr) {
+          if (audioErr instanceof DOMException && audioErr.name === 'AbortError') throw audioErr;
+          audioOmittedReason =
+            audioErr instanceof Error
+              ? audioErr.message
+              : 'Audio mixing failed during WebM export.';
+          if (!settings.allowSilentFallback) {
+            throw new Error(`WebM audio mixing failed: ${audioOmittedReason}`);
+          }
         }
-      } catch {
-        hasAudioTrack = false;
       }
     }
+
     captureStream = stream;
     const mimeType = pickSupportedMimeType(hasAudioTrack);
     const chunks: Blob[] = [];
+    let recorderError: Error | null = null;
     const recorder = new MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: settings.quality === 'high' ? 10_000_000 : 6_000_000,
@@ -101,80 +120,134 @@ export async function exportWithWebmFallback(
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
+    recorder.onerror = () => {
+      recorderError ??= new Error('WebM MediaRecorder encountered an encoding error.');
+    };
 
     const donePromise = new Promise<void>((resolve) => {
       recorder.onstop = () => resolve();
     });
 
     recorder.start(250);
-    await screenVideo.play().catch(() => {});
+    if (audioSource) {
+      audioSource.start();
+    }
+    await primaryVideo.play().catch(() => {});
     if (webcamVideo) await webcamVideo.play().catch(() => {});
 
-    let timelineMs = 0;
-    let lastNow = performance.now();
+    const playbackStartWallMs = performance.now();
+    const frameIntervalMs = Math.max(8, Math.round(1000 / fps));
+    let activeClipVideo: HTMLVideoElement = primaryVideo;
 
-    await new Promise<void>((resolve, reject) => {
-      const tick = (now: number) => {
-        if (signal.aborted) {
-          recorder.stop();
-          reject(new DOMException('Export cancelled', 'AbortError'));
-          return;
-        }
+    while (true) {
+      if (signal.aborted) {
+        if (recorder.state !== 'inactive') recorder.stop();
+        throw new DOMException('Export cancelled', 'AbortError');
+      }
+      if (recorderError) {
+        if (recorder.state !== 'inactive') recorder.stop();
+        throw recorderError;
+      }
 
-        const dt = now - lastNow;
-        lastNow = now;
-        timelineMs += dt;
+      const timelineMs = Math.max(0, performance.now() - playbackStartWallMs);
+      const clampedTimelineMs = Math.min(timelineMs, editedDurationMs);
+      const mapping = mapTimelineToSource(project.clips, clampedTimelineMs);
+      const nextScreenVideo =
+        (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
+        primaryVideo;
 
-        const mapping = mapTimelineToSource(project.clips, timelineMs);
-        if (mapping) {
-          screenVideo.playbackRate = mapping.speed;
-          const expectedSec = mapping.sourceTimeMs / 1000;
-          if (Math.abs(screenVideo.currentTime - expectedSec) > 0.14) {
-            screenVideo.currentTime = expectedSec;
+      if (nextScreenVideo !== activeClipVideo) {
+        activeClipVideo.pause();
+        activeClipVideo = nextScreenVideo;
+      }
+
+      if (mapping) {
+        const expectedSec = mapping.sourceTimeMs / 1000;
+        if (mapping.clip.isFreeze) {
+          if (!activeClipVideo.paused) activeClipVideo.pause();
+          if (Math.abs(activeClipVideo.currentTime - expectedSec) > 0.04) {
+            activeClipVideo.currentTime = expectedSec;
           }
           if (webcamVideo) {
+            if (!webcamVideo.paused) webcamVideo.pause();
+            if (Math.abs(webcamVideo.currentTime - expectedSec) > 0.04) {
+              webcamVideo.currentTime = expectedSec;
+            }
+          }
+        } else {
+          if (activeClipVideo.paused) {
+            void activeClipVideo.play().catch(() => {});
+          }
+          activeClipVideo.playbackRate = mapping.speed;
+          if (Math.abs(activeClipVideo.currentTime - expectedSec) > 0.14) {
+            activeClipVideo.currentTime = expectedSec;
+          }
+          if (webcamVideo) {
+            if (webcamVideo.paused) {
+              void webcamVideo.play().catch(() => {});
+            }
             webcamVideo.playbackRate = mapping.speed;
             if (Math.abs(webcamVideo.currentTime - expectedSec) > 0.16) {
               webcamVideo.currentTime = expectedSec;
             }
           }
         }
+      }
 
-        renderFrame(
-          ctx,
-          project,
-          Math.min(timelineMs, editedDurationMs),
-          { screenVideo, webcamVideo },
-          width,
-          height
-        );
+      let segmentedWebcam: CanvasImageSource | null = null;
+      if (webcamVideo && project.webcamConfig.enabled && project.webcamConfig.bgMode !== 'original') {
+        usedSegmentation = true;
+        segmentedWebcam = await processWebcamFrame(webcamVideo, project.webcamConfig);
+      }
 
-        const elapsedMs = now - startWallMs;
-        const pct = Math.min(99, Math.round((timelineMs / editedDurationMs) * 100));
-        onProgress({
-          phase: 'encoding',
-          currentFrame: Math.min(totalFrames, Math.round((timelineMs / 1000) * fps)),
-          totalFrames,
-          percent: pct,
-          elapsedMs,
-          etaMs: Math.max(0, editedDurationMs - timelineMs),
-        });
+      renderFrame(
+        ctx,
+        project,
+        clampedTimelineMs,
+        {
+          screenVideo: activeClipVideo,
+          webcamVideo,
+          segmentedWebcam,
+          customBgImage: customBgImg,
+          brandLogoImage: brandLogoImg,
+        },
+        width,
+        height
+      );
 
-        if (timelineMs >= editedDurationMs) {
-          recorder.stop();
-          resolve();
-          return;
-        }
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    });
+      const elapsedMs = performance.now() - startWallMs;
+      const pct = Math.min(99, Math.round((clampedTimelineMs / editedDurationMs) * 100));
+      onProgress({
+        phase: 'encoding',
+        currentFrame: Math.min(totalFrames, Math.round((clampedTimelineMs / 1000) * fps)),
+        totalFrames,
+        percent: pct,
+        elapsedMs,
+        etaMs: Math.max(0, editedDurationMs - clampedTimelineMs),
+        speedMultiplier: elapsedMs > 50 ? Number((clampedTimelineMs / elapsedMs).toFixed(2)) : undefined,
+      });
+
+      if (timelineMs >= editedDurationMs) {
+        if (recorder.state !== 'inactive') recorder.stop();
+        break;
+      }
+
+      await clock.waitMs(frameIntervalMs);
+    }
 
     await donePromise;
-    screenVideo.pause();
+    try {
+      audioSource?.stop();
+    } catch {
+      // Ignore already stopped
+    }
+    videoMap.forEach((v) => v.pause());
     webcamVideo?.pause();
 
     const webmBlob = new Blob(chunks, { type: mimeType });
+    if (webmBlob.size === 0) {
+      throw new Error('WebM export produced an empty video file.');
+    }
 
     return {
       blob: webmBlob,
@@ -184,25 +257,18 @@ export async function exportWithWebmFallback(
       elapsedMs: performance.now() - startWallMs,
       hasAudioTrack,
       audioCodec: hasAudioTrack ? 'opus' : undefined,
-      audioOmittedReason:
-        !hasAudioTrack && project.media.hasAudio && !project.audioConfig.muted
-          ? 'Audio capture stream unavailable in MediaRecorder fallback.'
-          : undefined,
+      audioOmittedReason,
     };
   } finally {
     captureStream?.getTracks().forEach((t) => t.stop());
     if (audioCtx) {
       await audioCtx.close().catch(() => {});
     }
-    screenVideo.pause();
-    screenVideo.removeAttribute('src');
-    screenVideo.load();
-    if (webcamVideo) {
-      webcamVideo.pause();
-      webcamVideo.removeAttribute('src');
-      webcamVideo.load();
+    if (usedSegmentation) {
+      disposeCameraSegmenter();
     }
-    URL.revokeObjectURL(screenUrl);
-    if (webcamUrl) URL.revokeObjectURL(webcamUrl);
+    clock.dispose();
+    await wakeLock.release();
+    mediaAssets?.dispose();
   }
 }
