@@ -51,11 +51,17 @@ export function EditorWorkspace({
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [inspectorWidthPx, setInspectorWidthPx] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth < 1340 ? 284 : 304
   );
   const [timelineHeightPx, setTimelineHeightPx] = useState(() => {
-    if (typeof window === 'undefined') return 288;
+    if (typeof window === 'undefined') return 244;
+    if (window.innerWidth < 768) {
+      return Math.min(180, Math.max(132, Math.round(window.innerHeight * 0.28)));
+    }
     if (window.innerHeight <= 740) return 224;
     return 244;
   });
@@ -120,17 +126,36 @@ export function EditorWorkspace({
   }, [activeInspectorTab, selectedZoomId, selectedLayoutId, selectedAnnotationId]);
 
   useEffect(() => {
-    const syncTimelineCap = () => {
-      const cap =
-        window.innerHeight <= 740
-          ? 226
-          : window.innerHeight <= 820
-          ? 256
-          : 460;
-      setTimelineHeightPx((h) => Math.min(h, cap));
+    const mobileQuery = window.matchMedia('(max-width: 767px)');
+    let wasMobile = mobileQuery.matches;
+    const syncViewportLayout = () => {
+      const mobile = mobileQuery.matches;
+      setIsMobileViewport(mobile);
+      if (mobile && !wasMobile) {
+        // When narrowing from desktop to mobile, dismiss desktop sidebar so mobile preview isn't occluded
+        setInspectorOpen(false);
+      }
+      wasMobile = mobile;
+      const minH = mobile ? 132 : 200;
+      const maxH = mobile
+        ? Math.max(132, Math.min(260, window.innerHeight - 270))
+        : window.innerHeight <= 740
+        ? 226
+        : window.innerHeight <= 820
+        ? 256
+        : Math.min(460, Math.max(200, window.innerHeight - 350));
+      setTimelineHeightPx((h) => Math.max(minH, Math.min(h, maxH)));
+      if (!mobile && window.innerWidth < 1024) {
+        setInspectorWidthPx((w) => Math.min(w, 272));
+      }
     };
-    window.addEventListener('resize', syncTimelineCap);
-    return () => window.removeEventListener('resize', syncTimelineCap);
+    syncViewportLayout();
+    mobileQuery.addEventListener('change', syncViewportLayout);
+    window.addEventListener('resize', syncViewportLayout);
+    return () => {
+      mobileQuery.removeEventListener('change', syncViewportLayout);
+      window.removeEventListener('resize', syncViewportLayout);
+    };
   }, []);
 
   const startResizeInspector = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -138,24 +163,43 @@ export function EditorWorkspace({
     const startX = e.clientX;
     const origWidth = inspectorWidthPx;
     const onMove = (ev: PointerEvent) => {
-      const next = Math.max(264, Math.min(380, origWidth + (startX - ev.clientX)));
+      const next = Math.max(252, Math.min(380, origWidth + (startX - ev.clientX)));
       setInspectorWidthPx(next);
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
-  const timelineHeightLimit = () => Math.max(200, Math.min(460, window.innerHeight - 365));
+  const timelineMinHeight = () => (isMobileViewport ? 132 : 200);
+  const timelineHeightLimit = () =>
+    Math.max(
+      timelineMinHeight(),
+      Math.min(isMobileViewport ? 260 : 460, window.innerHeight - (isMobileViewport ? 270 : 350))
+    );
 
-  const closeInspector = () => {
+  const closeInspector = useCallback(() => {
     setInspectorOpen(false);
     const tool = workspaceRef.current?.querySelector<HTMLButtonElement>(`[data-testid="inspector-tab-${activeInspectorTab}"]`);
     tool?.focus();
-  };
+  }, [activeInspectorTab]);
+
+  useEffect(() => {
+    if (!isMobileViewport || !inspectorOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) {
+        e.preventDefault();
+        closeInspector();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isMobileViewport, inspectorOpen, closeInspector]);
 
   const startResizeTimeline = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -163,15 +207,20 @@ export function EditorWorkspace({
     const origHeight = timelineHeightPx;
 
     const onMove = (ev: PointerEvent) => {
-      const next = Math.max(200, Math.min(timelineHeightLimit(), origHeight + (startY - ev.clientY)));
+      const next = Math.max(
+        timelineMinHeight(),
+        Math.min(timelineHeightLimit(), origHeight + (startY - ev.clientY))
+      );
       setTimelineHeightPx(next);
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   useEffect(() => {
@@ -289,7 +338,7 @@ export function EditorWorkspace({
           portraitFocused={portraitFocused}
           onTogglePortraitFocus={tightViewport && project.canvasStyle.aspectRatio === '9:16' ? togglePortraitFocus : undefined}
         />
-        {inspectorOpen && (
+        {inspectorOpen && !isMobileViewport && (
           <>
             <div
               role="separator"
@@ -305,11 +354,11 @@ export function EditorWorkspace({
                   setInspectorWidthPx((w) => Math.min(380, w + 12));
                 } else if (e.key === 'ArrowRight') {
                   e.preventDefault();
-                  setInspectorWidthPx((w) => Math.max(264, w - 12));
+                  setInspectorWidthPx((w) => Math.max(252, w - 12));
                 }
               }}
               hidden={portraitFocused}
-              className={portraitFocused ? "hidden" : "hidden md:flex w-[5px] cursor-col-resize items-center justify-center bg-transparent hover:bg-[var(--brand-periwinkle)]/25 active:bg-[var(--brand-periwinkle)]/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-focus)] group"}
+              className={portraitFocused ? "hidden" : "hidden md:flex w-[5px] cursor-col-resize touch-none items-center justify-center bg-transparent hover:bg-[var(--brand-periwinkle)]/25 active:bg-[var(--brand-periwinkle)]/40 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-focus)] group"}
               title="Drag to resize inspector (Double-click to reset)"
             >
               <div className="w-[1px] h-10 rounded-full bg-[var(--divider-subtle)] group-hover:bg-[var(--brand-periwinkle)] transition-colors" />
@@ -319,6 +368,23 @@ export function EditorWorkspace({
         )}
       </div>
 
+      {/* Dismissible Mobile Inspector Bottom Sheet (preserves preview height) */}
+      {inspectorOpen && isMobileViewport && !portraitFocused && (
+        <div
+          className="fixed inset-0 z-40 flex flex-col justify-end bg-black/50 md:hidden"
+          onClick={closeInspector}
+          data-testid="mobile-inspector-backdrop"
+        >
+          <div onClick={(e) => e.stopPropagation()} className="w-full">
+            <InspectorSidebar
+              widthPx={inspectorWidthPx}
+              onClose={closeInspector}
+              isMobileSheet
+            />
+          </div>
+        </div>
+      )}
+
       {/* Resizable Split Drag Handle */}
       {!portraitFocused && timelineSlot && (
         <div
@@ -326,15 +392,16 @@ export function EditorWorkspace({
           role="separator"
           aria-orientation="horizontal"
           aria-label="Resize timeline panel"
+          data-testid="timeline-resize-handle"
           tabIndex={0}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
             event.preventDefault();
             const delta = event.key === 'ArrowUp' ? 12 : -12;
-            setTimelineHeightPx((height) => Math.max(200, Math.min(timelineHeightLimit(), height + delta)));
+            setTimelineHeightPx((height) => Math.max(timelineMinHeight(), Math.min(timelineHeightLimit(), height + delta)));
           }}
           title="Drag to resize timeline height"
-          className="h-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] bg-[var(--bg-chrome)] hover:bg-[var(--action-primary)]/35 border-t border-[var(--divider-subtle)] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
+          className="h-3 md:h-2.5 touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] bg-[var(--bg-chrome)] hover:bg-[var(--action-primary)]/35 border-t border-[var(--divider-subtle)] cursor-row-resize transition-colors flex items-center justify-center shrink-0 group"
         >
           <div className="w-10 h-0.5 rounded-full bg-[var(--border-control)] group-hover:bg-[var(--text-accent)] transition-colors" />
         </div>
@@ -350,8 +417,8 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {/* Compact Studio Shortcut & Telemetry Bar */}
-      {!portraitFocused && <footer className="h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 flex items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
+      {/* Compact Studio Shortcut & Telemetry Bar (Desktop/Tablet) */}
+      {!portraitFocused && <footer className="hidden md:flex h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
         <div className="hidden min-w-0 items-center gap-3 truncate sm:flex">
           {isCroppingSource ? (
             <span className="text-[var(--status-success-text)] font-medium">

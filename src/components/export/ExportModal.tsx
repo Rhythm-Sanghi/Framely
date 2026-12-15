@@ -353,15 +353,19 @@ export function ExportModal() {
   };
 
   const handleCaptureThumbnailPng = async () => {
+    if (isCapturingPng) return;
+    setExportError(null);
     setIsCapturingPng(true);
     try {
       const res = await renderThumbnailPngBlob(project);
       const pngUrl = URL.createObjectURL(res.blob);
       triggerDownload(pngUrl, res.filename);
       setTimeout(() => URL.revokeObjectURL(pngUrl), 5000);
-      addToast('Downloaded high-res Thumbnail PNG.', 'success');
+      addToast(`Downloaded ${res.filename}.`, 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Thumbnail capture failed', 'error');
+      const msg = err instanceof Error ? err.message : 'Thumbnail capture failed';
+      setExportError(msg);
+      addToast(msg, 'error');
     } finally {
       setIsCapturingPng(false);
     }
@@ -1340,17 +1344,19 @@ export function ExportModal() {
             </button>
             <button
               type="button"
+              data-testid="export-png-frame-btn"
               onClick={() => void handleCaptureThumbnailPng()}
               disabled={isCapturingPng}
-              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              aria-busy={isCapturingPng}
+              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               title="Capture current styled frame as high-res PNG"
             >
               {isCapturingPng ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-[var(--text-accent)]" />
               ) : (
                 <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
               )}
-              PNG Frame
+              {isCapturingPng ? 'Capturing PNG...' : 'PNG Frame'}
             </button>
             <button
               type="button"

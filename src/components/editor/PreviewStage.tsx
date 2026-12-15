@@ -138,6 +138,12 @@ export function PreviewStage({
 
     setMediaReady(false);
     setMediaError(null);
+    // Clear any stale frame from a previously open project immediately
+    const canvasEl = canvasRef.current;
+    const clearCtx = canvasEl?.getContext('2d');
+    if (canvasEl && clearCtx) {
+      clearCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    }
 
     const loadMedia = async () => {
       const screenRec = await loadMediaBlob(project.media.screenBlobId);
@@ -186,7 +192,53 @@ export function PreviewStage({
         webcamVideoRef.current = null;
       }
 
-      if (!cancelled) {
+      if (cancelled) return;
+
+      // Pre-warm the initial frame at the current playhead before revealing the canvas to avoid a black flash
+      const latestProj = useProjectStore.getState().project;
+      const startMs = useProjectStore.getState().currentTimeMs;
+      const initMapping = latestProj ? mapTimelineToSource(latestProj.clips, startMs) : null;
+      if (initMapping && initMapping.sourceTimeMs > 40) {
+        const initSec = initMapping.sourceTimeMs / 1000;
+        const seekInit = (vid: HTMLVideoElement | null) =>
+          new Promise<void>((resolve) => {
+            if (!vid) { resolve(); return; }
+            const clamped = Math.max(0, Math.min(initSec, Number.isFinite(vid.duration) && vid.duration > 0.02 ? vid.duration - 0.02 : initSec));
+            if (Math.abs(vid.currentTime - clamped) <= 0.02) { resolve(); return; }
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(t);
+              vid.removeEventListener('seeked', finish);
+              resolve();
+            };
+            const t = setTimeout(finish, 250);
+            vid.addEventListener('seeked', finish);
+            vid.currentTime = clamped;
+          });
+        await Promise.all([seekInit(sv), seekInit(webcamVideoRef.current)]);
+      }
+
+      if (!cancelled && latestProj) {
+        const stageCanvas = canvasRef.current;
+        const stageCtx = stageCanvas?.getContext('2d');
+        if (stageCanvas && stageCtx && sv.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          renderFrame(
+            stageCtx,
+            latestProj,
+            startMs,
+            {
+              screenVideo: sv,
+              webcamVideo: webcamVideoRef.current,
+              segmentedWebcam: segmentedWebcamRef.current,
+              customBgImage: customBgRef.current,
+              brandLogoImage: brandLogoRef.current,
+            },
+            stageCanvas.width,
+            stageCanvas.height
+          );
+        }
         setMediaReady(true);
       }
     };

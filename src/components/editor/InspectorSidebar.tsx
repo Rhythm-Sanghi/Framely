@@ -46,7 +46,17 @@ import { TranscriptPanel } from './TranscriptPanel';
 
 const SOLID_COLOR_PRESETS = ['#0C0C0E', '#18181D', '#242429', '#596FC9', '#F7F7F5'];
 
-export function InspectorSidebar({ widthPx = 304, onClose, hidden }: { widthPx?: number; onClose: () => void; hidden?: boolean }) {
+export function InspectorSidebar({
+  widthPx = 304,
+  onClose,
+  hidden,
+  isMobileSheet = false,
+}: {
+  widthPx?: number;
+  onClose: () => void;
+  hidden?: boolean;
+  isMobileSheet?: boolean;
+}) {
   const project = useProjectStore((s) => s.project);
   const activeTab = useProjectStore((s) => s.activeInspectorTab);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
@@ -83,17 +93,30 @@ export function InspectorSidebar({ widthPx = 304, onClose, hidden }: { widthPx?:
       aria-label="Editing Inspector"
       style={{ '--inspector-w': `${widthPx}px` } as React.CSSProperties}
       hidden={hidden}
-      className={hidden ? "hidden" : "w-full md:w-[var(--inspector-w)] border-t md:border-t-0 md:border-l border-[var(--divider-subtle)] bg-[var(--bg-panel)] flex flex-col shrink-0 min-h-0 max-h-[48%] md:max-h-none"}
+      className={
+        hidden
+          ? 'hidden'
+          : isMobileSheet
+          ? 'w-full max-h-[64dvh] rounded-t-[var(--radius-lg)] border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] shadow-[var(--shadow-dialog)] flex flex-col min-h-0 pb-[env(safe-area-inset-bottom)]'
+          : 'w-full md:w-[var(--inspector-w)] border-t md:border-t-0 md:border-l border-[var(--divider-subtle)] bg-[var(--bg-panel)] flex flex-col shrink-0 min-h-0'
+      }
     >
       {/* Contextual Inspector Header (44px) */}
-      <div className="h-10 md:h-11 px-3 md:px-4 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)]/60 flex items-center justify-between gap-2 shrink-0">
+      <div className="h-11 px-3 md:px-4 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)]/60 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <ActiveToolIcon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
           <h2 className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
             {activeTool.panelTitle}
           </h2>
         </div>
-        <IconButton variant="ghost" size="sm" aria-label="Close inspector" onClick={onClose} className="md:hidden">
+        <IconButton
+          variant="ghost"
+          size="sm"
+          aria-label="Close inspector"
+          data-testid="close-inspector-btn"
+          onClick={onClose}
+          className="md:hidden min-h-9 min-w-9"
+        >
           <X className="size-4" strokeWidth={1.75} />
         </IconButton>
       </div>
@@ -465,20 +488,6 @@ export function InspectorSidebar({ widthPx = 304, onClose, hidden }: { widthPx?:
                 checked={canvasStyle.insetBorder}
                 onChange={(v) => updateCanvasStyle({ insetBorder: v })}
               />
-              {canvasStyle.deviceFrame === 'macos-sonoma' && (
-                <TextInput
-                  label="Window Title"
-                  value={canvasStyle.macWindowTitle}
-                  onChange={(e) => updateCanvasStyle({ macWindowTitle: e.target.value })}
-                />
-              )}
-              {canvasStyle.deviceFrame === 'minimal-browser' && (
-                <TextInput
-                  label="Browser Address Bar"
-                  value={canvasStyle.browserUrl ?? 'app.framely.studio'}
-                  onChange={(e) => updateCanvasStyle({ browserUrl: e.target.value })}
-                />
-              )}
               <ToggleField
                 label="Smart 9:16 Vertical Follow-Crop"
                 checked={canvasStyle.smartFollowCrop ?? true}

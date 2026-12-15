@@ -317,7 +317,7 @@ export function CanvasOverlayController({
               width: `${widthPct}%`,
               height: `${heightPct}%`,
             }}
-            className={`pointer-events-auto absolute cursor-move rounded-[var(--radius-xs)] transition-colors ${
+            className={`pointer-events-auto touch-none absolute cursor-move rounded-[var(--radius-xs)] transition-colors ${
               isSelected
                 ? 'border-2 border-[var(--brand-periwinkle)] bg-[var(--action-primary)]/10 shadow-[0_0_0_1px_rgba(255,255,255,0.22)]'
                 : 'border border-[var(--brand-periwinkle)]/45 hover:border-[var(--brand-periwinkle)]'
@@ -349,7 +349,7 @@ export function CanvasOverlayController({
                       }
                     );
                   }}
-                  className={`absolute w-2.5 h-2.5 rounded-[2px] bg-[var(--brand-porcelain)] border border-[var(--brand-periwinkle)] shadow ${
+                  className={`touch-none absolute w-3.5 h-3.5 rounded-[2px] bg-[var(--brand-porcelain)] border border-[var(--brand-periwinkle)] shadow before:content-[''] before:absolute before:-inset-2 ${
                     corner === 'nw'
                       ? '-top-1.5 -left-1.5 cursor-nwse-resize'
                       : corner === 'ne'
@@ -414,10 +414,14 @@ export function CanvasOverlayController({
             width: `${webcamBoxPct.width}%`,
             height: `${webcamBoxPct.height}%`,
           }}
-          className="pointer-events-auto absolute border border-[var(--brand-periwinkle)]/55 hover:border-[var(--brand-periwinkle)] rounded-[var(--radius-md)] cursor-move group"
+          data-testid="webcam-overlay-box"
+          className="pointer-events-auto touch-none absolute border border-[var(--brand-periwinkle)]/65 hover:border-[var(--brand-periwinkle)] rounded-[var(--radius-md)] cursor-move group"
           title="Drag Webcam PiP position or resize corner"
         >
           <div
+            data-testid="webcam-resize-handle"
+            aria-label="Resize webcam overlay"
+            title="Drag corner to resize camera overlay"
             onPointerDown={(e) => {
               const origSize = activePlacement.sizePercent;
               runTransactionalDrag(
@@ -433,7 +437,7 @@ export function CanvasOverlayController({
                 }
               );
             }}
-            className="opacity-0 group-hover:opacity-100 absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-[2px] bg-[var(--brand-porcelain)] border border-[var(--brand-periwinkle)] shadow cursor-nwse-resize transition-opacity"
+            className="touch-none opacity-90 hover:opacity-100 active:scale-110 absolute -bottom-2 -right-2 w-4 h-4 rounded-[3px] bg-[var(--brand-porcelain)] border-2 border-[var(--brand-periwinkle)] shadow cursor-nwse-resize transition-transform before:content-[''] before:absolute before:-inset-3"
           />
         </div>
       )}
