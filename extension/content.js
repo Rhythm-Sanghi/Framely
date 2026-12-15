@@ -339,7 +339,7 @@
     if (event.data.type === 'SSW_PING_EXTENSION') {
       chrome.runtime.sendMessage({ type: 'SSW_REGISTER_STUDIO' }).catch(() => {});
       window.postMessage(
-        { source: 'ssw-extension', type: 'SSW_PONG_EXTENSION', version: '2.0.1' },
+        { source: 'ssw-extension', type: 'SSW_PONG_EXTENSION', version: '2.1.0' },
         window.location.origin
       );
     } else if (event.data.type === 'SSW_START_TELEMETRY') {

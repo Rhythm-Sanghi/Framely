@@ -46,6 +46,9 @@ export function parseStoreZipEntries(
   if (buf.byteLength < 22) {
     throw new Error('Corrupted .framely archive: file is empty or truncated.');
   }
+  if (buf.byteLength > MAX_ARCHIVE_BYTES) {
+    throw new Error('Archive exceeds 1.5 GB browser import limit.');
+  }
 
   const bytes = new Uint8Array(buf);
   const view = new DataView(buf);
@@ -57,7 +60,12 @@ export function parseStoreZipEntries(
 
   while (pos + 30 <= bytes.length) {
     const sig = view.getUint32(pos, true);
-    if (sig !== 0x04034b50) break;
+    if (sig !== 0x04034b50) {
+      if (pos === 0) {
+        throw new Error('Corrupted .framely archive: missing ZIP header.');
+      }
+      break;
+    }
     if (++entryCount > maxEntries) {
       throw new Error('Invalid .framely archive: too many archive entries.');
     }
@@ -71,6 +79,9 @@ export function parseStoreZipEntries(
     const uncompSize = view.getUint32(pos + 22, true);
     const nameLen = view.getUint16(pos + 26, true);
     const extraLen = view.getUint16(pos + 28, true);
+    if (nameLen === 0 || nameLen > 1024) {
+      throw new Error('Corrupted .framely archive: invalid entry filename length.');
+    }
     const nameStart = pos + 30;
     const dataStart = nameStart + nameLen + extraLen;
 

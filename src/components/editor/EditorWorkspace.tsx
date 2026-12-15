@@ -30,6 +30,13 @@ export function EditorWorkspace({
   const flushPendingSave = useProjectStore((s) => s.flushPendingSave);
   const isDemo = useProjectStore((s) => s.isDemo);
   const saveStatus = useProjectStore((s) => s.saveStatus);
+  const syncConflict = useProjectStore((s) => s.syncConflict);
+  const isSyncConflictModalOpen = useProjectStore((s) => s.isSyncConflictModalOpen);
+  const setSyncConflictModalOpen = useProjectStore((s) => s.setSyncConflictModalOpen);
+  const reloadRemoteConflictVersion = useProjectStore((s) => s.reloadRemoteConflictVersion);
+  const saveConflictAsCopy = useProjectStore((s) => s.saveConflictAsCopy);
+  const overwriteWithLocalConflict = useProjectStore((s) => s.overwriteWithLocalConflict);
+  const discardRemoteDeletedProject = useProjectStore((s) => s.discardRemoteDeletedProject);
   const keepDemo = useProjectStore((s) => s.keepDemo);
   const applyLook = useProjectStore((s) => s.applyLook);
   const setActiveInspectorTab = useProjectStore((s) => s.setActiveInspectorTab);
@@ -43,6 +50,8 @@ export function EditorWorkspace({
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
   const [isReturning, setIsReturning] = useState(false);
+  const [isResolvingConflict, setIsResolvingConflict] = useState(false);
+  const [confirmOverwriteConflict, setConfirmOverwriteConflict] = useState(false);
   const [tightViewport, setTightViewport] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(max-width: 767px), (max-height: 740px)').matches
   );
@@ -298,9 +307,18 @@ export function EditorWorkspace({
           onBack={() => {
             if (isReturning || (isDemo && saveStatus === 'saving')) return;
             setIsReturning(true);
-            void flushPendingSave().finally(() => {
+            void flushPendingSave().then((ok) => {
               setIsReturning(false);
-              setView('landing');
+              if (useProjectStore.getState().syncConflict) {
+                setSyncConflictModalOpen(true);
+                return;
+              }
+              if (ok || isDemo) {
+                setView('landing');
+              } else {
+                setSyncConflictModalOpen(false);
+                setView('landing');
+              }
             });
           }}
           isReturning={isReturning || (isDemo && saveStatus === 'saving')}
@@ -451,6 +469,151 @@ export function EditorWorkspace({
       </footer>}
       {exportModalSlot}
       <QuickTourModal />
+      {syncConflict && isSyncConflictModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="presentation"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setConfirmOverwriteConflict(false);
+              setSyncConflictModalOpen(false);
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sync-conflict-title"
+            data-testid="sync-conflict-dialog"
+            className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h2 id="sync-conflict-title" className="text-base font-semibold text-[var(--text-primary)]">
+                {syncConflict.reason === 'deleted-remotely'
+                  ? 'Project removed in another tab'
+                  : 'Newer edits saved in another tab'}
+              </h2>
+              <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                {syncConflict.reason === 'deleted-remotely'
+                  ? 'Another browser tab deleted this project from local storage. Automatic saving is paused so neither copy is changed silently.'
+                  : 'Another browser tab saved a newer revision of this project while this tab was open. Automatic saving is paused so your edits and the newer saved revision are both protected.'}
+              </p>
+              {syncConflict.remoteProject && (
+                <p className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  Saved in other tab: {new Date(syncConflict.remoteProject.updatedAt).toLocaleTimeString()} · Current tab edits preserved in memory
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <Button
+                variant="primary"
+                size="md"
+                data-testid="conflict-save-copy-btn"
+                disabled={isResolvingConflict}
+                onClick={() => {
+                  setIsResolvingConflict(true);
+                  setConfirmOverwriteConflict(false);
+                  void saveConflictAsCopy().finally(() => setIsResolvingConflict(false));
+                }}
+              >
+                Save my edits as a separate copy
+              </Button>
+
+              {syncConflict.reason === 'conflict' && syncConflict.remoteProject && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  data-testid="conflict-reload-btn"
+                  disabled={isResolvingConflict}
+                  onClick={() => {
+                    setIsResolvingConflict(true);
+                    setConfirmOverwriteConflict(false);
+                    void reloadRemoteConflictVersion().finally(() => setIsResolvingConflict(false));
+                  }}
+                >
+                  Reload latest saved version (discard unsaved tab edits)
+                </Button>
+              )}
+
+              {!confirmOverwriteConflict ? (
+                <Button
+                  variant="ghost"
+                  size="md"
+                  data-testid="conflict-request-overwrite-btn"
+                  disabled={isResolvingConflict}
+                  onClick={() => setConfirmOverwriteConflict(true)}
+                >
+                  {syncConflict.reason === 'deleted-remotely'
+                    ? 'Restore this project from current tab...'
+                    : 'Replace newer version with current tab...'}
+                </Button>
+              ) : (
+                <div className="rounded-[var(--radius-sm)] border border-[var(--status-error)]/40 bg-[var(--status-error)]/10 p-3 space-y-2">
+                  <p className="text-xs text-[var(--status-error-text)] font-medium">
+                    Confirm overwriting the saved storage state with this tab&apos;s edits?
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      data-testid="conflict-confirm-overwrite-btn"
+                      disabled={isResolvingConflict}
+                      onClick={() => {
+                        setIsResolvingConflict(true);
+                        void overwriteWithLocalConflict().finally(() => {
+                          setConfirmOverwriteConflict(false);
+                          setIsResolvingConflict(false);
+                        });
+                      }}
+                    >
+                      Confirm Replace
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isResolvingConflict}
+                      onClick={() => setConfirmOverwriteConflict(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-1 border-t border-[var(--divider-subtle)]">
+                {syncConflict.reason === 'deleted-remotely' ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    data-testid="conflict-discard-deleted-btn"
+                    disabled={isResolvingConflict}
+                    onClick={() => {
+                      setConfirmOverwriteConflict(false);
+                      discardRemoteDeletedProject();
+                    }}
+                  >
+                    Discard &amp; return to Projects
+                  </Button>
+                ) : (
+                  <span className="text-[11px] text-[var(--text-muted)]">Click Sync conflict anytime to resolve</span>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-testid="conflict-dismiss-btn"
+                  onClick={() => {
+                    setConfirmOverwriteConflict(false);
+                    setSyncConflictModalOpen(false);
+                  }}
+                >
+                  Keep editing first
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

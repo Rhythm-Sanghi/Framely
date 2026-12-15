@@ -1,4 +1,9 @@
-import { deleteMediaBlob, loadMediaBlob, openDemoMedia, saveMediaBlob, saveProject, type MediaBlobRecord } from '../../db/database';
+import {
+  loadMediaBlob,
+  openDemoMedia,
+  saveImportedArchiveTransaction,
+  type MediaBlobRecord,
+} from '../../db/database';
 import { sanitizeExportFilename } from '../export/filenameUtils';
 import { collectProjectBlobIds, ensureProjectDefaults, type Project } from '../../types/project';
 import {
@@ -138,6 +143,7 @@ export async function importFramelyArchive(
   if (file.size > MAX_ARCHIVE_BYTES) {
     throw new Error('Archive exceeds 1.5 GB browser import limit.');
   }
+  options?.signal?.throwIfAborted?.();
 
   const buf = await file.arrayBuffer();
   const decoder = new TextDecoder();
@@ -239,102 +245,89 @@ export async function importFramelyArchive(
 
   const now = Date.now();
   const blobIdMap = new Map<string, string>();
-  const writtenBlobIds: string[] = [];
-  const temporaryRecords: MediaBlobRecord[] = [];
+  const stagedRecords: MediaBlobRecord[] = [];
 
-  try {
-    let idx = 0;
-    for (const [name, data] of files.entries()) {
-      if (!name.startsWith('media/')) continue;
-      const oldId = name.slice('media/'.length);
-      if (!oldId || oldId.includes('..') || oldId.includes('/')) continue;
-      const newId = `media_imp_${now}_${idx++}_${Math.random().toString(36).slice(2, 7)}`;
-      blobIdMap.set(oldId, newId);
-      const mimeType = mimeMap[oldId] || 'application/octet-stream';
-      const copy = new Uint8Array(data.length);
-      copy.set(data);
-      const blob = new Blob([copy.buffer], { type: mimeType });
-      if (options?.demo) {
-        temporaryRecords.push({ id: newId, blob, mimeType, createdAt: now });
-      } else {
-        await saveMediaBlob(newId, blob, mimeType);
-        writtenBlobIds.push(newId);
-      }
-    }
-
-    // Strictly remap only blobs present in THIS archive so crafted archives cannot
-    // alias or expose local IndexedDB blobs owned by other projects.
-    const remap = (oldId?: string): string | undefined =>
-      oldId ? blobIdMap.get(oldId) : undefined;
-    const remappedPrimaryScreen = remap(srcProj.media.screenBlobId);
-    if (!remappedPrimaryScreen) {
-      throw new Error('Corrupted .framely archive: missing primary media track.');
-    }
-
-    const remapped: Project = {
-      ...srcProj,
-      title: srcProj.title.trim().slice(0, 160) || 'Restored Project',
-      id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
-      updatedAt: now,
-      media: {
-        ...srcProj.media,
-        screenBlobId: remappedPrimaryScreen,
-        webcamBlobId: remap(srcProj.media.webcamBlobId),
-      },
-      canvasStyle: {
-        ...srcProj.canvasStyle,
-        customImageId: remap(srcProj.canvasStyle?.customImageId),
-      },
-      musicTrack: srcProj.musicTrack
-        ? { ...srcProj.musicTrack, blobId: remap(srcProj.musicTrack.blobId) }
-        : srcProj.musicTrack,
-      brandWatermark: srcProj.brandWatermark
-        ? { ...srcProj.brandWatermark, logoBlobId: remap(srcProj.brandWatermark.logoBlobId) }
-        : srcProj.brandWatermark,
-      clips: srcProj.clips.map((c) => ({
-        ...c,
-        sourceBlobId: remap(c.sourceBlobId),
-      })),
-      voiceoverClips: srcProj.voiceoverClips
-        ?.map((v) => {
-          const nextBlobId = remap(v.blobId);
-          return nextBlobId ? { ...v, blobId: nextBlobId } : null;
-        })
-        .filter((v): v is NonNullable<typeof v> => v !== null),
-      titleCards: srcProj.titleCards?.map((t) => ({
-        ...t,
-        logoBlobId: remap(t.logoBlobId),
-      })),
-      snapshots: Array.isArray(srcProj.snapshots)
-        ? srcProj.snapshots.slice(0, 8).map((snap) => ({
-            ...snap,
-            canvasStyle: {
-              ...snap.canvasStyle,
-              customImageId: remap(snap.canvasStyle?.customImageId),
-            },
-            clips: Array.isArray(snap.clips)
-              ? snap.clips.map((c) => ({ ...c, sourceBlobId: remap(c.sourceBlobId) }))
-              : snap.clips,
-            titleCards: snap.titleCards?.map((t) => ({
-              ...t,
-              logoBlobId: remap(t.logoBlobId),
-            })),
-          }))
-        : undefined,
-    };
-
-    const hydrated = ensureProjectDefaults(remapped);
-    if (options?.demo) {
-      options.signal?.throwIfAborted();
-      openDemoMedia(temporaryRecords);
-    } else {
-      await saveProject(hydrated);
-    }
-    return hydrated;
-  } catch (err) {
-    for (const id of writtenBlobIds) {
-      await deleteMediaBlob(id).catch(() => {});
-    }
-    throw err;
+  let idx = 0;
+  for (const [name, data] of files.entries()) {
+    if (!name.startsWith('media/')) continue;
+    const oldId = name.slice('media/'.length);
+    if (!oldId || oldId.includes('..') || oldId.includes('/')) continue;
+    const newId = `media_imp_${now}_${idx++}_${Math.random().toString(36).slice(2, 7)}`;
+    blobIdMap.set(oldId, newId);
+    const mimeType = mimeMap[oldId] || 'application/octet-stream';
+    const copy = new Uint8Array(data.length);
+    copy.set(data);
+    const blob = new Blob([copy.buffer], { type: mimeType });
+    stagedRecords.push({ id: newId, blob, mimeType, createdAt: now });
   }
+
+  // Strictly remap only blobs present in THIS archive so crafted archives cannot
+  // alias or expose local IndexedDB blobs owned by other projects.
+  const remap = (oldId?: string): string | undefined =>
+    oldId ? blobIdMap.get(oldId) : undefined;
+  const remappedPrimaryScreen = remap(srcProj.media.screenBlobId);
+  if (!remappedPrimaryScreen) {
+    throw new Error('Corrupted .framely archive: missing primary media track.');
+  }
+
+  const remapped: Project = {
+    ...srcProj,
+    title: srcProj.title.trim().slice(0, 160) || 'Restored Project',
+    id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    updatedAt: now,
+    media: {
+      ...srcProj.media,
+      screenBlobId: remappedPrimaryScreen,
+      webcamBlobId: remap(srcProj.media.webcamBlobId),
+    },
+    canvasStyle: {
+      ...srcProj.canvasStyle,
+      customImageId: remap(srcProj.canvasStyle?.customImageId),
+    },
+    musicTrack: srcProj.musicTrack
+      ? { ...srcProj.musicTrack, blobId: remap(srcProj.musicTrack.blobId) }
+      : srcProj.musicTrack,
+    brandWatermark: srcProj.brandWatermark
+      ? { ...srcProj.brandWatermark, logoBlobId: remap(srcProj.brandWatermark.logoBlobId) }
+      : srcProj.brandWatermark,
+    clips: srcProj.clips.map((c) => ({
+      ...c,
+      sourceBlobId: remap(c.sourceBlobId),
+    })),
+    voiceoverClips: srcProj.voiceoverClips
+      ?.map((v) => {
+        const nextBlobId = remap(v.blobId);
+        return nextBlobId ? { ...v, blobId: nextBlobId } : null;
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null),
+    titleCards: srcProj.titleCards?.map((t) => ({
+      ...t,
+      logoBlobId: remap(t.logoBlobId),
+    })),
+    snapshots: Array.isArray(srcProj.snapshots)
+      ? srcProj.snapshots.slice(0, 8).map((snap) => ({
+          ...snap,
+          canvasStyle: {
+            ...snap.canvasStyle,
+            customImageId: remap(snap.canvasStyle?.customImageId),
+          },
+          clips: Array.isArray(snap.clips)
+            ? snap.clips.map((c) => ({ ...c, sourceBlobId: remap(c.sourceBlobId) }))
+            : snap.clips,
+          titleCards: snap.titleCards?.map((t) => ({
+            ...t,
+            logoBlobId: remap(t.logoBlobId),
+          })),
+        }))
+      : undefined,
+  };
+
+  const hydrated = ensureProjectDefaults(remapped);
+  options?.signal?.throwIfAborted?.();
+  if (options?.demo) {
+    openDemoMedia(stagedRecords);
+  } else {
+    await saveImportedArchiveTransaction(hydrated, stagedRecords);
+  }
+  return hydrated;
 }

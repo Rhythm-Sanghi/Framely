@@ -20,7 +20,7 @@ Record your screen, camera, or microphone, polish edits in Studio with zooms, on
 - **Captions, Audio Cleanup & Privacy Redaction:**
   - **Caption Editing & On-Device Transcription:** Edit captions inline offline or import/export `.SRT`/`.VTT` files; optionally generate timed speech captions locally via on-device **Whisper** (`@huggingface/transformers`, WebGPU with WASM fallback).
   - **Audio Cleanup:** Local 85 Hz Voice Enhance high-pass filter, Noise Reduction, Auto-Level normalization, master/clip volume, fade-in/out ramps, reviewable silence/pause detection & cut, voiceover recording, click SFX (when clicks are tracked), and ducked background music.
-  - **Overlays & Privacy Redaction:** Irreversible **Solid Mask** concealment, Privacy Blur and Mosaic boxes, Spotlight Dimmer, arrows, shapes, text callouts, timeline-aligned chapters & recording bookmarks (`M`), lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for review.
+  - **Overlays & Privacy Redaction:** **Solid Mask** concealment in rendered video/frame exports (note: source recordings and portable `.framely` archives retain original unredacted footage), visual Privacy Blur and Mosaic overlays (not guaranteed irreversible redaction), Spotlight Dimmer, arrows, shapes, text callouts, timeline-aligned chapters & recording bookmarks (`M`), lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for review.
 - **Local Export, Organization & Storage Architecture:**
   - Non-realtime WebCodecs H.264 + AAC/Opus `.mp4` export (`mp4-muxer`) with custom saved export presets, multi-aspect batch pack (`16:9`, `9:16`, `1:1`), automatic Origin Private File System (OPFS) streaming and Web Locks protection for exports over 150 MB, plus File System Access **Stream to Disk** where supported.
   - Local Project Library supporting search, sort, pins, safe shared-media duplication, lightweight edit snapshots, reusable Styles, and safe deletion confirmation alongside `.framely` portable archives.
@@ -66,6 +66,7 @@ Run checks and production build:
 npm run lint
 npm run typecheck
 npm run test:unit
+npm audit --audit-level=moderate
 npm run build
 npm run test:e2e
 ```
@@ -80,6 +81,8 @@ npm run test:e2e
 - [Getting Started Guide](./docs/GETTING_STARTED.md)
 - [Browser Compatibility & Known Limitations](./docs/COMPATIBILITY.md)
 - [Privacy & Local Storage Architecture](./docs/PRIVACY.md)
+- [Security Policy](./SECURITY.md)
+- [Contributing Guide](./CONTRIBUTING.md)
 - [Frequently Asked Questions](./docs/FAQ.md)
 - [Changelog](./CHANGELOG.md)
 

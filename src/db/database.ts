@@ -77,12 +77,13 @@ export function discardDemoMedia(): void {
   demoMedia = null;
 }
 
-export async function keepDemoMediaAndProject(project: Project): Promise<void> {
+export async function keepDemoMediaAndProject(project: Project): Promise<number> {
   const records = demoMedia;
   if (!records) throw new Error('The demo is no longer open.');
 
+  let savedTs = project.updatedAt;
   await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    await putProject(project);
+    savedTs = await putProject(project);
     // Include any media the user added while the first writes were in flight.
     let savedCount = 0;
     while (savedCount !== records.size) {
@@ -92,6 +93,7 @@ export async function keepDemoMediaAndProject(project: Project): Promise<void> {
   });
   if (demoMedia === records) demoMedia = null;
   notifyDataSync('projects-changed');
+  return savedTs;
 }
 
 export async function saveBrandPreset(preset: BrandPreset): Promise<void> {
@@ -108,9 +110,10 @@ export async function deleteBrandPreset(id: string): Promise<void> {
 
 let lastMonotonicProjectTs = 0;
 
-async function putProject(project: Project): Promise<number> {
+async function putProject(project: Project, existingUpdatedAt?: number): Promise<number> {
   const now = Date.now();
-  lastMonotonicProjectTs = Math.max(now, lastMonotonicProjectTs + 1);
+  lastMonotonicProjectTs = Math.max(now, lastMonotonicProjectTs + 1, (existingUpdatedAt ?? 0) + 1);
+  project.updatedAt = lastMonotonicProjectTs;
   await db.projects.put({
     ...project,
     updatedAt: lastMonotonicProjectTs,
@@ -118,10 +121,57 @@ async function putProject(project: Project): Promise<number> {
   return lastMonotonicProjectTs;
 }
 
+export type SaveProjectCheckedResult =
+  | { ok: true; updatedAt: number }
+  | { ok: false; reason: 'conflict' | 'deleted-remotely'; remoteProject?: Project };
+
+export async function saveProjectChecked(
+  project: Project,
+  options?: { expectedUpdatedAt?: number; forceOverwrite?: boolean }
+): Promise<SaveProjectCheckedResult> {
+  let result: SaveProjectCheckedResult = { ok: true, updatedAt: project.updatedAt };
+  await db.transaction('rw', db.projects, async () => {
+    const existing = await db.projects.get(project.id);
+    if (!options?.forceOverwrite && options?.expectedUpdatedAt !== undefined) {
+      if (!existing) {
+        result = { ok: false, reason: 'deleted-remotely' };
+        return;
+      }
+      if (existing.updatedAt > options.expectedUpdatedAt) {
+        result = { ok: false, reason: 'conflict', remoteProject: existing };
+        return;
+      }
+    }
+    const nextTs = await putProject(project, existing?.updatedAt);
+    result = { ok: true, updatedAt: nextTs };
+  });
+  if (result.ok) {
+    notifyDataSync('projects-changed');
+  }
+  return result;
+}
+
 export async function saveProject(project: Project): Promise<number> {
-  const ts = await putProject(project);
+  const res = await saveProjectChecked(project, { forceOverwrite: true });
+  if (!res.ok) {
+    throw new Error('Failed to save project.');
+  }
+  return res.updatedAt;
+}
+
+export async function saveImportedArchiveTransaction(
+  project: Project,
+  mediaRecords: MediaBlobRecord[]
+): Promise<number> {
+  let savedTs = project.updatedAt;
+  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+    if (mediaRecords.length > 0) {
+      await db.mediaBlobs.bulkPut(mediaRecords);
+    }
+    savedTs = await putProject(project);
+  });
   notifyDataSync('projects-changed');
-  return ts;
+  return savedTs;
 }
 
 export async function loadProject(id: string): Promise<Project | undefined> {

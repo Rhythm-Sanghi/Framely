@@ -63,11 +63,14 @@ import {
 } from '../types/telemetry';
 import {
   discardDemoMedia,
+  duplicateProject,
   keepDemoMediaAndProject,
+  loadMediaBlob,
   loadProject,
-  saveProject,
+  saveProjectChecked,
   subscribeDbUpgradeBlocked,
 } from '../db/database';
+import { subscribeDataSync } from '../db/recordingSessionLocks';
 
 export type AppView = 'landing' | 'recording-setup' | 'recording' | 'editor';
 
@@ -106,7 +109,15 @@ interface UIAndPlaybackState {
   isCroppingSource: boolean;
   previewLookId: string | null;
   showSafeAreaGuides: boolean;
-  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+  syncConflict: {
+    projectId: string;
+    reason: 'conflict' | 'deleted-remotely';
+    localProject: Project;
+    remoteProject: Project | null;
+    detectedAt: number;
+  } | null;
+  isSyncConflictModalOpen: boolean;
   lastSavedAt: number | null;
   isDemo: boolean;
   toasts: ToastMessage[];
@@ -163,6 +174,11 @@ interface ProjectActions {
   setThumbnailModalOpen: (open: boolean) => void;
   setSupportModalOpen: (open: boolean) => void;
   setWalkthroughOpen: (open: boolean) => void;
+  setSyncConflictModalOpen: (open: boolean) => void;
+  reloadRemoteConflictVersion: () => Promise<boolean>;
+  saveConflictAsCopy: () => Promise<Project | null>;
+  overwriteWithLocalConflict: () => Promise<boolean>;
+  discardRemoteDeletedProject: () => void;
   setPreviewQuality: (quality: 'auto' | '720p' | '480p') => void;
   setIsCroppingSource: (active: boolean) => void;
   addToast: (message: string, type?: ToastMessage['type']) => void;
@@ -236,7 +252,6 @@ let suppressAutoPersistProject: Project | null = null;
 let activeSavePromise: Promise<boolean> | null = null;
 let persistSeq = 0;
 const lastKnownDbUpdatedAt = new Map<string, number>();
-let conflictWarnedForId: string | null = null;
 
 if (typeof window !== 'undefined') {
   subscribeDbUpgradeBlocked((blocked) => {
@@ -246,14 +261,74 @@ if (typeof window !== 'undefined') {
         .addToast('Close other open Framely tabs to finish updating local project storage.', 'error');
     }
   });
+
+  subscribeDataSync((type) => {
+    if (type !== 'projects-changed') return;
+    const state = useProjectStore.getState();
+    const cur = state.project;
+    if (!cur || state.isDemo || state.view !== 'editor') return;
+    if (state.saveStatus === 'saving' || activeSavePromise) return;
+    const known = lastKnownDbUpdatedAt.get(cur.id);
+    if (known === undefined) return;
+    void loadProject(cur.id)
+      .then((remote) => {
+        const latestState = useProjectStore.getState();
+        if (!latestState.project || latestState.project.id !== cur.id || latestState.isDemo) return;
+        const stillKnown = lastKnownDbUpdatedAt.get(cur.id);
+        if (stillKnown === undefined) return;
+        if (!remote) {
+          const alreadyOpen = latestState.syncConflict?.projectId === cur.id;
+          useProjectStore.setState({
+            saveStatus: 'conflict',
+            isSyncConflictModalOpen: alreadyOpen ? latestState.isSyncConflictModalOpen : true,
+            syncConflict: {
+              projectId: cur.id,
+              reason: 'deleted-remotely',
+              localProject: latestState.project,
+              remoteProject: null,
+              detectedAt: Date.now(),
+            },
+          });
+          return;
+        }
+        if (remote.updatedAt > stillKnown) {
+          const alreadyOpen = latestState.syncConflict?.projectId === cur.id;
+          useProjectStore.setState({
+            saveStatus: 'conflict',
+            isSyncConflictModalOpen: alreadyOpen ? latestState.isSyncConflictModalOpen : true,
+            syncConflict: {
+              projectId: cur.id,
+              reason: 'conflict',
+              localProject: latestState.project,
+              remoteProject: remote,
+              detectedAt: Date.now(),
+            },
+          });
+        }
+      })
+      .catch(() => {});
+  });
 }
 
 export function hasPendingProjectSave(): boolean {
-  const status = useProjectStore.getState().saveStatus;
-  return Boolean(saveDebounceTimer || activeSavePromise || pendingProjectToSave || status === 'error');
+  const state = useProjectStore.getState();
+  return Boolean(
+    saveDebounceTimer ||
+      activeSavePromise ||
+      pendingProjectToSave ||
+      state.saveStatus === 'error' ||
+      state.saveStatus === 'conflict' ||
+      state.syncConflict
+  );
 }
 
-async function persistProjectNow(project: Project): Promise<boolean> {
+async function persistProjectNow(project: Project, forceOverwrite = false): Promise<boolean> {
+  const existingConflict = useProjectStore.getState().syncConflict;
+  if (!forceOverwrite && existingConflict?.projectId === project.id) {
+    pendingProjectToSave = project;
+    return false;
+  }
+
   const seq = persistSeq;
   pendingProjectToSave = null;
   if (useProjectStore.getState().saveStatus !== 'saving') {
@@ -262,27 +337,40 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 
   const run = (async () => {
     try {
-      const known = lastKnownDbUpdatedAt.get(project.id);
-      if (known) {
-        const remote = await loadProject(project.id);
-        if (remote && remote.updatedAt > known && conflictWarnedForId !== project.id) {
-          conflictWarnedForId = project.id;
-          useProjectStore
-            .getState()
-            .addToast(
-              'Another browser tab saved newer edits to this project — saving this tab as latest.',
-              'info'
-            );
-        }
+      const known = forceOverwrite ? undefined : lastKnownDbUpdatedAt.get(project.id);
+      const res = await saveProjectChecked(project, {
+        expectedUpdatedAt: known,
+        forceOverwrite,
+      });
+      if (!res.ok) {
+        pendingProjectToSave = project;
+        const alreadyOpen = useProjectStore.getState().syncConflict?.projectId === project.id;
+        useProjectStore.setState({
+          saveStatus: 'conflict',
+          isSyncConflictModalOpen: alreadyOpen ? useProjectStore.getState().isSyncConflictModalOpen : true,
+          syncConflict: {
+            projectId: project.id,
+            reason: res.reason,
+            localProject: project,
+            remoteProject: res.remoteProject ?? null,
+            detectedAt: Date.now(),
+          },
+        });
+        return false;
       }
-      const nextTs = await saveProject(project);
-      lastKnownDbUpdatedAt.set(project.id, nextTs);
+
+      lastKnownDbUpdatedAt.set(project.id, res.updatedAt);
       lastPersistedProject = project;
       if (pendingProjectToSave && pendingProjectToSave !== project) {
         return true;
       }
-      if (seq === persistSeq) {
-        useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
+      if (seq === persistSeq || forceOverwrite) {
+        useProjectStore.setState({
+          saveStatus: 'saved',
+          lastSavedAt: Date.now(),
+          syncConflict: null,
+          isSyncConflictModalOpen: false,
+        });
       }
       return true;
     } catch {
@@ -302,6 +390,18 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 
 function schedulePersist(project: Project | null) {
   if (!project || useProjectStore.getState().isDemo) return;
+  const activeConflict = useProjectStore.getState().syncConflict;
+  if (activeConflict && activeConflict.projectId === project.id) {
+    pendingProjectToSave = project;
+    useProjectStore.setState({
+      saveStatus: 'conflict',
+      syncConflict: {
+        ...activeConflict,
+        localProject: project,
+      },
+    });
+    return;
+  }
   persistSeq += 1;
   lastScheduledProject = project;
   pendingProjectToSave = project;
@@ -424,6 +524,8 @@ export const useProjectStore = create<ProjectStore>()(
       previewLookId: null,
       showSafeAreaGuides: false,
       saveStatus: 'saved',
+      syncConflict: null,
+      isSyncConflictModalOpen: false,
       lastSavedAt: null,
       isDemo: false,
       toasts: [],
@@ -449,13 +551,14 @@ export const useProjectStore = create<ProjectStore>()(
         lastScheduledProject = project;
         lastPersistedProject = project;
         suppressAutoPersistProject = project;
-        conflictWarnedForId = null;
         if (project && !isDemo) {
           lastKnownDbUpdatedAt.set(project.id, project.updatedAt);
         }
         set({
           project,
           isDemo,
+          syncConflict: null,
+          isSyncConflictModalOpen: false,
           ...(isDemo ? { activeInspectorTab: 'background' as const } : {}),
           currentTimeMs: 0,
           isPlaying: false,
@@ -478,9 +581,10 @@ export const useProjectStore = create<ProjectStore>()(
         if (!isDemo || !project || saveStatus === 'saving') return false;
         set({ saveStatus: 'saving' });
         try {
-          await keepDemoMediaAndProject(project);
+          const savedTs = await keepDemoMediaAndProject(project);
+          lastKnownDbUpdatedAt.set(project.id, savedTs);
           lastPersistedProject = project;
-          set({ isDemo: false, saveStatus: 'saved', lastSavedAt: Date.now() });
+          set({ isDemo: false, saveStatus: 'saved', lastSavedAt: Date.now(), syncConflict: null, isSyncConflictModalOpen: false });
           if (get().project !== project) schedulePersist(get().project);
           return true;
         } catch {
@@ -509,11 +613,88 @@ export const useProjectStore = create<ProjectStore>()(
           return true;
         }
         let ok = await persistProjectNow(current);
-        while (pendingProjectToSave) {
+        while (pendingProjectToSave && !useProjectStore.getState().syncConflict) {
           const next = pendingProjectToSave;
           ok = await persistProjectNow(next);
         }
         return ok;
+      },
+
+      setSyncConflictModalOpen: (open) => set({ isSyncConflictModalOpen: open }),
+
+      reloadRemoteConflictVersion: async () => {
+        const conflict = get().syncConflict;
+        if (!conflict) return false;
+        const fresh = await loadProject(conflict.projectId);
+        if (!fresh) {
+          set({
+            syncConflict: {
+              ...conflict,
+              reason: 'deleted-remotely',
+              remoteProject: null,
+            },
+          });
+          get().addToast('The saved version no longer exists in storage.', 'error');
+          return false;
+        }
+        get().setProject(fresh);
+        get().addToast('Reloaded latest saved version from local storage.', 'info');
+        return true;
+      },
+
+      saveConflictAsCopy: async () => {
+        const current = get().syncConflict?.localProject ?? get().project;
+        if (!current) return null;
+        try {
+          const primaryBlob = await loadMediaBlob(current.media.screenBlobId);
+          if (!primaryBlob) {
+            get().addToast(
+              'Cannot save as copy because source media was removed when the other tab deleted this project.',
+              'error'
+            );
+            return null;
+          }
+          const copy = await duplicateProject(
+            current,
+            `${(current.title || 'Untitled Project').trim()} (Conflict Copy)`
+          );
+          get().setProject(copy);
+          get().addToast(`Saved your edits as "${copy.title}".`, 'success');
+          return copy;
+        } catch {
+          get().addToast('Failed to save conflict copy locally.', 'error');
+          return null;
+        }
+      },
+
+      overwriteWithLocalConflict: async () => {
+        const conflict = get().syncConflict;
+        const current = conflict?.localProject ?? get().project;
+        if (!current) return false;
+        if (saveDebounceTimer) {
+          clearTimeout(saveDebounceTimer);
+          saveDebounceTimer = null;
+        }
+        const ok = await persistProjectNow(current, true);
+        if (ok) {
+          get().addToast('Saved this tab as the latest project revision.', 'success');
+        }
+        return ok;
+      },
+
+      discardRemoteDeletedProject: () => {
+        if (saveDebounceTimer) {
+          clearTimeout(saveDebounceTimer);
+          saveDebounceTimer = null;
+        }
+        pendingProjectToSave = null;
+        set({
+          project: null,
+          view: 'landing',
+          saveStatus: 'idle',
+          syncConflict: null,
+          isSyncConflictModalOpen: false,
+        });
       },
 
       replaceProjectAtomic: (nextProject) =>

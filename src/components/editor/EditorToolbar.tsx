@@ -62,6 +62,7 @@ export function EditorToolbar({
   const setWalkthroughOpen = useProjectStore((s) => s.setWalkthroughOpen);
   const addToast = useProjectStore((s) => s.addToast);
   const saveStatus = useProjectStore((s) => s.saveStatus);
+  const setSyncConflictModalOpen = useProjectStore((s) => s.setSyncConflictModalOpen);
   const isDemo = useProjectStore((s) => s.isDemo);
 
   const pastStates = useStore(useProjectStore.temporal, (s) => s.pastStates);
@@ -203,20 +204,34 @@ export function EditorToolbar({
 
         {!isDemo && <button
           type="button"
-          onClick={onFlushSave}
+          onClick={() => {
+            if (saveStatus === 'conflict') {
+              setSyncConflictModalOpen(true);
+            } else {
+              onFlushSave();
+            }
+          }}
           data-testid="save-status-indicator"
           className={`hidden sm:inline-flex items-center gap-1.5 h-6 px-2 rounded-[var(--radius-xs)] text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
             saveStatus === 'error'
               ? 'bg-[var(--status-error)]/15 text-[var(--status-error-text)]'
+              : saveStatus === 'conflict'
+              ? 'bg-[var(--status-warning)]/15 text-[var(--status-warning)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
           }`}
-          title="Click to save locally to IndexedDB now (Ctrl/Cmd+S)"
+          title={
+            saveStatus === 'conflict'
+              ? 'Sync conflict detected — click to resolve without overwriting newer edits'
+              : 'Click to save locally to IndexedDB now (Ctrl/Cmd+S)'
+          }
         >
           {saveStatus === 'saving' ? (
             <>
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)] animate-pulse shrink-0" />
               <span>Saving...</span>
             </>
+          ) : saveStatus === 'conflict' ? (
+            <span>Sync conflict</span>
           ) : saveStatus === 'error' ? (
             <span>Save failed</span>
           ) : (

@@ -424,13 +424,21 @@ export async function exportWithWebCodecs(
         acquireOpfsCrossTabLock(opfsTempName);
         const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
         opfsWritable = await handle.createWritable();
-      } catch {
+      } catch (opfsInitErr) {
         if (opfsTempName) {
           releaseOpfsTempLock(opfsTempName);
+          await opfsRoot?.removeEntry(opfsTempName).catch(() => {});
         }
         opfsTempName = null;
         opfsRoot = null;
         opfsWritable = null;
+        if (estBytes > 150 * 1024 * 1024) {
+          throw new Error(
+            opfsInitErr instanceof Error && opfsInitErr.name === 'QuotaExceededError'
+              ? 'Not enough browser storage space for this large MP4 export (>150 MB). Free disk space or use Stream directly to disk.'
+              : 'Origin-Private storage could not open a temporary file for this large MP4 export (>150 MB).'
+          );
+        }
       }
     }
 
