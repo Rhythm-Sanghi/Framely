@@ -190,20 +190,44 @@ export function PreviewStage({
       const sv: HTMLMediaElement = isAudioOnly
         ? document.createElement('audio')
         : Object.assign(document.createElement('video'), { playsInline: true });
-      sv.src = screenUrl;
-      sv.preload = 'auto';
-      sv.preservesPitch = true;
-      const decodedOk = await new Promise<boolean>((resolve) => {
-        sv.onloadeddata = () => resolve(true);
-        sv.oncanplay = () => resolve(true);
-        sv.onerror = () => resolve(false);
-      });
+      const mimeLower = (screenRec.mimeType || '').toLowerCase();
+      const baseMime = mimeLower.split(';')[0].trim();
+      const codecSupported =
+        !baseMime ||
+        sv.canPlayType(mimeLower) !== '' ||
+        sv.canPlayType(baseMime) !== '';
+      const decodedOk = !codecSupported
+        ? false
+        : await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const settle = (ok: boolean) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              sv.onloadeddata = null;
+              sv.oncanplay = null;
+              sv.onerror = null;
+              resolve(ok);
+            };
+            const timer = window.setTimeout(
+              () => settle(sv.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA),
+              mimeLower.includes('webm') ? 4500 : 12000
+            );
+            sv.onloadeddata = () => settle(true);
+            sv.oncanplay = () => settle(true);
+            sv.onerror = () => settle(false);
+            sv.src = screenUrl!;
+            sv.preload = 'auto';
+            sv.preservesPitch = true;
+          });
       if (cancelled) return;
       if (!decodedOk) {
         setMediaError(
           isAudioOnly
             ? 'This browser cannot decode the recorded audio codec.'
-            : 'This browser cannot decode the project video codec. Open in desktop Chrome, Edge, or Brave.'
+            : mimeLower.includes('webm')
+            ? 'This browser cannot decode WebM video (.webm). Import an MP4/MOV recording or open this project in desktop Chrome, Edge, Firefox, or Brave.'
+            : 'This browser cannot decode this video format or local object-URL stream. Open in desktop Chrome, Edge, Firefox, Brave, or Safari.'
         );
         return;
       }
@@ -786,13 +810,30 @@ export function PreviewStage({
         Boolean(activeMapping && activeBounds && activeMapping.clip.transition === 'crossfade') &&
         activeTimeMs - (activeBounds?.startMs ?? 0) < transDur;
 
+      let outgoingEl: CanvasImageSource | null = null;
+      if (inCrossfadeWindow && activeMapping) {
+        if (outgoingFrameRef.current) {
+          outgoingEl = outgoingFrameRef.current;
+        } else if (!isPlaying && activeMapping.clipIndex > 0) {
+          const prevClip = renderTarget.clips[activeMapping.clipIndex - 1];
+          const prevBlobId = prevClip?.sourceBlobId ?? latestProject.media.screenBlobId;
+          const prevMedia =
+            prevBlobId !== latestProject.media.screenBlobId
+              ? extraVideosRef.current.get(prevBlobId)?.video ?? null
+              : null;
+          if (prevMedia && prevMedia.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            outgoingEl = prevMedia;
+          }
+        }
+      }
+
       renderFrame(
         ctx,
         renderTarget,
         activeTimeMs,
         {
           screenVideo: activeScreenVideoEl,
-          outgoingScreenVideo: inCrossfadeWindow ? outgoingFrameRef.current : null,
+          outgoingScreenVideo: outgoingEl,
           webcamVideo: webcamVideoRef.current,
           segmentedWebcam: segmentedWebcamRef.current,
           customBgImage: customBgRef.current,

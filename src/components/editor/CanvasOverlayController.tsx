@@ -298,9 +298,11 @@ export function CanvasOverlayController({
           data-testid="stage-transform-box"
           onDoubleClick={(e) => {
             e.stopPropagation();
+            if (project.trackSettings?.video?.locked) return;
             updateCanvasStyle({ stageTransform: { ...DEFAULT_STAGE_TRANSFORM } });
           }}
           onPointerDown={(e) => {
+            if (project.trackSettings?.video?.locked) return;
             const orig = { ...curStageTransform };
             const computeStageMove = (dx: number, dy: number) => {
               let nx = Math.max(-0.4, Math.min(0.4, orig.offsetX + dx));
@@ -359,6 +361,7 @@ export function CanvasOverlayController({
             aria-label="Rotate screen frame"
             title="Drag to rotate frame (snaps to 0° / 15° increments)"
             onPointerDown={(e) => {
+              if (project.trackSettings?.video?.locked) return;
               const orig = { ...curStageTransform };
               const rect = stageElement.getBoundingClientRect();
               const cxPx = rect.left + ((frameRect.x + frameRect.width / 2) / baseDims.width) * rect.width;
@@ -394,6 +397,7 @@ export function CanvasOverlayController({
             aria-label="Scale screen frame"
             title="Drag corner to scale screen frame"
             onPointerDown={(e) => {
+              if (project.trackSettings?.video?.locked) return;
               const orig = { ...curStageTransform };
               runTransactionalDrag(
                 e,
@@ -434,6 +438,7 @@ export function CanvasOverlayController({
             data-testid={`canvas-annotation-${ann.id}`}
             onPointerDown={(e) => {
               setSelectedAnnotationId(ann.id);
+              if (project.trackSettings?.overlays?.locked) return;
               const snapOrig = { ...ann };
               runTransactionalDrag(
                 e,
@@ -476,6 +481,7 @@ export function CanvasOverlayController({
                 <div
                   key={corner}
                   onPointerDown={(e) => {
+                    if (project.trackSettings?.overlays?.locked) return;
                     const snapOrig = { ...ann };
                     runTransactionalDrag(
                       e,
@@ -516,6 +522,7 @@ export function CanvasOverlayController({
         <div
           onPointerDown={(e) => {
             setSelectedCanvasItem('webcam');
+            if (project.trackSettings?.layout?.locked) return;
             const origCfg = { ...project.webcamConfig };
             const initCx = webcamBoxPct!.cxNorm;
             const initCy = webcamBoxPct!.cyNorm;

@@ -177,7 +177,7 @@ export function AudioTab() {
     <div>
       {/* Broadcast Voice Mastering */}
       <InspectorSection
-        title="Broadcast Voice Mastering"
+        title="Speech & Mix Controls"
         noBorder
         action={
           <IconButton
@@ -196,22 +196,14 @@ export function AudioTab() {
         }
       >
         <ToggleField
-          label="Broadcast Voice EQ + Comp"
+          label="Voice Presence & Clarity"
+          description="Applies midrange vocal EQ and gentle dynamic compression"
           checked={audioConfig.voiceEnhance}
           onChange={(v) => updateAudioConfig({ voiceEnhance: v })}
         />
         <ToggleField
-          label="85Hz HPF + Noise Reduction"
-          checked={audioConfig.noiseReduction}
-          onChange={(v) => updateAudioConfig({ noiseReduction: v })}
-        />
-        <ToggleField
-          label="Auto-Level (-14 LUFS)"
-          checked={audioConfig.autoLevel}
-          onChange={(v) => updateAudioConfig({ autoLevel: v })}
-        />
-        <ToggleField
           label="Mute Main Audio"
+          description="Silences clip audio and voiceovers in preview and export"
           checked={audioConfig.muted}
           onChange={(v) => updateAudioConfig({ muted: v })}
         />
@@ -223,24 +215,6 @@ export function AudioTab() {
           unit="%"
           onChange={(v) => updateAudioConfig({ volume: v / 100 })}
         />
-        <SliderField
-          label="Fade In"
-          value={audioConfig.fadeInMs ?? 0}
-          min={0}
-          max={3000}
-          step={100}
-          unit="ms"
-          onChange={(v) => updateAudioConfig({ fadeInMs: v })}
-        />
-        <SliderField
-          label="Fade Out"
-          value={audioConfig.fadeOutMs ?? 0}
-          min={0}
-          max={3000}
-          step={100}
-          unit="ms"
-          onChange={(v) => updateAudioConfig({ fadeOutMs: v })}
-        />
         {selectedClip && !selectedClip.isFreeze && (
           <SliderField
             label="Selected Clip Volume"
@@ -251,25 +225,31 @@ export function AudioTab() {
             onChange={(v) => setClipVolume(selectedClip.id, v / 100)}
           />
         )}
-        {waveformPeaks.length > 0 && (
-          <div
-            data-testid="audio-peak-readout"
-            className={`px-2.5 py-1.5 rounded-[var(--radius-xs)] border text-[11px] flex items-center justify-between ${
-              peakStats.isClipping
-                ? 'bg-[var(--status-danger)]/10 border-[var(--status-danger)]/35 text-[var(--status-danger-text)]'
-                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-            }`}
-          >
-            <span>Estimated Peak Output</span>
-            <span className="font-mono tabular-nums font-medium">
-              {peakStats.peakLinear <= 0.0001
-                ? 'Muted / -∞ dBFS'
-                : `${peakStats.peakDb > 0 ? '+' : ''}${peakStats.peakDb.toFixed(1)} dBFS${
-                    peakStats.isClipping ? ' (Clipping risk)' : ''
-                  }`}
-            </span>
-          </div>
-        )}
+        <div
+          data-testid="audio-peak-readout"
+          className={`px-2.5 py-1.5 rounded-[var(--radius-xs)] border text-[11px] flex items-center justify-between gap-2 ${
+            peakStats.isClipping
+              ? 'bg-[var(--status-danger)]/10 border-[var(--status-danger)]/35 text-[var(--status-danger-text)]'
+              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+          }`}
+          title="Estimated from decoded source peaks × configured gain; final encoded bitstream may vary slightly."
+        >
+          <span>Estimated Peak Output</span>
+          <span className="font-mono tabular-nums font-medium">
+            {!project.media.hasAudio
+              ? 'No source audio'
+              : waveformPeaks.length === 0
+              ? 'Analyzing...'
+              : peakStats.peakLinear <= 0.0001
+              ? 'Muted / -∞ dBFS'
+              : `${peakStats.peakDb > 0 ? '+' : ''}${peakStats.peakDb.toFixed(1)} dBFS${
+                  peakStats.isClipping ? ' (Clipping risk)' : ''
+                }`}
+          </span>
+        </div>
+        <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+          Track Mute silences speech &amp; voiceovers; Track Solo (S) isolates speech by silencing music &amp; click SFX.
+        </p>
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           <Button
             variant="subtle"
@@ -288,6 +268,38 @@ export function AudioTab() {
             </Button>
           )}
         </div>
+        <InspectorSection title="Fades & Advanced Mastering" collapsible defaultOpen={false}>
+          <SliderField
+            label="Fade In"
+            value={audioConfig.fadeInMs ?? 0}
+            min={0}
+            max={3000}
+            step={100}
+            unit="ms"
+            onChange={(v) => updateAudioConfig({ fadeInMs: v })}
+          />
+          <SliderField
+            label="Fade Out"
+            value={audioConfig.fadeOutMs ?? 0}
+            min={0}
+            max={3000}
+            step={100}
+            unit="ms"
+            onChange={(v) => updateAudioConfig({ fadeOutMs: v })}
+          />
+          <ToggleField
+            label="Background Rumble & Hum Trim"
+            description="85 Hz high-pass filter + upper-mid EQ rolloff"
+            checked={audioConfig.noiseReduction}
+            onChange={(v) => updateAudioConfig({ noiseReduction: v })}
+          />
+          <ToggleField
+            label="Automatic Gain Leveling"
+            description="Dynamic compressor makeup leveling (not measured LUFS)"
+            checked={audioConfig.autoLevel}
+            onChange={(v) => updateAudioConfig({ autoLevel: v })}
+          />
+        </InspectorSection>
       </InspectorSection>
 
       {/* Silence Detection & Review */}

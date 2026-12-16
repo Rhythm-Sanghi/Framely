@@ -564,6 +564,12 @@ export function TranscriptPanel() {
           unit="%"
           onChange={(v) => updateCaptionConfig({ verticalPosition: v })}
         />
+        <ToggleField
+          label="Keep Inside Portrait Safe Zone"
+          description="Keeps default/enabled captions above social UI margins on 9:16 and 4:5."
+          checked={captionConfig.safeAreaAware !== false}
+          onChange={(v) => updateCaptionConfig({ safeAreaAware: v })}
+        />
         <SliderField
           label="Words Per Line"
           value={captionConfig.maxWordsPerLine}

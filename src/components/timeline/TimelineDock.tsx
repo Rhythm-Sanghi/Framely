@@ -141,10 +141,6 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const [filmstripStatus, setFilmstripStatus] = useState<Record<string, FilmstripStatus>>({});
   const [tracksViewportW, setTracksViewportW] = useState(0);
   const [toolbarW, setToolbarW] = useState(1200);
-  const [expandedEmptyTracks, setExpandedEmptyTracks] = useState<{
-    layout: boolean;
-    overlays: boolean;
-  }>({ layout: false, overlays: false });
   const autoFittedProjectRef = useRef<string | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     xPx: number;
@@ -422,8 +418,6 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
   const hasLayouts = (project.layoutSegments ?? []).length > 0;
   const hasOverlays = (project.annotations ?? []).length > 0;
-  const layoutExpanded = hasLayouts || expandedEmptyTracks.layout;
-  const overlaysExpanded = hasOverlays || expandedEmptyTracks.overlays;
 
   const handleFitProject = () => {
     const el = tracksScrollRef.current;
@@ -542,6 +536,10 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   const handleSuggestZooms = async () => {
+    if (project.trackSettings?.zoom?.locked) {
+      addToast('Zoom track is locked. Unlock it to add zoom suggestions.', 'info');
+      return;
+    }
     setIsScanningMotion(true);
     setMotionPct(0);
     try {
@@ -652,6 +650,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   const startZoomDrag = (e: React.PointerEvent, zoomId: string, mode: 'move' | 'left' | 'right') => {
+    if (project.trackSettings?.zoom?.locked) return;
     const zoom = project.zoomSegments.find((z) => z.id === zoomId);
     if (!zoom) return;
     startRangeDrag(e, zoomId, mode, zoom.startTimeMs, zoom.endTimeMs, 300, () => {
@@ -762,12 +761,14 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   const startAnnotationDrag = (e: React.PointerEvent, annId: string, mode: 'move' | 'left' | 'right') => {
+    if (project.trackSettings?.overlays?.locked) return;
     const ann = (project.annotations ?? []).find((a) => a.id === annId);
     if (!ann) return;
     startRangeDrag(e, annId, mode, ann.startTimeMs, ann.endTimeMs, 250, (id) => { setSelectedAnnotationId(id); if (mode === 'move') revealRange(ann.startTimeMs, ann.endTimeMs); }, updateAnnotation);
   };
 
   const startLayoutDrag = (e: React.PointerEvent, layoutId: string, mode: 'move' | 'left' | 'right') => {
+    if (project.trackSettings?.layout?.locked) return;
     const seg = (project.layoutSegments ?? []).find((l) => l.id === layoutId);
     if (!seg) return;
     startRangeDrag(e, layoutId, mode, seg.startTimeMs, seg.endTimeMs, 250, (id) => { setSelectedLayoutId(id); if (mode === 'move') revealRange(seg.startTimeMs, seg.endTimeMs); }, updateLayoutSegment);
@@ -779,7 +780,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     clipId: string,
     edge: 'left' | 'right'
   ) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || project.trackSettings?.video?.locked) return;
     e.stopPropagation();
     activeDragCleanupRef.current?.();
     const clip = project.clips.find((c) => c.id === clipId);
@@ -885,7 +886,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const showFreezeBtn = toolbarW >= 520;
   const showChapterBtn = toolbarW >= 430;
   const showDeleteBtn = toolbarW >= 370;
-  const showClipControlsInline = Boolean(selectedClip && !selectedZoomId && toolbarW >= 1220);
+  const showClipControlsInline = Boolean(selectedClip && !selectedZoomId && toolbarW >= 1320);
   const showAddZoomBtn = toolbarW >= 460;
   const showAnalysisInline = toolbarW >= 820;
   const showLocateBtn = toolbarW >= 620;
@@ -936,7 +937,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     }
     const transitions: { value: ClipTransition; label: string }[] = [
       { value: 'cut', label: 'Cut' },
-      { value: 'crossfade', label: 'Cross Dissolve' },
+      { value: 'crossfade', label: 'Frame Dissolve' },
       { value: 'fade-black', label: 'Fade to Black' },
       { value: 'fade-from-black', label: 'Fade from Black' },
       { value: 'zoom-blur', label: 'Zoom Blur' },
@@ -1022,7 +1023,13 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 disabled={!canDeleteSelection}
                 aria-label="Delete selected timeline item"
                 className="text-[var(--status-error-text)] max-sm:!size-9"
-                title={canDeleteSelection ? (rippleMode ? 'Ripple Delete selected item (Shift+Del or Backspace)' : 'Delete selected item without shifting overlays') : 'Select a zoom, layout, overlay, or extra clip to delete'}
+                title={
+                  canDeleteSelection
+                    ? rippleMode
+                      ? 'Ripple Delete selected item (Shift+Del or Backspace) — shifts downstream overlays & voiceovers'
+                      : 'Delete selected clip (keeps sequential video timing; leaves companion tracks stationary)'
+                    : 'Select a zoom, layout, overlay, or extra clip to delete'
+                }
               >
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
@@ -1060,11 +1067,11 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     onChange={(e) =>
                       setClipTransition(selectedClip.id, e.target.value as ClipTransition)
                     }
-                    className="h-7 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] cursor-pointer"
-                    title="Clip entrance transition"
+                    className="h-7 max-w-[116px] rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] cursor-pointer"
+                    title="Clip entrance transition (Frame Dissolve blends the cut-point outgoing frame into the incoming clip)"
                   >
                     <option value="cut">Cut</option>
-                    <option value="crossfade">Cross Dissolve</option>
+                    <option value="crossfade">Frame Dissolve</option>
                     <option value="fade-black">Fade to Black</option>
                     <option value="fade-from-black">Fade from Black</option>
                     <option value="zoom-blur">Zoom Blur</option>
@@ -1113,7 +1120,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 onClick={() => void handleDetectSilences()}
                 icon={<AudioLines className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />}
               >
-                {toolbarW >= 1340 ? 'Auto-Detect Silence' : 'Silence'}
+                {toolbarW >= 1560 ? 'Auto-Detect Silence' : 'Silence'}
               </ToolbarButton>
 
               {detectedSilences.length > 0 && (
@@ -1209,7 +1216,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
         {/* Track Labels */}
         <div
           data-testid="timeline-track-labels"
-          className="w-[108px] sm:w-[144px] shrink-0 border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex flex-col self-start min-h-full pb-3 text-[11px] sm:text-xs font-medium text-[var(--text-secondary)] select-none"
+          className="w-[116px] sm:w-[148px] shrink-0 border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex flex-col self-start min-h-full pb-3 text-[11px] sm:text-xs font-medium text-[var(--text-secondary)] select-none"
         >
           <div className="h-6 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center text-[11px] text-[var(--text-muted)]">
             Time
@@ -1236,7 +1243,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     aria-pressed={Boolean(ts?.locked)}
                     title={ts?.locked ? 'Unlock Video track' : 'Lock Video track'}
                     onClick={() => updateTrackSetting('video', { locked: !ts?.locked })}
-                    className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${ts?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                    className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-1.5 ${ts?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
                   >
                     {ts?.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                   </button>
@@ -1247,7 +1254,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     aria-pressed={Boolean(ts?.hidden)}
                     title={ts?.hidden ? 'Show screen layer in preview & export' : 'Hide screen layer in preview & export'}
                     onClick={() => updateTrackSetting('video', { hidden: !ts?.hidden })}
-                    className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${ts?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                    className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-1.5 ${ts?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
                   >
                     {ts?.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                   </button>
@@ -1268,7 +1275,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-pressed={Boolean(project.trackSettings?.audio?.locked)}
                 title={project.trackSettings?.audio?.locked ? 'Unlock Audio track' : 'Lock Audio track'}
                 onClick={() => updateTrackSetting('audio', { locked: !project.trackSettings?.audio?.locked })}
-                className={`p-0.5 sm:p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.audio?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-0.5 sm:p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.audio?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.audio?.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
               </button>
@@ -1279,7 +1286,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-pressed={Boolean(project.trackSettings?.audio?.muted)}
                 title="Mute Audio track (clip audio & voiceovers in preview & export)"
                 onClick={() => updateTrackSetting('audio', { muted: !project.trackSettings?.audio?.muted })}
-                className={`p-0.5 sm:p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.audio?.muted || project.audioConfig.muted ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-0.5 sm:p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.audio?.muted || project.audioConfig.muted ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.audio?.muted || project.audioConfig.muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
               </button>
@@ -1290,7 +1297,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-pressed={Boolean(project.trackSettings?.audio?.solo)}
                 title="Solo speech/audio track (silences background music & click SFX)"
                 onClick={() => updateTrackSetting('audio', { solo: !project.trackSettings?.audio?.solo })}
-                className={`w-4 h-4 rounded-[3px] text-[9px] font-bold cursor-pointer transition-colors flex items-center justify-center ${project.trackSettings?.audio?.solo ? 'bg-[var(--status-warning)] text-[#09090B]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'}`}
+                className={`relative w-4 h-4 rounded-[3px] text-[9px] font-bold cursor-pointer transition-colors flex items-center justify-center before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.audio?.solo ? 'bg-[var(--status-warning)] text-[#09090B]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'}`}
               >
                 S
               </button>
@@ -1308,7 +1315,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-label={project.trackSettings?.zoom?.locked ? 'Unlock Zoom track' : 'Lock Zoom track'}
                 aria-pressed={Boolean(project.trackSettings?.zoom?.locked)}
                 onClick={() => updateTrackSetting('zoom', { locked: !project.trackSettings?.zoom?.locked })}
-                className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.zoom?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.zoom?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.zoom?.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
               </button>
@@ -1318,30 +1325,24 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-label={project.trackSettings?.zoom?.hidden ? 'Show Zoom track' : 'Bypass Zoom track'}
                 aria-pressed={Boolean(project.trackSettings?.zoom?.hidden)}
                 onClick={() => updateTrackSetting('zoom', { hidden: !project.trackSettings?.zoom?.hidden })}
-                className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.zoom?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.zoom?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.zoom?.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
               </button>
             </span>
           </div>
           <div
-            className={`${
-              layoutExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-            } border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 text-left transition-all`}
+            className="h-7 shrink-0 border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 text-left transition-all"
           >
             <button
               type="button"
-              onClick={() =>
-                !hasLayouts && setExpandedEmptyTracks((prev) => ({ ...prev, layout: !prev.layout }))
-              }
+              aria-label={hasLayouts ? 'Scene Layout track' : 'Configure Scene Layout track'}
+              onClick={() => !hasLayouts && onOpenTool('camera')}
               className={`inline-flex items-center gap-1.5 min-w-0 flex-1 ${!hasLayouts ? 'cursor-pointer text-[var(--text-muted)]' : ''}`}
-              title={hasLayouts ? 'Scene Layout keyframes' : 'Click to expand/collapse empty Layout track'}
+              title={hasLayouts ? 'Scene Layout keyframes' : 'Click to configure Scene Layout'}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success)] shrink-0" />
-              <span className={`truncate ${layoutExpanded ? '' : 'text-[11px]'}`}>Layout</span>
-              {!hasLayouts && (
-                <span className="text-[10px] text-[var(--text-muted)] shrink-0">{layoutExpanded ? '−' : '+'}</span>
-              )}
+              <span className="truncate">Layout</span>
             </button>
             <span className="inline-flex items-center gap-0.5 shrink-0">
               <button
@@ -1350,7 +1351,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-label={project.trackSettings?.layout?.locked ? 'Unlock Layout track' : 'Lock Layout track'}
                 aria-pressed={Boolean(project.trackSettings?.layout?.locked)}
                 onClick={() => updateTrackSetting('layout', { locked: !project.trackSettings?.layout?.locked })}
-                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.layout?.locked ? 'text-[var(--status-warning-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.layout?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.layout?.locked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
               </button>
@@ -1360,7 +1361,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-label={project.trackSettings?.layout?.hidden ? 'Show Layout track' : 'Bypass Layout track'}
                 aria-pressed={Boolean(project.trackSettings?.layout?.hidden)}
                 onClick={() => updateTrackSetting('layout', { hidden: !project.trackSettings?.layout?.hidden })}
-                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.layout?.hidden ? 'text-[var(--status-danger-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.layout?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.layout?.hidden ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
               </button>
@@ -1368,23 +1369,17 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
           </div>
           <div
             data-testid="timeline-overlays-label"
-            className={`${
-              overlaysExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-            } border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 text-left transition-all`}
+            className="h-7 shrink-0 border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 text-left transition-all"
           >
             <button
               type="button"
-              onClick={() =>
-                !hasOverlays && setExpandedEmptyTracks((prev) => ({ ...prev, overlays: !prev.overlays }))
-              }
+              aria-label={hasOverlays ? 'Overlays track' : 'Configure Overlays track'}
+              onClick={() => !hasOverlays && onOpenTool('overlays')}
               className={`inline-flex items-center gap-1.5 min-w-0 flex-1 ${!hasOverlays ? 'cursor-pointer text-[var(--text-muted)]' : ''}`}
-              title={hasOverlays ? 'Overlays, Callouts & Privacy Masks' : 'Click to expand/collapse empty Overlays track'}
+              title={hasOverlays ? 'Overlays, Callouts & Privacy Masks' : 'Click to configure Overlays'}
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)] shrink-0" />
-              <span className={`truncate ${overlaysExpanded ? '' : 'text-[11px]'}`}>Overlays</span>
-              {!hasOverlays && (
-                <span className="text-[10px] text-[var(--text-muted)] shrink-0">{overlaysExpanded ? '−' : '+'}</span>
-              )}
+              <span className="truncate">Overlays</span>
             </button>
             <span className="inline-flex items-center gap-0.5 shrink-0">
               <button
@@ -1393,7 +1388,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-label={project.trackSettings?.overlays?.locked ? 'Unlock Overlays track' : 'Lock Overlays track'}
                 aria-pressed={Boolean(project.trackSettings?.overlays?.locked)}
                 onClick={() => updateTrackSetting('overlays', { locked: !project.trackSettings?.overlays?.locked })}
-                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.overlays?.locked ? 'text-[var(--status-warning-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.overlays?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.overlays?.locked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
               </button>
@@ -1403,7 +1398,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 aria-label={project.trackSettings?.overlays?.hidden ? 'Show Overlays track' : 'Hide Overlays track'}
                 aria-pressed={Boolean(project.trackSettings?.overlays?.hidden)}
                 onClick={() => updateTrackSetting('overlays', { hidden: !project.trackSettings?.overlays?.hidden })}
-                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.overlays?.hidden ? 'text-[var(--status-danger-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                className={`relative p-1 rounded-[var(--radius-xs)] cursor-pointer before:content-[''] before:absolute before:-inset-1.5 ${project.trackSettings?.overlays?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
               >
                 {project.trackSettings?.overlays?.hidden ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
               </button>
@@ -1613,7 +1608,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     {/* Left Trim Handle */}
                     <div
                       onPointerDown={(e) => startClipTrim(e, clip.id, 'left')}
-                      className="relative z-10 w-2 -ml-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors"
+                      className="relative z-10 w-3 sm:w-2 -ml-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors before:content-[''] before:absolute before:inset-y-0 before:-inset-x-1.5"
                     />
                     <span className="relative z-10 text-xs font-medium text-[var(--text-primary)] truncate rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 px-1.5 py-0.5 flex items-center gap-1">
                       {clip.isFreeze && <Snowflake className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />}
@@ -1629,7 +1624,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     {/* Right Trim Handle */}
                     <div
                       onPointerDown={(e) => startClipTrim(e, clip.id, 'right')}
-                      className="relative z-10 w-2 -mr-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors"
+                      className="relative z-10 w-3 sm:w-2 -mr-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors before:content-[''] before:absolute before:inset-y-0 before:-inset-x-1.5"
                     />
                   </div>
                 );
@@ -1715,20 +1710,13 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             {/* Track 4: Scene Layouts (Collapsible when empty) */}
             <div
               onPointerDown={handleScrubPointer}
-              className={`${
-                layoutExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all ${
-                project.trackSettings?.layout?.hidden ? 'opacity-45' : ''
-              }`}
+              className="h-7 shrink-0 border-b border-[var(--divider-subtle)] relative flex items-center transition-all"
             >
               {!hasLayouts && (
                 <button
                   type="button"
                   onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => {
-                    setExpandedEmptyTracks((previous) => ({ ...previous, layout: true }));
-                    onOpenTool('camera');
-                  }}
+                  onClick={() => onOpenTool('camera')}
                   className="mx-1 rounded-[var(--radius-xs)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                 >
                   + Add layout
@@ -1787,9 +1775,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             <div
               onPointerDown={handleScrubPointer}
               data-testid="timeline-overlays-track"
-              className={`${
-                overlaysExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all ${
+              className={`h-7 shrink-0 border-b border-[var(--divider-subtle)] relative flex items-center transition-all ${
                 project.trackSettings?.overlays?.hidden ? 'opacity-45' : ''
               }`}
             >
@@ -1797,10 +1783,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 <button
                   type="button"
                   onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => {
-                    setExpandedEmptyTracks((previous) => ({ ...previous, overlays: true }));
-                    onOpenTool('overlays');
-                  }}
+                  onClick={() => onOpenTool('overlays')}
                   className="mx-1 rounded-[var(--radius-xs)] px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                 >
                   + Add overlay

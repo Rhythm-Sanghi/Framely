@@ -101,9 +101,11 @@ export function ToolRail({
           type="button"
           aria-label="Scroll tools left"
           onClick={() => scrollByStep(-1)}
-          className="md:hidden absolute left-0 top-0 bottom-0 z-10 w-8 bg-gradient-to-r from-[var(--bg-chrome)] via-[var(--bg-chrome)]/90 to-transparent flex items-center justify-start pl-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="md:hidden absolute left-0 top-0 bottom-0 z-10 w-10 bg-gradient-to-r from-[var(--bg-chrome)] via-[var(--bg-chrome)]/95 to-transparent flex items-center justify-start pl-1 text-[var(--text-primary)] cursor-pointer"
         >
-          <ChevronLeft className="size-4" strokeWidth={2} />
+          <span className="size-6 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-default)] shadow-sm flex items-center justify-center">
+            <ChevronLeft className="size-3.5" strokeWidth={2.25} />
+          </span>
         </button>
       )}
 
@@ -164,9 +166,11 @@ export function ToolRail({
           type="button"
           aria-label="Scroll tools right"
           onClick={() => scrollByStep(1)}
-          className="md:hidden absolute right-0 top-0 bottom-0 z-10 w-8 bg-gradient-to-l from-[var(--bg-chrome)] via-[var(--bg-chrome)]/90 to-transparent flex items-center justify-end pr-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="md:hidden absolute right-0 top-0 bottom-0 z-10 w-10 bg-gradient-to-l from-[var(--bg-chrome)] via-[var(--bg-chrome)]/95 to-transparent flex items-center justify-end pr-1 text-[var(--text-primary)] cursor-pointer"
         >
-          <ChevronRight className="size-4" strokeWidth={2} />
+          <span className="size-6 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-default)] shadow-sm flex items-center justify-center">
+            <ChevronRight className="size-3.5" strokeWidth={2.25} />
+          </span>
         </button>
       )}
     </nav>

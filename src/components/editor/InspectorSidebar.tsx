@@ -346,8 +346,8 @@ export function InspectorSidebar({
                     }
                   />
                 </PropertyRow>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  Validated even dimensions (320–3840px) synced between preview and export.
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  Exact output pixels at 1080p export (even integers, 320–3840 px); 720p scales ×0.67 and 4K scales ×2.
                 </p>
               </InspectorSection>
             )}
@@ -381,7 +381,12 @@ export function InspectorSidebar({
               }
             >
               <div className="space-y-1">
-                <span className="block text-xs text-[var(--text-secondary)]">Project Frame Rate (Step Precision)</span>
+                <span
+                  className="block text-xs text-[var(--text-secondary)]"
+                  title="Sets Studio output-frame step size (← / →). Choose export FPS in the Export dialog."
+                >
+                  Output Step Precision (FPS)
+                </span>
                 <SegmentedControl
                   ariaLabel="Project frame rate"
                   className="w-full grid grid-cols-2"
@@ -392,6 +397,9 @@ export function InspectorSidebar({
                     { value: '60', label: '60 fps' },
                   ]}
                 />
+                <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                  Sets output-frame stepping (← / →). Export frame rate is chosen in Export.
+                </p>
               </div>
               <SliderField
                 label="Canvas Padding"
@@ -558,75 +566,7 @@ export function InspectorSidebar({
                         Center
                       </Button>
                     </div>
-                    <PropertyRow label="Position">
-                      <ScrubNumberField
-                        label="X"
-                        ariaLabel="Stage X offset percent"
-                        value={Math.round(st.offsetX * 100)}
-                        min={-40}
-                        max={40}
-                        unit="%"
-                        onChange={(v) =>
-                          updateCanvasStyle({
-                            stageTransform: { ...st, offsetX: v / 100 },
-                          })
-                        }
-                      />
-                      <ScrubNumberField
-                        label="Y"
-                        ariaLabel="Stage Y offset percent"
-                        value={Math.round(st.offsetY * 100)}
-                        min={-40}
-                        max={40}
-                        unit="%"
-                        onChange={(v) =>
-                          updateCanvasStyle({
-                            stageTransform: { ...st, offsetY: v / 100 },
-                          })
-                        }
-                      />
-                    </PropertyRow>
-                    <PropertyRow label="Scale & Rot">
-                      <ScrubNumberField
-                        label="Scale"
-                        ariaLabel="Stage scale percent"
-                        value={Math.round(st.scale * 100)}
-                        min={40}
-                        max={160}
-                        unit="%"
-                        onChange={(v) =>
-                          updateCanvasStyle({
-                            stageTransform: { ...st, scale: v / 100 },
-                          })
-                        }
-                      />
-                      <ScrubNumberField
-                        label="Rot"
-                        ariaLabel="Stage rotation degrees"
-                        value={Math.round(st.rotationDeg)}
-                        min={-45}
-                        max={45}
-                        unit="°"
-                        onChange={(v) =>
-                          updateCanvasStyle({
-                            stageTransform: { ...st, rotationDeg: v },
-                          })
-                        }
-                      />
-                    </PropertyRow>
-                    <SliderField
-                      label="Stage Opacity"
-                      value={Math.round(st.opacity * 100)}
-                      min={10}
-                      max={100}
-                      unit="%"
-                      onChange={(v) =>
-                        updateCanvasStyle({
-                          stageTransform: { ...st, opacity: v / 100 },
-                        })
-                      }
-                    />
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--divider-subtle)]">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <Button
                         variant="subtle"
                         size="sm"
@@ -656,6 +596,76 @@ export function InspectorSidebar({
                         </>
                       )}
                     </div>
+                    <AdvancedSection title="Fine Transform & Opacity">
+                      <PropertyRow label="Position">
+                        <ScrubNumberField
+                          label="X"
+                          ariaLabel="Stage X offset percent"
+                          value={Math.round(st.offsetX * 100)}
+                          min={-40}
+                          max={40}
+                          unit="%"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, offsetX: v / 100 },
+                            })
+                          }
+                        />
+                        <ScrubNumberField
+                          label="Y"
+                          ariaLabel="Stage Y offset percent"
+                          value={Math.round(st.offsetY * 100)}
+                          min={-40}
+                          max={40}
+                          unit="%"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, offsetY: v / 100 },
+                            })
+                          }
+                        />
+                      </PropertyRow>
+                      <PropertyRow label="Scale & Rot">
+                        <ScrubNumberField
+                          label="Scale"
+                          ariaLabel="Stage scale percent"
+                          value={Math.round(st.scale * 100)}
+                          min={40}
+                          max={160}
+                          unit="%"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, scale: v / 100 },
+                            })
+                          }
+                        />
+                        <ScrubNumberField
+                          label="Rot"
+                          ariaLabel="Stage rotation degrees"
+                          value={Math.round(st.rotationDeg)}
+                          min={-45}
+                          max={45}
+                          unit="°"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, rotationDeg: v },
+                            })
+                          }
+                        />
+                      </PropertyRow>
+                      <SliderField
+                        label="Stage Opacity"
+                        value={Math.round(st.opacity * 100)}
+                        min={10}
+                        max={100}
+                        unit="%"
+                        onChange={(v) =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, opacity: v / 100 },
+                          })
+                        }
+                      />
+                    </AdvancedSection>
                   </>
                 );
               })()}

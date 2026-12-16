@@ -357,20 +357,39 @@ export function EditorWorkspace({
         />
       </div>
       {!portraitFocused && isDemo && (
-        <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
-          <p className="flex-1 min-w-36 text-xs text-[var(--text-secondary)]">
+        <div
+          data-testid="sample-project-banner"
+          className="shrink-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 sm:px-4 sm:py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]"
+        >
+          <p className="flex-1 min-w-[110px] text-xs text-[var(--text-secondary)] truncate">
             <strong className="text-[var(--text-primary)]">Sample project</strong>{' '}
-            Try framing the release for a tutorial.
+            <span className="hidden sm:inline">Try framing the release for a tutorial.</span>
           </p>
-          <Button size="sm" variant="primary" onClick={() => {
-            setActiveInspectorTab('background');
-            setInspectorOpen(true);
-            applyLook('tutorial');
-          }}>Try Tutorial</Button>
-          <Button size="sm" variant="secondary" loading={saveStatus === 'saving'}
-            onClick={() => void keepDemo().then((saved) => {
-              if (saved) addToast('Demo saved to Projects.', 'success');
-            })}>Keep a copy</Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setActiveInspectorTab('background');
+                setInspectorOpen(true);
+                applyLook('tutorial');
+              }}
+            >
+              Try Tutorial
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={saveStatus === 'saving'}
+              onClick={() =>
+                void keepDemo().then((saved) => {
+                  if (saved) addToast('Demo saved to Projects.', 'success');
+                })
+              }
+            >
+              Keep a copy
+            </Button>
+          </div>
         </div>
       )}
 
