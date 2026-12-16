@@ -1,23 +1,51 @@
-import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { ExportSettings, Project } from '../../types/project';
 import { projectExpectsAudio, renderDeterministicExportAudio } from '../audio/audioProcessor';
 import { pickSupportedMimeType } from '../capture/captureEngine';
 import { renderFrame } from '../compositor/renderFrame';
-import { getCanvasDimensions, mapTimelineToSource } from '../compositor/timelineMath';
+import { mapTimelineToSource } from '../compositor/timelineMath';
 import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegmenter';
 import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
+import {
+  applyNonDestructiveExportOverrides,
+  resolveExportRange,
+  resolveOutputDimensions,
+  type ExportDiagnostics,
+} from './exportConfig';
 import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { sanitizeExportFilename } from './filenameUtils';
+import { validateCompletedOutput } from './outputValidator';
 import {
   getWebmBitrateForSettings,
   type ExportProgress,
   type ExportResult,
 } from './webcodecsExporter';
 
+function selectPreferredWebmMime(
+  withAudio: boolean,
+  preferredCodec: 'auto' | 'vp9' | 'vp8' = 'auto'
+): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return pickSupportedMimeType(withAudio);
+  }
+  const vp9Candidates = withAudio
+    ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp9']
+    : ['video/webm;codecs=vp9'];
+  const vp8Candidates = withAudio
+    ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp8', 'video/webm']
+    : ['video/webm;codecs=vp8', 'video/webm'];
+
+  const order =
+    preferredCodec === 'vp8'
+      ? [...vp8Candidates, ...vp9Candidates]
+      : [...vp9Candidates, ...vp8Candidates];
+
+  return order.find((m) => MediaRecorder.isTypeSupported(m)) || pickSupportedMimeType(withAudio);
+}
+
 /**
  * Real-time Canvas.captureStream() + MediaRecorder fallback using the shared compositor
  * and deterministic Web Audio mixer (voice enhance, voiceovers, music bed, click SFX)
- * for full creative parity where WebCodecs H.264 MP4 is unavailable.
+ * supporting non-destructive aspect overrides, caption toggle, and selected range bounds.
  */
 export async function exportWithWebmFallback(
   project: Project,
@@ -26,15 +54,12 @@ export async function exportWithWebmFallback(
   signal: AbortSignal
 ): Promise<ExportResult> {
   const startWallMs = performance.now();
-  const { width, height } = getCanvasDimensions(
-    project.canvasStyle.aspectRatio,
-    project.media.width,
-    project.media.height,
-    settings.resolution,
-    project.canvasStyle.customAspectRatio
-  );
+  const effectiveProject = applyNonDestructiveExportOverrides(project, settings);
+  const { width, height } = resolveOutputDimensions(effectiveProject, settings);
   const fps = settings.fps;
-  const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
+  const resolvedRange = resolveExportRange(effectiveProject, settings.range, fps);
+  const rangeStartMs = resolvedRange.startMs;
+  const editedDurationMs = resolvedRange.durationMs;
   const totalFrames = Math.max(1, Math.ceil((editedDurationMs / 1000) * fps));
 
   onProgress({
@@ -43,7 +68,7 @@ export async function exportWithWebmFallback(
     totalFrames,
     percent: 0,
     elapsedMs: 0,
-    etaMs: 0,
+    etaMs: -1,
   });
 
   let mediaAssets: LoadedExportMediaAssets | null = null;
@@ -57,10 +82,12 @@ export async function exportWithWebmFallback(
   const wakeLock = await acquireScreenWakeLock();
 
   try {
-    mediaAssets = await loadExportMediaAssets(project, signal);
+    mediaAssets = await loadExportMediaAssets(effectiveProject, signal);
     const { videoMap, webcamVideo, customBgImg, brandLogoImg } = mediaAssets;
-    const primaryVideo = videoMap.get(project.media.screenBlobId);
-    if (!primaryVideo) throw new Error('Source screen recording not found in IndexedDB.');
+    const primaryVideo = videoMap.get(effectiveProject.media.screenBlobId) ?? null;
+    if (!primaryVideo && effectiveProject.media.captureSource !== 'audio') {
+      throw new Error('Source screen recording not found in IndexedDB.');
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -68,12 +95,10 @@ export async function exportWithWebmFallback(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Unable to create canvas context.');
 
-    // Render frame 0 before starting MediaRecorder and push frames explicitly via requestFrame()
-    // where supported so offscreen/headless exports never emit empty streams.
     renderFrame(
       ctx,
-      project,
-      0,
+      effectiveProject,
+      rangeStartMs,
       {
         screenVideo: primaryVideo,
         webcamVideo,
@@ -99,8 +124,8 @@ export async function exportWithWebmFallback(
       stream = canvas.captureStream(fps);
     }
 
-    // Mix full studio audio (Voice Enhance, Noise Gate, Auto-Level, Voiceovers, Ducked Music, Click SFX)
-    if (projectExpectsAudio(project)) {
+    // Mix studio audio across exact selected range
+    if (projectExpectsAudio(effectiveProject)) {
       if (typeof AudioContext === 'undefined') {
         audioOmittedReason = 'Web Audio API is unavailable in this browser.';
         if (!settings.allowSilentFallback) {
@@ -111,7 +136,12 @@ export async function exportWithWebmFallback(
       } else {
         try {
           const targetRate = 48000;
-          const mixed = await renderDeterministicExportAudio(project);
+          const mixed = await renderDeterministicExportAudio(effectiveProject, {
+            range:
+              resolvedRange.mode === 'full'
+                ? undefined
+                : { startMs: resolvedRange.startMs, endMs: resolvedRange.endMs },
+          });
           if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
           if (mixed && mixed.totalSamples > 0) {
             audioCtx = new AudioContext({ sampleRate: targetRate });
@@ -144,7 +174,7 @@ export async function exportWithWebmFallback(
     }
 
     captureStream = stream;
-    const mimeType = pickSupportedMimeType(hasAudioTrack);
+    const mimeType = selectPreferredWebmMime(hasAudioTrack, settings.preferredWebmCodec ?? 'auto');
     const chunks: Blob[] = [];
     let recorderError: Error | null = null;
     const recorder = new MediaRecorder(stream, {
@@ -165,15 +195,18 @@ export async function exportWithWebmFallback(
     if (audioSource) {
       audioSource.start();
     }
-    await primaryVideo.play().catch(() => {});
+    if (primaryVideo) await primaryVideo.play().catch(() => {});
     if (webcamVideo) await webcamVideo.play().catch(() => {});
     recorder.start();
     requestVideoFrame?.();
 
     const playbackStartWallMs = performance.now();
     const frameIntervalMs = Math.max(8, Math.round(1000 / fps));
-    let activeClipVideo: HTMLVideoElement = primaryVideo;
-    let prevClipIndex = 0;
+    const startMapping = mapTimelineToSource(effectiveProject.clips, rangeStartMs);
+    let activeClipVideo: HTMLVideoElement | null =
+      (startMapping?.clip.sourceBlobId ? videoMap.get(startMapping.clip.sourceBlobId) : null) ??
+      primaryVideo;
+    let prevClipIndex = startMapping ? startMapping.clipIndex : 0;
     let outgoingSnapshotCanvas: HTMLCanvasElement | null = null;
 
     while (true) {
@@ -186,17 +219,18 @@ export async function exportWithWebmFallback(
         throw recorderError;
       }
 
-      const timelineMs = Math.max(0, performance.now() - playbackStartWallMs);
-      const clampedTimelineMs = Math.min(timelineMs, editedDurationMs);
-      const mapping = mapTimelineToSource(project.clips, clampedTimelineMs);
+      const localElapsedMs = Math.max(0, performance.now() - playbackStartWallMs);
+      const clampedLocalMs = Math.min(localElapsedMs, editedDurationMs);
+      const timelineMs = rangeStartMs + clampedLocalMs;
+      const mapping = mapTimelineToSource(effectiveProject.clips, timelineMs);
       const nextScreenVideo =
         (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
         primaryVideo;
 
       if (mapping && mapping.clipIndex !== prevClipIndex) {
-        if (mapping.clip.transition === 'crossfade') {
-          const sw = activeClipVideo.videoWidth || project.media.width || 1280;
-          const sh = activeClipVideo.videoHeight || project.media.height || 720;
+        if (mapping.clip.transition === 'crossfade' && activeClipVideo) {
+          const sw = activeClipVideo.videoWidth || effectiveProject.media.width || 1280;
+          const sh = activeClipVideo.videoHeight || effectiveProject.media.height || 720;
           if (!outgoingSnapshotCanvas) {
             outgoingSnapshotCanvas = document.createElement('canvas');
           }
@@ -210,11 +244,11 @@ export async function exportWithWebmFallback(
       }
 
       if (nextScreenVideo !== activeClipVideo) {
-        activeClipVideo.pause();
+        activeClipVideo?.pause();
         activeClipVideo = nextScreenVideo;
       }
 
-      if (mapping) {
+      if (mapping && activeClipVideo) {
         const expectedSec = mapping.sourceTimeMs / 1000;
         if (mapping.clip.isFreeze) {
           if (!activeClipVideo.paused) activeClipVideo.pause();
@@ -248,15 +282,19 @@ export async function exportWithWebmFallback(
       }
 
       let segmentedWebcam: CanvasImageSource | null = null;
-      if (webcamVideo && project.webcamConfig.enabled && project.webcamConfig.bgMode !== 'original') {
+      if (
+        webcamVideo &&
+        effectiveProject.webcamConfig.enabled &&
+        effectiveProject.webcamConfig.bgMode !== 'original'
+      ) {
         usedSegmentation = true;
-        segmentedWebcam = await processWebcamFrame(webcamVideo, project.webcamConfig);
+        segmentedWebcam = await processWebcamFrame(webcamVideo, effectiveProject.webcamConfig);
       }
 
       renderFrame(
         ctx,
-        project,
-        clampedTimelineMs,
+        effectiveProject,
+        timelineMs,
         {
           screenVideo: activeClipVideo,
           outgoingScreenVideo: outgoingSnapshotCanvas,
@@ -271,18 +309,18 @@ export async function exportWithWebmFallback(
       requestVideoFrame?.();
 
       const elapsedMs = performance.now() - startWallMs;
-      const pct = Math.min(99, Math.round((clampedTimelineMs / editedDurationMs) * 100));
+      const pct = Math.min(95, Math.round((clampedLocalMs / editedDurationMs) * 95));
       onProgress({
         phase: 'encoding',
-        currentFrame: Math.min(totalFrames, Math.round((clampedTimelineMs / 1000) * fps)),
+        currentFrame: Math.min(totalFrames, Math.round((clampedLocalMs / 1000) * fps)),
         totalFrames,
         percent: pct,
         elapsedMs,
-        etaMs: Math.max(0, editedDurationMs - clampedTimelineMs),
-        speedMultiplier: elapsedMs > 50 ? Number((clampedTimelineMs / elapsedMs).toFixed(2)) : undefined,
+        etaMs: Math.max(0, editedDurationMs - clampedLocalMs),
+        speedMultiplier: elapsedMs > 120 ? Number((clampedLocalMs / elapsedMs).toFixed(2)) : undefined,
       });
 
-      if (timelineMs >= editedDurationMs) {
+      if (localElapsedMs >= editedDurationMs) {
         await clock.waitMs(50);
         if (recorder.state !== 'inactive') {
           recorder.stop();
@@ -292,6 +330,15 @@ export async function exportWithWebmFallback(
 
       await clock.waitMs(frameIntervalMs);
     }
+
+    onProgress({
+      phase: 'muxing',
+      currentFrame: totalFrames,
+      totalFrames,
+      percent: 97,
+      elapsedMs: performance.now() - startWallMs,
+      etaMs: 0,
+    });
 
     await donePromise;
     try {
@@ -310,15 +357,54 @@ export async function exportWithWebmFallback(
       throw new Error('WebM export produced an empty video file.');
     }
 
+    onProgress({
+      phase: 'validating',
+      currentFrame: totalFrames,
+      totalFrames,
+      percent: 99,
+      elapsedMs: performance.now() - startWallMs,
+      etaMs: 0,
+    });
+    const validation = await validateCompletedOutput(webmBlob, 'webm');
+    if (validation.status === 'invalid') {
+      throw new Error(validation.note);
+    }
+
+    const finalElapsed = performance.now() - startWallMs;
+    const videoCodecLabel = mimeType.includes('vp8') ? 'vp8' : 'vp9';
+    const diagnostics: ExportDiagnostics = {
+      encoderLabel: `MediaRecorder WebM (${videoCodecLabel.toUpperCase()}${hasAudioTrack ? ' + Opus' : ''})`,
+      encoderPath: 'mediarecorder-webm',
+      videoCodec: videoCodecLabel,
+      audioCodec: hasAudioTrack ? 'opus' : undefined,
+      width,
+      height,
+      fps,
+      hardwareAccelerationRequested: false,
+      hardwareAccelerationConfirmed: false,
+      softwareFallbackUsed: false,
+      speedMultiplier: Number(((editedDurationMs / 1000) / Math.max(0.05, finalElapsed / 1000)).toFixed(2)),
+      exportDurationMs: finalElapsed,
+      warningNotes: [
+        'Realtime MediaRecorder capture (~1x duration).',
+        ...(audioOmittedReason ? [audioOmittedReason] : []),
+      ],
+    };
+
     return {
       blob: webmBlob,
-      filename: sanitizeExportFilename(project.title, 'webm'),
+      filename: sanitizeExportFilename(settings.outputFilename?.trim() || project.title, 'webm'),
       extension: 'webm',
       durationMs: editedDurationMs,
-      elapsedMs: performance.now() - startWallMs,
+      elapsedMs: finalElapsed,
+      width,
+      height,
+      fps,
       hasAudioTrack,
       audioCodec: hasAudioTrack ? 'opus' : undefined,
       audioOmittedReason,
+      diagnostics,
+      validation,
     };
   } finally {
     captureStream?.getTracks().forEach((t) => t.stop());

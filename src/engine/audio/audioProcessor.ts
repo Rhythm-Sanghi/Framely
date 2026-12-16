@@ -480,16 +480,51 @@ export function projectExpectsAudio(project: Project): boolean {
   return hasPrimaryAudio || hasVoiceover || hasMusic || hasClickSfx;
 }
 
+export interface RenderDeterministicAudioOptions {
+  range?: { startMs: number; endMs: number };
+  sampleRate?: 44100 | 48000;
+  channels?: 1 | 2;
+}
+
+export interface RenderedDeterministicAudio {
+  left: Float32Array;
+  right: Float32Array;
+  totalSamples: number;
+  sampleRate: 44100 | 48000;
+  channels: 1 | 2;
+}
+
+function resampleLinearChannel(
+  input: Float32Array,
+  fromRate: number,
+  toRate: number,
+  outLen: number
+): Float32Array<ArrayBuffer> {
+  if (fromRate === toRate) return new Float32Array(input);
+  const out = new Float32Array(new ArrayBuffer(outLen * 4));
+  const ratio = fromRate / toRate;
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const i0 = Math.min(input.length - 1, Math.floor(pos));
+    const i1 = Math.min(input.length - 1, i0 + 1);
+    const frac = pos - i0;
+    out[i] = input[i0] + (input[i1] - input[i0]) * frac;
+  }
+  return out;
+}
+
 /**
- * Produces the final deterministic 48kHz Stereo mix for MP4 export:
+ * Produces the final deterministic 48kHz (or resampled 44.1kHz) project audio mix:
  * - Main edited video clips (with 8ms zero-click fades & WSOLA pitch-safe speed ramps)
  * - Voiceover clips inserted at timeline timestamps (with 8ms micro-fades)
- * - Studio Voice Enhance (85Hz HPF, Noise Gate, EQ, Compressor, -14 LUFS normalize)
+ * - Studio Voice Enhance (85Hz HPF, Noise Gate, EQ, Compressor, peak leveling)
  * - Background music (uploaded or synthesized) with smooth -14dB auto-ducking on speech
+ * - Optional selected timeline range slicing + Mono/Stereo formatting without mutating project state
  */
 export async function renderDeterministicExportAudio(
-  project: Project
-): Promise<{ left: Float32Array; right: Float32Array; totalSamples: number } | null> {
+  project: Project,
+  options?: RenderDeterministicAudioOptions
+): Promise<RenderedDeterministicAudio | null> {
   const targetRate = 48000;
   const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
   const totalSamples = Math.max(1, Math.floor((editedDurationMs / 1000) * targetRate));
@@ -784,5 +819,60 @@ export async function renderDeterministicExportAudio(
     speechRight[i] = Math.tanh(speechRight[i] * fadeEnv);
   }
 
-  return { left: speechLeft, right: speechRight, totalSamples };
+  let outLeft = speechLeft;
+  let outRight = speechRight;
+  let outSamples = totalSamples;
+
+  if (options?.range) {
+    const startSample = Math.max(
+      0,
+      Math.min(totalSamples - 1, Math.floor((options.range.startMs / 1000) * targetRate))
+    );
+    const endSample = Math.max(
+      startSample + 1,
+      Math.min(totalSamples, Math.ceil((options.range.endMs / 1000) * targetRate))
+    );
+    outLeft = speechLeft.slice(startSample, endSample);
+    outRight = speechRight.slice(startSample, endSample);
+    outSamples = outLeft.length;
+
+    // Apply short 5ms de-click micro-fades on sub-range cut edges
+    const edgeFade = Math.min(Math.floor(outSamples / 2), Math.round(0.005 * targetRate));
+    if (edgeFade > 1) {
+      if (startSample > 0) {
+        for (let i = 0; i < edgeFade; i++) {
+          const g = 0.5 * (1 - Math.cos((Math.PI * i) / edgeFade));
+          outLeft[i] *= g;
+          outRight[i] *= g;
+        }
+      }
+      if (endSample < totalSamples) {
+        for (let i = 0; i < edgeFade; i++) {
+          const idx = outSamples - 1 - i;
+          const g = 0.5 * (1 - Math.cos((Math.PI * i) / edgeFade));
+          outLeft[idx] *= g;
+          outRight[idx] *= g;
+        }
+      }
+    }
+  }
+
+  const outRate: 44100 | 48000 = options?.sampleRate === 44100 ? 44100 : 48000;
+  if (outRate === 44100 && outSamples > 1) {
+    const resampledLen = Math.max(1, Math.round((outSamples / 48000) * 44100));
+    outLeft = resampleLinearChannel(outLeft, 48000, 44100, resampledLen);
+    outRight = resampleLinearChannel(outRight, 48000, 44100, resampledLen);
+    outSamples = resampledLen;
+  }
+
+  const channels: 1 | 2 = options?.channels === 1 ? 1 : 2;
+  if (channels === 1) {
+    const mono = new Float32Array(outSamples);
+    for (let i = 0; i < outSamples; i++) {
+      mono[i] = 0.5 * (outLeft[i] + outRight[i]);
+    }
+    return { left: mono, right: mono, totalSamples: outSamples, sampleRate: outRate, channels: 1 };
+  }
+
+  return { left: outLeft, right: outRight, totalSamples: outSamples, sampleRate: outRate, channels: 2 };
 }
