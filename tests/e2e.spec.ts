@@ -49,7 +49,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
     const recordAction = page.getByRole('button', { name: 'Start recording', exact: true });
-    if (await page.evaluate(() => typeof navigator.mediaDevices?.getDisplayMedia === 'function')) {
+    if (
+      await page.evaluate(
+        () =>
+          typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+          typeof MediaRecorder !== 'undefined' &&
+          window.isSecureContext
+      )
+    ) {
       await expect(recordAction).toBeVisible();
     } else {
       await expect(recordAction).toHaveCount(0);
@@ -420,8 +427,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.goto('/');
 
     const gallery = page.getByRole('tablist', { name: 'Framely examples' });
-    const zoom = gallery.getByRole('tab', { name: 'Zoom and cursor' });
-    const captions = gallery.getByRole('tab', { name: 'Captions', exact: true });
+    const zoom = gallery.getByRole('tab', { name: 'Manual zoom & cursor' });
+    const captions = gallery.getByRole('tab', { name: 'Caption editing', exact: true });
     const timeline = gallery.getByRole('tab', { name: 'Timeline split' });
     await expect(zoom).toHaveAttribute('aria-selected', 'true');
     await zoom.press('ArrowRight');
@@ -937,6 +944,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 
     await page.getByRole('button', { name: 'Delete' }).first().click();
+    await page.getByTestId('confirm-delete-project-btn').click();
     await expect(page.getByText(/Deleted project/i)).toBeVisible();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 
@@ -1358,7 +1366,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       const pDenied = await deniedCtx.newPage();
       await pDenied.goto(baseURL!);
       await pDenied.getByRole('button', { name: /Start Recording/i }).click();
-      await expect(pDenied.getByText(/Permission denied|camera.*denied|mic.*denied/i)).toBeVisible({
+      await expect(pDenied.getByText(/Permission denied|camera.*denied|mic.*denied/i).first()).toBeVisible({
         timeout: 10_000,
       });
       await deniedCtx.close();
@@ -2084,11 +2092,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(noCapPage.getByText(/Limited Browser Media Support Detected/i)).toBeVisible();
     await expect(noCapPage.getByTestId('mobile-showcase-cta')).toHaveCount(0);
 
-    // 1b. Mobile viewport without getDisplayMedia hides Start recording and shows mobile copy
+    // 1b. Mobile viewport without getDisplayMedia hides Start recording and offers genuine camera recording + screen-recorder import copy
     await noCapPage.setViewportSize({ width: 390, height: 844 });
     await expect(noCapPage.getByTestId('mobile-showcase-cta')).toBeVisible();
     await expect(noCapPage.getByTestId('mobile-showcase-cta').getByRole('button', { name: /Start recording/i })).toHaveCount(0);
-    await expect(noCapPage.getByText(/Try the demo or import a clip here/i)).toBeVisible();
+    await expect(noCapPage.getByTestId('mobile-record-camera-btn')).toBeVisible();
+    await expect(noCapPage.getByText(/Record your camera directly here|built-in screen recorder and import/i)).toBeVisible();
     await noCapPage.getByTestId('mobile-copy-link-btn').click();
     await noCapCtx.close();
 
@@ -2182,7 +2191,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(htmlRes.status()).toBe(200);
     const html = await htmlRes.text();
     expect(html).toContain('<h1');
-    expect(html).toContain('Record &amp; polish product demos right in your browser.');
+    expect(html).toContain('Free, local-first screen recorder and browser video editor.');
     expect(html).toContain('<noscript>');
 
     // 2. React mounts cleanly without errors on top of pre-rendered content
@@ -2211,7 +2220,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 4. README Known Limitations + CI workflow present
     const readme = await fs.readFile(path.resolve('README.md'), 'utf8');
-    expect(readme).toContain('## Known Limitations');
+    expect(readme).toContain('Known Limitations');
     const ciYml = await fs.readFile(path.resolve('.github', 'workflows', 'ci.yml'), 'utf8');
     expect(ciYml).toContain('npm run typecheck');
     expect(ciYml).toContain('npm run test:e2e');
@@ -2491,7 +2500,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const storagePanel = page.getByTestId('storage-management-panel');
     await expect(storagePanel).toBeVisible();
     await expect(storagePanel).toContainText('Legacy Pre-Redesign Project');
-    await expect(storagePanel).toContainText(/evicted by your browser/i);
+    await expect(storagePanel).toContainText(/long-term backups|browser-wide estimate/i);
 
     // Reopen legacy fixture into Editor without hydration errors
     await page.getByTestId('project-card-proj_legacy_v1_fixture').click();
@@ -2602,9 +2611,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(bridgePy).not.toContain('host.endswith(".pages.dev")');
     expect(bridgePy).toContain('.framely.pages.dev');
 
-    // 6. Real public GitHub repository URL wired in footer/header & unsupported MKV codec surfaces actionable message
+    // 6. Real public GitHub repository URL wired in footer & unsupported MKV codec surfaces actionable message
     await page.goto('/');
-    const ghHref = await page.getByRole('link', { name: 'GitHub', exact: true }).first().getAttribute('href');
+    const ghHref = await page.getByRole('link', { name: 'GitHub repository', exact: true }).first().getAttribute('href');
     expect(ghHref).toBe('https://github.com/Rhythm-Sanghi/Framely');
 
     const badMkvPath = path.join(testInfo.outputDir, 'unsupported-codec.mkv');

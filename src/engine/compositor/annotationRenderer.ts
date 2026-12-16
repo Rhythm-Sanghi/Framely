@@ -3,15 +3,77 @@ import { projectSourcePointToCanvas } from './cursorRenderer';
 import type { FrameRect } from './renderFrame';
 import { solveSpringScalar, type CameraTransform } from './springMath';
 
-let mosaicScratch: HTMLCanvasElement | null = null;
+let mosaicScratch: HTMLCanvasElement | OffscreenCanvas | null = null;
 
-function getMosaicCanvas(w: number, h: number): HTMLCanvasElement {
-  if (!mosaicScratch) mosaicScratch = document.createElement('canvas');
+function getMosaicCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas {
+  if (!mosaicScratch) {
+    mosaicScratch =
+      typeof document !== 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(w, h);
+  }
   if (mosaicScratch.width !== w || mosaicScratch.height !== h) {
     mosaicScratch.width = w;
     mosaicScratch.height = h;
   }
   return mosaicScratch;
+}
+
+function drawMosaicRegion(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  screenVideo: CanvasImageSource,
+  frameRect: FrameRect,
+  camera: CameraTransform,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  pixelSize: number,
+  radiusPx: number
+): void {
+  const mw = Math.max(2, Math.round(bw / pixelSize));
+  const mh = Math.max(2, Math.round(bh / pixelSize));
+  const scratch = getMosaicCanvas(mw, mh);
+  const sCtx = scratch.getContext('2d') as
+    | CanvasRenderingContext2D
+    | OffscreenCanvasRenderingContext2D
+    | null;
+  if (!sCtx) {
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bw, bh, radiusPx);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  sCtx.clearRect(0, 0, mw, mh);
+  const zoomS = Math.max(1, camera.scale);
+  const halfView = 0.5 / zoomS;
+  const clampedX = Math.max(halfView, Math.min(1 - halfView, camera.targetX));
+  const clampedY = Math.max(halfView, Math.min(1 - halfView, camera.targetY));
+  const drawW = frameRect.width * zoomS;
+  const drawH = frameRect.videoHeight * zoomS;
+  const drawX = frameRect.x + frameRect.width / 2 - clampedX * drawW;
+  const drawY = frameRect.videoY + frameRect.videoHeight / 2 - clampedY * drawH;
+
+  sCtx.save();
+  sCtx.scale(mw / bw, mh / bh);
+  sCtx.translate(-bx, -by);
+  sCtx.drawImage(screenVideo, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
+  sCtx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, radiusPx);
+  ctx.clip();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(scratch, bx, by, bw, bh);
+  ctx.restore();
 }
 
 /**
@@ -55,7 +117,10 @@ export function drawAnnotations(
   for (const ann of annotations) {
     if (timelineMs < ann.startTimeMs || timelineMs > ann.endTimeMs) continue;
 
-    const isPrivacyRedaction = ann.type === 'privacy-blur' || ann.type === 'privacy-mosaic';
+    const isPrivacyRedaction =
+      ann.type === 'privacy-blur' ||
+      ann.type === 'privacy-mosaic' ||
+      ann.type === 'privacy-solid';
     const anim = isPrivacyRedaction
       ? 1
       : solveSpringScalar(
@@ -79,36 +144,47 @@ export function drawAnnotations(
     const cx = bx + bw / 2;
     const cy = by + bh / 2;
 
-    if (ann.type === 'privacy-blur') {
+    if (ann.type === 'privacy-solid') {
+      // Irreversible opaque concealment mask — draws no pixels from the underlying video
       ctx.save();
       ctx.globalAlpha = 1;
+      ctx.fillStyle = ann.color && ann.color !== '#ffffff' ? ann.color : '#09090b';
       ctx.beginPath();
-      ctx.roundRect(bx, by, bw, bh, 8 * s);
-      ctx.clip();
-      ctx.fillStyle = '#09090b';
-      ctx.fillRect(bx, by, bw, bh);
-      ctx.filter = `blur(${Math.round(Math.max(10, ann.blurStrength ?? 14) * s)}px)`;
-      const zoomS = Math.max(1, camera.scale);
-      const halfView = 0.5 / zoomS;
-      const clampedX = Math.max(halfView, Math.min(1 - halfView, camera.targetX));
-      const clampedY = Math.max(halfView, Math.min(1 - halfView, camera.targetY));
-      const drawW = frameRect.width * zoomS;
-      const drawH = frameRect.videoHeight * zoomS;
-      const drawX = frameRect.x + frameRect.width / 2 - clampedX * drawW;
-      const drawY = frameRect.videoY + frameRect.videoHeight / 2 - clampedY * drawH;
-      ctx.drawImage(screenVideo, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
-      ctx.filter = 'none';
-      ctx.fillStyle = 'rgba(9,9,11,0.22)';
-      ctx.fillRect(bx, by, bw, bh);
+      ctx.roundRect(bx, by, bw, bh, 6 * s);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = Math.max(1, 1.5 * s);
+      ctx.stroke();
       ctx.restore();
-    } else if (ann.type === 'privacy-mosaic') {
-      const pixelSize = Math.max(8, Math.round(ann.blurStrength ?? 12));
-      const mw = Math.max(2, Math.round(bw / pixelSize));
-      const mh = Math.max(2, Math.round(bh / pixelSize));
-      const scratch = getMosaicCanvas(mw, mh);
-      const sCtx = scratch.getContext('2d');
-      if (sCtx) {
-        sCtx.clearRect(0, 0, mw, mh);
+    } else if (ann.type === 'privacy-blur') {
+      const supportsFilter = typeof (ctx as CanvasRenderingContext2D).filter === 'string';
+      if (!supportsFilter) {
+        // Fallback safely to coarse downsampled blocks if CSS canvas filter is unsupported
+        drawMosaicRegion(
+          ctx,
+          screenVideo,
+          frameRect,
+          camera,
+          sx,
+          sy,
+          sw,
+          sh,
+          bx,
+          by,
+          bw,
+          bh,
+          Math.max(12, Math.round(ann.blurStrength ?? 14)),
+          8 * s
+        );
+      } else {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 8 * s);
+        ctx.clip();
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.filter = `blur(${Math.round(Math.max(10, ann.blurStrength ?? 14) * s)}px)`;
         const zoomS = Math.max(1, camera.scale);
         const halfView = 0.5 / zoomS;
         const clampedX = Math.max(halfView, Math.min(1 - halfView, camera.targetX));
@@ -117,22 +193,29 @@ export function drawAnnotations(
         const drawH = frameRect.videoHeight * zoomS;
         const drawX = frameRect.x + frameRect.width / 2 - clampedX * drawW;
         const drawY = frameRect.videoY + frameRect.videoHeight / 2 - clampedY * drawH;
-
-        sCtx.save();
-        sCtx.scale(mw / bw, mh / bh);
-        sCtx.translate(-bx, -by);
-        sCtx.drawImage(screenVideo, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
-        sCtx.restore();
-
-        ctx.save();
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 8 * s);
-        ctx.clip();
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(scratch, bx, by, bw, bh);
+        ctx.drawImage(screenVideo, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
+        ctx.filter = 'none';
+        ctx.fillStyle = 'rgba(9,9,11,0.22)';
+        ctx.fillRect(bx, by, bw, bh);
         ctx.restore();
       }
+    } else if (ann.type === 'privacy-mosaic') {
+      drawMosaicRegion(
+        ctx,
+        screenVideo,
+        frameRect,
+        camera,
+        sx,
+        sy,
+        sw,
+        sh,
+        bx,
+        by,
+        bw,
+        bh,
+        Math.max(8, Math.round(ann.blurStrength ?? 12)),
+        8 * s
+      );
     } else if (ann.type === 'loupe') {
       const radius = (Math.min(bw, bh) / 2) * anim;
       const mag = ann.magnification ?? 2.0;

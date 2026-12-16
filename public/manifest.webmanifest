@@ -1,7 +1,7 @@
 {
   "name": "Framely",
   "short_name": "Framely",
-  "description": "100% client-side screen recorder and polished demo video studio. Zero cloud uploads, works offline.",
+  "description": "Free, local-first screen, camera, and voice recorder with a browser video editor. No watermarks or uploads.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

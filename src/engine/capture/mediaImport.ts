@@ -3,15 +3,25 @@ import {
   DEFAULT_AUDIO_CONFIG,
   DEFAULT_CANVAS_STYLE,
   DEFAULT_WEBCAM_CONFIG,
+  ensureProjectDefaults,
   type Project,
 } from '../../types/project';
 import { probeVideoMetadata } from './webmDurationFix';
 
 export async function importVideoFile(file: File): Promise<Project> {
+  if (file.size === 0) {
+    throw new Error(`"${file.name}" is empty (0 bytes) and cannot be imported.`);
+  }
+
   const hasVideoExt = /\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name);
-  if (!file.type.startsWith('video/') && !(file.type === '' && hasVideoExt)) {
+  if (file.type && !file.type.startsWith('video/') && file.type !== 'application/octet-stream') {
     throw new Error(
-      'Please choose a valid video file (MP4, WebM, MOV with browser-supported H.264/VP8/VP9 codecs, or .framely).'
+      'Please choose a supported video file (MP4, WebM, MOV with H.264/VP8/VP9 video, or a .framely archive).'
+    );
+  }
+  if (!file.type && !hasVideoExt) {
+    throw new Error(
+      'Unrecognized file format. Choose an MP4, WebM, MOV, or .framely project file.'
     );
   }
 
@@ -20,32 +30,35 @@ export async function importVideoFile(file: File): Promise<Project> {
     meta = await probeVideoMetadata(file);
   } catch {
     throw new Error(
-      `This browser could not decode "${file.name}" (.mkv, HEVC/H.265, or ProRes .mov files are often unsupported in browsers — convert to H.264 MP4 or VP8/VP9 WebM and try again).`
+      `This browser could not decode "${file.name}" (HEVC/H.265, ProRes .mov, or MKV tracks may not be supported on this device — convert to H.264 MP4 or VP8/VP9 WebM and try again).`
     );
   }
-  if (meta.durationMs <= 0) {
+  if (!meta.hasVideoTrack || meta.durationMs <= 0) {
     throw new Error(
-      `Could not read duration from "${file.name}". Ensure it uses a browser-supported codec (H.264 MP4 or VP8/VP9 WebM).`
+      `No decodable video stream found in "${file.name}". Ensure it is a valid MP4, MOV, or WebM video using H.264 or VP8/VP9.`
     );
   }
 
   const now = Date.now();
   const screenBlobId = `media_import_${now}_${Math.random().toString(36).slice(2, 7)}`;
-  await saveMediaBlob(screenBlobId, file, file.type || 'video/mp4');
+  const normalizedMime = file.type || (file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
+  await saveMediaBlob(screenBlobId, file, normalizedMime);
 
   const cleanName = file.name.replace(/\.[^/.]+$/, '') || 'Imported Video';
-  const project: Project = {
+  const isPortraitSource = meta.height > meta.width;
+  const project = ensureProjectDefaults({
     id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
     title: cleanName,
     createdAt: now,
     updatedAt: now,
     media: {
       screenBlobId,
+      captureSource: 'import',
       width: meta.width,
       height: meta.height,
       durationMs: meta.durationMs,
       hasAudio: meta.hasAudio,
-      mimeType: file.type || 'video/mp4',
+      mimeType: normalizedMime,
     },
     clips: [
       {
@@ -58,6 +71,7 @@ export async function importVideoFile(file: File): Promise<Project> {
     zoomSegments: [],
     canvasStyle: {
       ...DEFAULT_CANVAS_STYLE,
+      aspectRatio: isPortraitSource ? 'auto' : DEFAULT_CANVAS_STYLE.aspectRatio,
       macWindowTitle: cleanName,
     },
     webcamConfig: {
@@ -65,7 +79,7 @@ export async function importVideoFile(file: File): Promise<Project> {
       enabled: false,
     },
     audioConfig: { ...DEFAULT_AUDIO_CONFIG },
-  };
+  });
 
   await saveProject(project);
   return project;

@@ -16,8 +16,10 @@
       (protocol === 'https:' &&
         (hostname === 'framely.works' ||
           hostname === 'www.framely.works' ||
-          hostname.endsWith('.pages.dev') ||
-          hostname.endsWith('.workers.dev'))) ||
+          hostname === 'framely.pages.dev' ||
+          hostname.endsWith('.framely.pages.dev') ||
+          hostname === 'framely-studio.workers.dev' ||
+          hostname.endsWith('.framely-studio.workers.dev'))) ||
       ((protocol === 'http:' || protocol === 'https:') &&
         (hostname === 'localhost' || hostname === '127.0.0.1'))
     ) {
@@ -337,7 +339,7 @@
     if (event.data.type === 'SSW_PING_EXTENSION') {
       chrome.runtime.sendMessage({ type: 'SSW_REGISTER_STUDIO' }).catch(() => {});
       window.postMessage(
-        { source: 'ssw-extension', type: 'SSW_PONG_EXTENSION', version: '2.0.1' },
+        { source: 'ssw-extension', type: 'SSW_PONG_EXTENSION', version: '2.1.0' },
         window.location.origin
       );
     } else if (event.data.type === 'SSW_START_TELEMETRY') {

@@ -36,9 +36,41 @@ import type { ClipTransition, PlaybackSpeed } from '../../types/project';
 
 const SPEEDS: PlaybackSpeed[] = [0.5, 1, 1.25, 1.5, 2];
 
+function TimelinePlayhead({ pxPerMs }: { pxPerMs: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const updatePos = (ms: number) => {
+      if (ref.current) {
+        ref.current.style.left = `${ms * pxPerMs}px`;
+      }
+    };
+    updatePos(useProjectStore.getState().currentTimeMs);
+    return useProjectStore.subscribe((state, prev) => {
+      if (state.currentTimeMs !== prev.currentTimeMs) {
+        updatePos(state.currentTimeMs);
+      }
+    });
+  }, [pxPerMs]);
+
+  return (
+    <div
+      ref={ref}
+      data-testid="timeline-playhead"
+      style={{ left: '0px' }}
+      className="absolute top-0 bottom-0 pointer-events-none z-20"
+    >
+      <div
+        className="w-3 h-3.5 -ml-[5.25px] bg-[var(--playhead-color)] shadow-[0_1px_6px_rgba(89,111,201,0.55)]"
+        style={{ clipPath: 'polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%)' }}
+      />
+      <div className="w-[1.5px] -ml-[0.25px] h-[calc(100%-14px)] bg-[var(--playhead-color)]" />
+    </div>
+  );
+}
+
 export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'overlays') => void }) {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedLayoutId = useProjectStore((s) => s.selectedLayoutId);
@@ -79,6 +111,8 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const audioSummaryRef = useRef<MonoAudioSummary | null>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement>(null);
   const tracksScrollRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const activeInspectorTab = useProjectStore((s) => s.activeInspectorTab);
 
   const [isScanningMotion, setIsScanningMotion] = useState(false);
@@ -88,6 +122,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const [filmstrips, setFilmstrips] = useState<Record<string, FilmstripFrame[]>>({});
   const [filmstripStatus, setFilmstripStatus] = useState<Record<string, FilmstripStatus>>({});
   const [tracksViewportW, setTracksViewportW] = useState(0);
+  const [toolbarW, setToolbarW] = useState(1200);
   const [expandedEmptyTracks, setExpandedEmptyTracks] = useState<{
     layout: boolean;
     overlays: boolean;
@@ -108,6 +143,22 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const tb = toolbarRef.current;
+    if (!tb) return;
+    const measure = () => setToolbarW(tb.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(tb);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -166,9 +217,14 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     };
   }, [project?.id, clipBlobKey, project?.media.durationMs]);
 
-  // Decode audio once per media blob and immediately release full 48kHz stereo buffer
+  // Decode audio once per media blob and immediately release full 48kHz stereo buffer; skip silent video tracks
   useEffect(() => {
     if (!project) return;
+    if (!project.media.hasAudio) {
+      audioSummaryRef.current = null;
+      setWaveformPeaks([]);
+      return;
+    }
     let cancelled = false;
 
     void loadMediaBlob(project.media.screenBlobId).then(async (rec) => {
@@ -184,7 +240,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
       cancelled = true;
       audioSummaryRef.current = null;
     };
-  }, [project?.id, project?.media.screenBlobId]);
+  }, [project?.id, project?.media.screenBlobId, project?.media.hasAudio]);
 
   // Recompute waveform peaks whenever clips change
   useEffect(() => {
@@ -304,7 +360,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const handleScrollToPlayhead = () => {
     const el = tracksScrollRef.current;
     if (!el) return;
-    const playheadX = currentTimeMs * pxPerMs;
+    const playheadX = useProjectStore.getState().currentTimeMs * pxPerMs;
     const targetLeft = Math.max(0, playheadX - el.clientWidth * 0.45);
     el.scrollTo({ left: targetLeft, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
@@ -330,7 +386,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     if (altPressed) return { snappedMs: candidateMs, guideMs: null };
     const thresholdMs = Math.max(60, 10 / pxPerMs);
     const targets: number[] = [0, totalDurationMs];
-    if (includePlayhead) targets.push(currentTimeMs);
+    if (includePlayhead) targets.push(useProjectStore.getState().currentTimeMs);
     for (let i = 0; i < project.clips.length; i++) {
       const b = getClipTimelineBounds(project.clips, i);
       targets.push(b.startMs, b.endMs);
@@ -353,6 +409,8 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   const handleScrubPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    activeDragCleanupRef.current?.();
     const container = e.currentTarget;
     const updateFromEvent = (clientX: number, altKey: boolean) => {
       const rect = container.getBoundingClientRect();
@@ -367,13 +425,17 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     updateFromEvent(e.clientX, e.altKey);
 
     const onMove = (ev: PointerEvent) => updateFromEvent(ev.clientX, ev.altKey);
-    const onUp = () => {
+    const cleanup = () => {
       setActiveSnapMs(null);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      if (activeDragCleanupRef.current === cleanup) activeDragCleanupRef.current = null;
     };
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   const handleDetectSilences = async () => {
@@ -421,7 +483,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     }
   };
 
-  // Shared magnetic drag handler for segment tracks (Zoom, Overlay, Layout)
+  // Shared magnetic drag handler for segment tracks (Zoom, Overlay, Layout) with 3px deadzone & single Undo transaction
   const startRangeDrag = (
     e: React.PointerEvent,
     segId: string,
@@ -432,13 +494,24 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     selectFn: (id: string) => void,
     updateFn: (id: string, patch: { startTimeMs?: number; endTimeMs?: number }) => void
   ) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
+    activeDragCleanupRef.current?.();
     selectFn(segId);
 
     const startX = e.clientX;
     const dur = origEnd - origStart;
+    let dragging = false;
+    let temporalPaused = false;
+    let latestPatch: { startTimeMs?: number; endTimeMs?: number } | null = null;
 
     const onMove = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 3) return;
+        dragging = true;
+        useProjectStore.temporal.getState().pause();
+        temporalPaused = true;
+      }
       const deltaMs = (ev.clientX - startX) / pxPerMs;
       if (mode === 'move') {
         const rawStart = Math.max(0, Math.min(totalDurationMs - dur, origStart + deltaMs));
@@ -454,32 +527,49 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
           guide = snapEnd.guideMs;
         }
         setActiveSnapMs(guide);
-        updateFn(segId, {
+        latestPatch = {
           startTimeMs: Math.round(nextStart),
           endTimeMs: Math.round(nextStart + dur),
-        });
+        };
+        updateFn(segId, latestPatch);
       } else if (mode === 'left') {
         const rawStart = Math.max(0, Math.min(origEnd - minDurMs, origStart + deltaMs));
         const snap = snapCandidateMs(rawStart, ev.altKey);
         const clamped = Math.max(0, Math.min(origEnd - minDurMs, snap.snappedMs));
         setActiveSnapMs(snap.guideMs);
-        updateFn(segId, { startTimeMs: Math.round(clamped) });
+        latestPatch = { startTimeMs: Math.round(clamped) };
+        updateFn(segId, latestPatch);
       } else {
         const rawEnd = Math.min(totalDurationMs, Math.max(origStart + minDurMs, origEnd + deltaMs));
         const snap = snapCandidateMs(rawEnd, ev.altKey);
         const clamped = Math.min(totalDurationMs, Math.max(origStart + minDurMs, snap.snappedMs));
         setActiveSnapMs(snap.guideMs);
-        updateFn(segId, { endTimeMs: Math.round(clamped) });
+        latestPatch = { endTimeMs: Math.round(clamped) };
+        updateFn(segId, latestPatch);
       }
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       setActiveSnapMs(null);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      if (temporalPaused) {
+        if (latestPatch) {
+          updateFn(segId, { startTimeMs: origStart, endTimeMs: origEnd });
+        }
+        useProjectStore.temporal.getState().resume();
+        temporalPaused = false;
+        if (latestPatch) {
+          updateFn(segId, latestPatch);
+        }
+      }
+      if (activeDragCleanupRef.current === cleanup) activeDragCleanupRef.current = null;
     };
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   const startZoomDrag = (e: React.PointerEvent, zoomId: string, mode: 'move' | 'left' | 'right') => {
@@ -493,13 +583,15 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const selectZoom = (zoom: (typeof project.zoomSegments)[number], showFraming: boolean) => {
     setSelectedZoomId(zoom.id);
     setActiveInspectorTab('zoom');
-    if (showFraming && (currentTimeMs <= zoom.startTimeMs || currentTimeMs >= zoom.endTimeMs)) {
+    const playheadMs = useProjectStore.getState().currentTimeMs;
+    if (showFraming && (playheadMs <= zoom.startTimeMs || playheadMs >= zoom.endTimeMs)) {
       setCurrentTimeMs(zoom.startTimeMs + Math.min(350, (zoom.endTimeMs - zoom.startTimeMs) / 2));
     }
   };
 
   const revealRange = (startMs: number, endMs: number) => {
-    if (currentTimeMs < startMs || currentTimeMs >= endMs) {
+    const playheadMs = useProjectStore.getState().currentTimeMs;
+    if (playheadMs < startMs || playheadMs >= endMs) {
       setCurrentTimeMs(startMs + Math.min(200, (endMs - startMs) / 2));
     }
   };
@@ -528,13 +620,15 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     startRangeDrag(e, layoutId, mode, seg.startTimeMs, seg.endTimeMs, 250, (id) => { setSelectedLayoutId(id); if (mode === 'move') revealRange(seg.startTimeMs, seg.endTimeMs); }, updateLayoutSegment);
   };
 
-  // Trim handles for Clip Track
+  // Trim handles for Clip Track with 3px drag deadzone & single Undo transaction
   const startClipTrim = (
     e: React.PointerEvent,
     clipId: string,
     edge: 'left' | 'right'
   ) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
+    activeDragCleanupRef.current?.();
     const clip = project.clips.find((c) => c.id === clipId);
     if (!clip) return;
     selectClip(clipId);
@@ -542,21 +636,45 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     const startX = e.clientX;
     const origStart = clip.sourceStartMs;
     const origEnd = clip.sourceEndMs;
+    let dragging = false;
+    let temporalPaused = false;
+    let latestBounds: { startMs: number; endMs: number } | null = null;
 
     const onMove = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 3) return;
+        dragging = true;
+        useProjectStore.temporal.getState().pause();
+        temporalPaused = true;
+      }
       const deltaSourceMs = ((ev.clientX - startX) / pxPerMs) * clip.speed;
       if (edge === 'left') {
-        trimClip(clipId, Math.round(origStart + deltaSourceMs), origEnd);
+        latestBounds = { startMs: Math.round(origStart + deltaSourceMs), endMs: origEnd };
       } else {
-        trimClip(clipId, origStart, Math.round(origEnd + deltaSourceMs));
+        latestBounds = { startMs: origStart, endMs: Math.round(origEnd + deltaSourceMs) };
       }
+      trimClip(clipId, latestBounds.startMs, latestBounds.endMs);
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      if (temporalPaused) {
+        if (latestBounds) {
+          trimClip(clipId, origStart, origEnd);
+        }
+        useProjectStore.temporal.getState().resume();
+        temporalPaused = false;
+        if (latestBounds) {
+          trimClip(clipId, latestBounds.startMs, latestBounds.endMs);
+        }
+      }
+      if (activeDragCleanupRef.current === cleanup) activeDragCleanupRef.current = null;
     };
+    activeDragCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   // Generate ruler ticks
@@ -569,9 +687,10 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   }
 
   const addZoomAtPlayhead = () => {
+    const nowMs = useProjectStore.getState().currentTimeMs;
     addZoomSegment({
-      startTimeMs: currentTimeMs,
-      endTimeMs: currentTimeMs + 2200,
+      startTimeMs: nowMs,
+      endTimeMs: nowMs + 2200,
       scale: 1.8,
       targetX: 0.5,
       targetY: 0.5,
@@ -581,7 +700,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   const insertFreezeAtPlayhead = () => {
-    insertFreezeFrameAt(currentTimeMs, 2000);
+    insertFreezeFrameAt(useProjectStore.getState().currentTimeMs, 2000);
     addToast('Inserted 2s Freeze Frame at playhead', 'success');
   };
 
@@ -599,19 +718,46 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     addToast('Silent segments removed.', 'success');
   };
 
-  const moreItems: MenuItem[] = [
-    { id: 'freeze', label: 'Freeze frame', shortcut: 'F', onSelect: insertFreezeAtPlayhead },
-    { id: 'silence', label: isDetectingSilence ? 'Detecting silence…' : 'Detect silence', disabled: isDetectingSilence, onSelect: () => void handleDetectSilences() },
-  ];
-  if (detectedSilences.length > 0) {
+  // Space-driven visibility thresholds measured directly from the timeline toolbar container
+  const showFreezeBtn = toolbarW >= 520;
+  const showChapterBtn = toolbarW >= 430;
+  const showDeleteBtn = toolbarW >= 370;
+  const showClipControlsInline = Boolean(selectedClip && !selectedZoomId && toolbarW >= 1220);
+  const showAddZoomBtn = toolbarW >= 460;
+  const showAnalysisInline = toolbarW >= 820;
+  const showLocateBtn = toolbarW >= 620;
+  const showFitBtn = toolbarW >= 330;
+  const showZoomSlider = toolbarW >= 680;
+
+  const moreItems: MenuItem[] = [];
+  if (!showFreezeBtn) {
+    moreItems.push({ id: 'freeze', label: 'Freeze frame', shortcut: 'F', onSelect: insertFreezeAtPlayhead });
+  }
+  if (!showChapterBtn) {
+    moreItems.push({ id: 'chapter', label: 'Add chapter marker', shortcut: 'M', onSelect: () => addChapter(useProjectStore.getState().currentTimeMs) });
+  }
+  if (!showAddZoomBtn) {
+    moreItems.push({ id: 'add-zoom', label: 'Add zoom keyframe', shortcut: 'Z', onSelect: addZoomAtPlayhead });
+  }
+  if (!showFitBtn) {
+    moreItems.push({ id: 'fit', label: 'Fit timeline to window', onSelect: handleFitProject });
+  }
+  if (!showAnalysisInline) {
+    moreItems.push(
+      { id: 'silence', label: isDetectingSilence ? 'Detecting silence…' : 'Detect silence', disabled: isDetectingSilence, onSelect: () => void handleDetectSilences() },
+      { id: 'suggest', label: isScanningMotion ? `Scanning ${motionPct}%` : 'Suggest zooms', disabled: isScanningMotion, onSelect: () => void handleSuggestZooms() }
+    );
+  }
+  if (detectedSilences.length > 0 && !showAnalysisInline) {
     moreItems.push({ id: 'remove-silence', label: `Remove all silences (${detectedSilences.length})`, onSelect: removeDetectedSilences });
   }
+  if (!showLocateBtn) {
+    moreItems.push({ id: 'playhead', label: 'Scroll to playhead', onSelect: handleScrollToPlayhead });
+  }
   moreItems.push(
-    { id: 'suggest', label: isScanningMotion ? `Scanning ${motionPct}%` : 'Suggest zooms', disabled: isScanningMotion, onSelect: () => void handleSuggestZooms() },
-    { id: 'playhead', label: 'Scroll to playhead', onSelect: handleScrollToPlayhead },
     { id: 'zoom-in', label: 'Zoom in on timeline', disabled: timelineZoom >= 360, onSelect: () => setTimelineZoom(timelineZoom * 1.25) },
     { id: 'zoom-out', label: 'Zoom out on timeline', disabled: timelineZoom <= 20, onSelect: () => setTimelineZoom(timelineZoom / 1.25) },
-    { id: 'delete', label: 'Delete selected item', danger: true, disabled: !canDeleteSelection, onSelect: deleteSelectedItem },
+    { id: 'delete', label: 'Delete selected item', shortcut: 'Del', danger: true, disabled: !canDeleteSelection, onSelect: deleteSelectedItem }
   );
 
   if (selectedClip && !selectedZoomId && !selectedLayoutId && !selectedAnnotationId) {
@@ -641,183 +787,204 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
       aria-label="Multi-track timeline"
       className="h-full border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] flex flex-col shrink-0 select-none"
     >
-      <div className="z-30 flex h-11 shrink-0 items-center justify-between gap-0.5 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-1.5 min-[768px]:hidden [@media(max-height:740px)_and_(max-width:1199px)]:flex">
-        <div className="flex min-w-0 items-center gap-0.5">
-          <ToolbarButton className="!h-9 !px-1.5 min-[360px]:!px-2" aria-label="Split" title="Split clip at playhead (S)"
-            onClick={() => splitClipAt(currentTimeMs)} icon={<Scissors className="size-3.5" strokeWidth={1.75} />}>
-            <span className="hidden min-[360px]:inline">Split</span>
-          </ToolbarButton>
-          <ToolbarButton className="!h-9 !px-1.5 min-[360px]:!px-2" aria-label="Add zoom" title="Add zoom keyframe (Z)"
-            onClick={addZoomAtPlayhead} icon={<ZoomIn className="size-3.5" strokeWidth={1.75} />}>
-            <span className="hidden min-[360px]:inline">Add zoom</span>
-          </ToolbarButton>
-          <ToolbarButton className="!h-9 !px-1.5 min-[360px]:!px-2" aria-label="Chapter" title="Add chapter marker (M)"
-            onClick={() => addChapter(currentTimeMs)} icon={<Flag className="size-3.5" strokeWidth={1.75} />}>
-            <span className="hidden min-[360px]:inline">Chapter</span>
-          </ToolbarButton>
-          <ToolbarButton className="!h-9 !px-1.5 min-[360px]:!px-2" aria-label="Fit timeline" title="Fit entire project to timeline width"
-            onClick={handleFitProject} icon={<Maximize2 className="size-3.5" strokeWidth={1.75} />}>
-            <span className="hidden min-[400px]:inline">Fit</span>
-          </ToolbarButton>
-        </div>
-
-        <DropdownMenu items={moreItems} label="Timeline actions" placement="above" trigger={({ open, toggle }) => (
-          <ToolbarButton className="!h-9 !px-2" active={open} onClick={toggle}
-            aria-haspopup="menu" aria-expanded={open} icon={<MoreHorizontal className="size-3.5" strokeWidth={1.75} />}>
-            More
-          </ToolbarButton>
-        )} />
-      </div>
-
-      {/* Timeline toolbar with room for direct controls */}
-      <div className="hidden h-11 border-b border-[var(--divider-subtle)] px-2.5 sm:px-3 min-[768px]:flex items-center justify-between gap-3 bg-[var(--bg-chrome)] shrink-0 overflow-x-auto [@media(max-height:740px)_and_(max-width:1199px)]:hidden">
-        <div className="flex items-center gap-2 shrink-0">
-          <div role="group" aria-label="Cut and mark" className="flex items-center gap-0.5">
+      {/* Unified Space-Aware Timeline Toolbar */}
+      <div
+        ref={toolbarRef}
+        data-testid="timeline-toolbar"
+        className="h-11 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1.5 bg-[var(--bg-chrome)] shrink-0 min-w-0"
+      >
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+          <div role="group" aria-label="Cut and mark" className="flex items-center gap-0.5 shrink-0">
             <ToolbarButton
-              onClick={() => splitClipAt(currentTimeMs)}
+              onClick={() => splitClipAt(useProjectStore.getState().currentTimeMs)}
               icon={<Scissors className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />}
-              shortcut="S"
+              shortcut={toolbarW >= 740 ? 'S' : undefined}
+              aria-label="Split"
               title="Split clip at playhead (S)"
+              className="max-sm:!h-9 max-sm:!px-2"
             >
-              Split
+              <span className={toolbarW >= 360 ? 'inline' : 'sr-only'}>Split</span>
             </ToolbarButton>
 
-            <ToolbarButton
-              data-testid="insert-freeze-frame-btn"
-              onClick={insertFreezeAtPlayhead}
-              icon={<Snowflake className="w-3.5 h-3.5 text-[var(--status-warning-text)]" strokeWidth={1.75} />}
-              shortcut="F"
-              title="Insert 2s Freeze Frame at playhead (F)"
-            >
-              Freeze
-            </ToolbarButton>
-
-            <ToolbarButton
-              onClick={() => addChapter(currentTimeMs)}
-              icon={<Flag className="w-3.5 h-3.5 text-[var(--status-success-text)]" strokeWidth={1.75} />}
-              shortcut="M"
-              title="Add chapter marker at playhead (M) — Hold Alt while dragging to bypass snap"
-            >
-              Chapter
-            </ToolbarButton>
-          </div>
-
-          <div role="group" aria-label="Selected timeline item" className="flex items-center gap-1.5 border-l border-[var(--divider-subtle)] pl-2">
-            <IconButton
-              variant="subtle"
-              size="sm"
-              onClick={deleteSelectedItem}
-              disabled={!canDeleteSelection}
-              aria-label="Delete selected timeline item"
-              className="text-[var(--status-error-text)]"
-              title="Delete selected item (Backspace)"
-            >
-              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-
-            {/* Clip Speed & Transition Selector */}
-            {selectedClip && !selectedZoomId && (
-              <div className="flex items-center gap-1.5">
-                <Gauge className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
-                <select
-                  aria-label="Clip playback speed"
-                  value={selectedClip.speed}
-                  onChange={(e) =>
-                    setClipSpeed(selectedClip.id, parseFloat(e.target.value) as PlaybackSpeed)
-                  }
-                  className="h-7 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] cursor-pointer font-mono tabular-nums"
-                  title="Playback speed for selected clip"
-                >
-                  {SPEEDS.map((sp) => (
-                    <option key={sp} value={sp}>
-                      {sp}x
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Clip transition"
-                  value={selectedClip.transition ?? 'cut'}
-                  onChange={(e) =>
-                    setClipTransition(selectedClip.id, e.target.value as ClipTransition)
-                  }
-                  className="h-7 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] cursor-pointer"
-                  title="Clip entrance transition"
-                >
-                  <option value="cut">Cut</option>
-                  <option value="crossfade">Crossfade</option>
-                  <option value="zoom-blur">Zoom Blur</option>
-                </select>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Smart Assistants & Timeline Zoom */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div role="group" aria-label="Zooms" className="hidden md:flex items-center gap-0.5 border-l border-[var(--divider-subtle)] pl-2">
-            <ToolbarButton
-              onClick={addZoomAtPlayhead}
-              icon={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
-              shortcut="Z"
-              title="Add zoom keyframe (Z)"
-            >
-              Add zoom
-            </ToolbarButton>
-          </div>
-          <div role="group" aria-label="Analysis tools" className="flex items-center gap-0.5 border-l border-[var(--divider-subtle)] pl-2">
-            <ToolbarButton
-              loading={isDetectingSilence}
-              onClick={() => void handleDetectSilences()}
-              icon={<AudioLines className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />}
-            >
-              <span className="hidden xl:inline">Auto-Detect Silence</span>
-              <span className="xl:hidden">Silence</span>
-            </ToolbarButton>
-
-            {detectedSilences.length > 0 && (
+            {showFreezeBtn && (
               <ToolbarButton
-                tone="danger"
-                onClick={removeDetectedSilences}
+                data-testid="insert-freeze-frame-btn"
+                onClick={insertFreezeAtPlayhead}
+                icon={<Snowflake className="w-3.5 h-3.5 text-[var(--status-warning-text)]" strokeWidth={1.75} />}
+                shortcut={toolbarW >= 820 ? 'F' : undefined}
+                title="Insert 2s Freeze Frame at playhead (F)"
               >
-                Remove All Silences ({detectedSilences.length})
+                Freeze
               </ToolbarButton>
             )}
 
-            <ToolbarButton
-              tone="accent"
-              loading={isScanningMotion}
-              onClick={() => void handleSuggestZooms()}
-              icon={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            >
-              {isScanningMotion ? `Scanning ${motionPct}%` : 'Suggest Zooms'}
-            </ToolbarButton>
+            {showChapterBtn && (
+              <ToolbarButton
+                onClick={() => addChapter(useProjectStore.getState().currentTimeMs)}
+                icon={<Flag className="w-3.5 h-3.5 text-[var(--status-success-text)]" strokeWidth={1.75} />}
+                shortcut={toolbarW >= 820 ? 'M' : undefined}
+                aria-label="Chapter"
+                title="Add chapter marker at playhead (M) — Hold Alt while dragging to bypass snap"
+                className="max-sm:!h-9 max-sm:!px-2"
+              >
+                Chapter
+              </ToolbarButton>
+            )}
           </div>
 
-          <div className="hidden md:flex items-center gap-1.5 pl-2 border-l border-[var(--divider-subtle)]">
-            <ToolbarButton
-              data-testid="timeline-scroll-playhead-btn"
-              onClick={handleScrollToPlayhead}
-              title="Scroll timeline to playhead"
-              icon={<LocateFixed className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            />
-            <ToolbarButton
-              data-testid="timeline-fit-btn"
-              onClick={handleFitProject}
-              title="Fit entire project to timeline width"
-              icon={<Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            >
-              Fit
-            </ToolbarButton>
-            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] ml-1" strokeWidth={1.75} />
-            <input
-              type="range"
-              aria-label="Timeline horizontal zoom"
-              min={20}
-              max={360}
-              value={timelineZoom}
-              onChange={(e) => setTimelineZoom(Number(e.target.value))}
-              className="w-20 studio-slider"
-              title="Timeline Zoom"
+          {showDeleteBtn && (
+            <div role="group" aria-label="Selected timeline item" className="flex items-center gap-1.5 border-l border-[var(--divider-subtle)] pl-1.5 sm:pl-2 shrink-0">
+              <IconButton
+                variant="subtle"
+                size="sm"
+                onClick={deleteSelectedItem}
+                disabled={!canDeleteSelection}
+                aria-label="Delete selected timeline item"
+                className="text-[var(--status-error-text)] max-sm:!size-9"
+                title={canDeleteSelection ? 'Delete selected item (Backspace)' : 'Select a zoom, layout, overlay, or extra clip to delete'}
+              >
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+
+              {showClipControlsInline && selectedClip && (
+                <div className="flex items-center gap-1.5">
+                  <Gauge className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
+                  <select
+                    aria-label="Clip playback speed"
+                    value={selectedClip.speed}
+                    onChange={(e) =>
+                      setClipSpeed(selectedClip.id, parseFloat(e.target.value) as PlaybackSpeed)
+                    }
+                    className="h-7 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] cursor-pointer font-mono tabular-nums"
+                    title="Playback speed for selected clip"
+                  >
+                    {SPEEDS.map((sp) => (
+                      <option key={sp} value={sp}>
+                        {sp}x
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Clip transition"
+                    value={selectedClip.transition ?? 'cut'}
+                    onChange={(e) =>
+                      setClipTransition(selectedClip.id, e.target.value as ClipTransition)
+                    }
+                    className="h-7 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] cursor-pointer"
+                    title="Clip entrance transition"
+                  >
+                    <option value="cut">Cut</option>
+                    <option value="crossfade">Crossfade</option>
+                    <option value="zoom-blur">Zoom Blur</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Zoom creation, Analysis & Timeline Viewport Controls */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {showAddZoomBtn && (
+            <div role="group" aria-label="Zooms" className="flex items-center gap-0.5 border-l border-[var(--divider-subtle)] pl-1.5 sm:pl-2">
+              <ToolbarButton
+                onClick={addZoomAtPlayhead}
+                icon={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
+                shortcut={toolbarW >= 820 ? 'Z' : undefined}
+                aria-label="Add zoom"
+                title="Add zoom keyframe (Z)"
+                className="max-sm:!h-9 max-sm:!px-2"
+              >
+                <span className={toolbarW >= 740 || toolbarW < 640 ? 'inline' : 'sr-only'}>Add zoom</span>
+              </ToolbarButton>
+            </div>
+          )}
+
+          {showAnalysisInline && (
+            <div role="group" aria-label="Analysis tools" className="flex items-center gap-0.5 border-l border-[var(--divider-subtle)] pl-2">
+              <ToolbarButton
+                loading={isDetectingSilence}
+                onClick={() => void handleDetectSilences()}
+                icon={<AudioLines className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />}
+              >
+                {toolbarW >= 1340 ? 'Auto-Detect Silence' : 'Silence'}
+              </ToolbarButton>
+
+              {detectedSilences.length > 0 && (
+                <ToolbarButton
+                  tone="danger"
+                  onClick={removeDetectedSilences}
+                >
+                  Remove All Silences ({detectedSilences.length})
+                </ToolbarButton>
+              )}
+
+              <ToolbarButton
+                tone="accent"
+                loading={isScanningMotion}
+                onClick={() => void handleSuggestZooms()}
+                icon={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              >
+                {isScanningMotion ? `Scanning ${motionPct}%` : 'Suggest Zooms'}
+              </ToolbarButton>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 sm:gap-1.5 pl-1.5 border-l border-[var(--divider-subtle)]">
+            {showLocateBtn && (
+              <ToolbarButton
+                data-testid="timeline-scroll-playhead-btn"
+                onClick={handleScrollToPlayhead}
+                aria-label="Scroll timeline to playhead"
+                title="Scroll timeline to playhead"
+                icon={<LocateFixed className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              />
+            )}
+            {showFitBtn && (
+              <ToolbarButton
+                data-testid="timeline-fit-btn"
+                onClick={handleFitProject}
+                aria-label="Fit timeline"
+                title="Fit entire project to timeline width"
+                icon={<Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                className="max-sm:!h-9 max-sm:!px-2"
+              >
+                <span className={toolbarW >= 400 ? 'inline' : 'sr-only'}>Fit</span>
+              </ToolbarButton>
+            )}
+            {showZoomSlider && (
+              <>
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] ml-0.5" strokeWidth={1.75} />
+                <input
+                  type="range"
+                  aria-label="Timeline horizontal zoom"
+                  min={20}
+                  max={360}
+                  value={timelineZoom}
+                  onChange={(e) => setTimelineZoom(Number(e.target.value))}
+                  className="w-20 studio-slider"
+                  title="Timeline Zoom"
+                />
+              </>
+            )}
+            <DropdownMenu
+              items={moreItems}
+              label="Timeline actions"
+              placement="auto"
+              trigger={({ open, toggle }) => (
+                <ToolbarButton
+                  data-testid="timeline-more-btn"
+                  active={open}
+                  onClick={toggle}
+                  aria-label="More timeline actions"
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  className="max-sm:!h-9 max-sm:!px-2"
+                  icon={<MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                >
+                  <span className={toolbarW >= 500 ? 'inline' : 'sr-only'}>More</span>
+                </ToolbarButton>
+              )}
             />
           </div>
         </div>
@@ -826,27 +993,30 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
       {/* Scrollable Multi-Track Canvas */}
       <div className="flex-1 flex min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain">
         {/* Track Labels */}
-        <div className="w-[76px] sm:w-[104px] shrink-0 border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex flex-col self-start min-h-full text-xs font-medium text-[var(--text-secondary)] select-none">
-          <div className="h-6 shrink-0 border-b border-[var(--divider-subtle)] px-3 flex items-center text-[11px] text-[var(--text-muted)]">
+        <div
+          data-testid="timeline-track-labels"
+          className="w-[88px] sm:w-[112px] shrink-0 border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex flex-col self-start min-h-full pb-3 text-xs font-medium text-[var(--text-secondary)] select-none"
+        >
+          <div className="h-6 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center text-[11px] text-[var(--text-muted)]">
             Time
           </div>
-          <div className="h-5 shrink-0 border-b border-[var(--divider-subtle)] px-3 flex items-center text-[11px] text-[var(--text-muted)]">
+          <div className="h-5 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center text-[11px] text-[var(--text-muted)]">
             Markers
           </div>
-          <div className="h-11 shrink-0 border-b border-[var(--divider-subtle)] px-3 flex items-center gap-2">
+          <div className="h-11 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center gap-1.5 sm:gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-secondary)] shrink-0" />
-            <span>Video</span>
+            <span className="truncate">Video</span>
           </div>
-          <div className="h-8 shrink-0 border-b border-[var(--divider-subtle)] px-3 flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-2">
+          <div className="h-8 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1">
+            <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-accent)] shrink-0" />
-              <span>Audio</span>
+              <span className="truncate">Audio</span>
             </span>
-            {project.audioConfig.muted && <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)]" />}
+            {project.audioConfig.muted && <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />}
           </div>
-          <div className="h-7 shrink-0 border-b border-[var(--divider-subtle)] px-3 flex items-center gap-2">
+          <div className="h-7 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center gap-1.5 sm:gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--action-primary)] shrink-0" />
-            <span>Zoom</span>
+            <span className="truncate">Zoom</span>
           </div>
           <button
             type="button"
@@ -854,18 +1024,18 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
               !hasLayouts && setExpandedEmptyTracks((prev) => ({ ...prev, layout: !prev.layout }))
             }
             className={`${
-              layoutExpanded ? 'h-7 shrink-0' : 'h-5 shrink-0'
-            } border-b border-[var(--divider-subtle)] px-3 flex items-center justify-between gap-1 text-left transition-all ${
+              layoutExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
+            } border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1 text-left transition-all ${
               !hasLayouts ? 'cursor-pointer hover:bg-[var(--bg-elevated)]/60 text-[var(--text-muted)]' : ''
             }`}
             title={hasLayouts ? 'Scene Layout keyframes' : 'Click to expand/collapse empty Layout track'}
           >
-            <span className="inline-flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success)] shrink-0" />
-              <span className={layoutExpanded ? '' : 'text-[11px]'}>Layout</span>
+              <span className={`truncate ${layoutExpanded ? '' : 'text-[11px]'}`}>Layout</span>
             </span>
             {!hasLayouts && (
-              <span className="text-[10px] text-[var(--text-muted)]">{layoutExpanded ? '−' : '+'}</span>
+              <span className="text-[10px] text-[var(--text-muted)] shrink-0">{layoutExpanded ? '−' : '+'}</span>
             )}
           </button>
           <button
@@ -873,26 +1043,27 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             onClick={() =>
               !hasOverlays && setExpandedEmptyTracks((prev) => ({ ...prev, overlays: !prev.overlays }))
             }
+            data-testid="timeline-overlays-label"
             className={`${
-              overlaysExpanded ? 'h-7 shrink-0' : 'h-5 shrink-0'
-            } px-3 flex items-center justify-between gap-1 text-left transition-all ${
+              overlaysExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
+            } border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1 text-left transition-all ${
               !hasOverlays ? 'cursor-pointer hover:bg-[var(--bg-elevated)]/60 text-[var(--text-muted)]' : ''
             }`}
             title={hasOverlays ? 'Overlays, Callouts & Privacy Masks' : 'Click to expand/collapse empty Overlays track'}
           >
-            <span className="inline-flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)] shrink-0" />
-              <span className={overlaysExpanded ? '' : 'text-[11px]'}>Overlays</span>
+              <span className={`truncate ${overlaysExpanded ? '' : 'text-[11px]'}`}>Overlays</span>
             </span>
             {!hasOverlays && (
-              <span className="text-[10px] text-[var(--text-muted)]">{overlaysExpanded ? '−' : '+'}</span>
+              <span className="text-[10px] text-[var(--text-muted)] shrink-0">{overlaysExpanded ? '−' : '+'}</span>
             )}
           </button>
         </div>
 
         {/* Tracks Area */}
         <div ref={tracksScrollRef} className="flex-1 self-start min-h-full overflow-x-auto overflow-y-hidden relative bg-[var(--bg-stage)]">
-          <div style={{ width: `${trackWidthPx}px` }} className="min-h-full relative flex flex-col">
+          <div style={{ width: `${trackWidthPx}px` }} className="min-h-full pb-3 relative flex flex-col">
             {/* Time Ruler (24px) */}
             <div
               data-testid="timeline-ruler"
@@ -921,7 +1092,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 });
               }}
               onPointerLeave={() => setHoverInfo(null)}
-              className="h-6 shrink-0 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] relative cursor-ew-resize"
+              className="h-6 shrink-0 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] relative cursor-ew-resize touch-none"
             >
               {ticks.map((sec) => (
                 <div
@@ -1072,7 +1243,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     {/* Left Trim Handle */}
                     <div
                       onPointerDown={(e) => startClipTrim(e, clip.id, 'left')}
-                      className="relative z-10 w-1.5 -ml-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize shrink-0 transition-colors"
+                      className="relative z-10 w-2 -ml-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors"
                     />
                     <span className="relative z-10 text-xs font-medium text-[var(--text-primary)] truncate rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 px-1.5 py-0.5 flex items-center gap-1">
                       {clip.isFreeze && <Snowflake className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />}
@@ -1088,7 +1259,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     {/* Right Trim Handle */}
                     <div
                       onPointerDown={(e) => startClipTrim(e, clip.id, 'right')}
-                      className="relative z-10 w-1.5 -mr-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize shrink-0 transition-colors"
+                      className="relative z-10 w-2 -mr-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors"
                     />
                   </div>
                 );
@@ -1173,7 +1344,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             <div
               onPointerDown={handleScrubPointer}
               className={`${
-                layoutExpanded ? 'h-7 shrink-0' : 'h-5 shrink-0'
+                layoutExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
               } border-b border-[var(--divider-subtle)] relative flex items-center transition-all`}
             >
               {!hasLayouts && (
@@ -1241,9 +1412,10 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             {/* Track 5: Overlays / Privacy / Loupe (Collapsible when empty) */}
             <div
               onPointerDown={handleScrubPointer}
+              data-testid="timeline-overlays-track"
               className={`${
-                overlaysExpanded ? 'h-7 shrink-0' : 'h-5 shrink-0'
-              } relative flex items-center transition-all`}
+                overlaysExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
+              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all`}
             >
               {!hasOverlays && (
                 <button
@@ -1325,17 +1497,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             )}
 
             {/* Signature Framely Playhead (Cap in Time Ruler, subtle needle through tracks) */}
-            <div
-              data-testid="timeline-playhead"
-              style={{ left: `${currentTimeMs * pxPerMs}px` }}
-              className="absolute top-0 bottom-0 pointer-events-none z-20"
-            >
-              <div
-                className="w-3 h-3.5 -ml-[5.25px] bg-[var(--playhead-color)] shadow-[0_1px_6px_rgba(89,111,201,0.55)]"
-                style={{ clipPath: 'polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%)' }}
-              />
-              <div className="w-[1.5px] -ml-[0.25px] h-[calc(100%-14px)] bg-[var(--playhead-color)]" />
-            </div>
+            <TimelinePlayhead pxPerMs={pxPerMs} />
           </div>
         </div>
       </div>

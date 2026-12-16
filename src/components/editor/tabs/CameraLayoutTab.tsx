@@ -47,11 +47,11 @@ const BORDER_SWATCHES = ['rgba(255,255,255,0.24)', '#FFFFFF', '#596FC9', '#14151
 
 export function CameraLayoutTab() {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const selectedLayoutId = useProjectStore((s) => s.selectedLayoutId);
 
   const updateWebcamConfig = useProjectStore((s) => s.updateWebcamConfig);
   const setCompositionLayout = useProjectStore((s) => s.setCompositionLayout);
+  const resetActiveComposition = useProjectStore((s) => s.resetActiveComposition);
   const resetCameraPosition = useProjectStore((s) => s.resetCameraPosition);
   const resetCameraAppearance = useProjectStore((s) => s.resetCameraAppearance);
   const recoverLegacyLayouts = useProjectStore((s) => s.recoverLegacyLayouts);
@@ -165,6 +165,22 @@ export function CameraLayoutTab() {
       <InspectorSection
         title={`Composition (${activeAspect.toUpperCase()})`}
         noBorder={!selectedLayout}
+        action={
+          activeComposition !== 'floating' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="reset-composition-btn"
+              onClick={() => {
+                resetActiveComposition();
+                addToast(`Reset ${activeAspect.toUpperCase()} layout to Floating`, 'info');
+              }}
+              title="Reset active aspect ratio composition without changing other ratios"
+            >
+              Reset
+            </Button>
+          ) : undefined
+        }
       >
         <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Spatial composition layout">
           {COMPOSITION_MODES.map((m) => {
@@ -231,8 +247,16 @@ export function CameraLayoutTab() {
         {!project.media.webcamBlobId ? (
           <EmptyState
             icon={<Camera className="w-4 h-4" strokeWidth={1.75} />}
-            title="No Camera Track"
-            description="Record with Webcam enabled to style Picture-in-Picture, Presenter, and Split layouts."
+            title={
+              project.media.captureSource === 'camera'
+                ? 'Camera is Primary Canvas Track'
+                : 'No Camera Track'
+            }
+            description={
+              project.media.captureSource === 'camera'
+                ? 'Your camera-only recording is edited as the main stage layer. Adjust framing in Style & Frame or apply Layout keyframes.'
+                : 'Record with Webcam enabled to style Picture-in-Picture, Presenter, and Split layouts.'
+            }
           />
         ) : (
           <div className="space-y-3">
@@ -483,14 +507,15 @@ export function CameraLayoutTab() {
             <button
               key={m.id}
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const nowMs = useProjectStore.getState().currentTimeMs;
                 addLayoutSegment({
-                  startTimeMs: currentTimeMs,
-                  endTimeMs: currentTimeMs + 3000,
+                  startTimeMs: nowMs,
+                  endTimeMs: nowMs + 3000,
                   layout: m.id,
                   origin: 'user',
-                })
-              }
+                });
+              }}
               className="h-8 px-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
             >
               <Plus className="w-3 h-3 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />

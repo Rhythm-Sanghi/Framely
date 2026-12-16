@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Clock,
+  Copy,
   Film,
   FolderOpen,
   HardDrive,
   Pencil,
+  Pin,
   RotateCcw,
+  Search,
   Trash2,
   Upload,
   Video,
+  X,
 } from 'lucide-react';
 import {
+  countSharedMediaReferences,
   loadMediaBlob,
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
 } from '../../db/database';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { Project } from '../../types/project';
-import { Button, EmptyState, ErrorState, IconButton, Skeleton } from '../ui';
+import { Button, Dialog, EmptyState, ErrorState, IconButton, Skeleton } from '../ui';
 
 const thumbnailCache = new Map<string, string>();
 
@@ -149,6 +154,8 @@ function ProjectThumbnail({
   );
 }
 
+export type ProjectSortMode = 'updated' | 'created' | 'opened' | 'name';
+
 export interface ProjectLibraryProps {
   projects: Project[];
   isLoading: boolean;
@@ -164,8 +171,10 @@ export interface ProjectLibraryProps {
   onLaunchDemo: () => void;
   onOpenProject: (project: Project) => void;
   onRenameProject: (project: Project, nextTitle: string) => Promise<void>;
+  onDuplicateProject: (e: React.MouseEvent, project: Project) => Promise<void>;
+  onTogglePinProject: (e: React.MouseEvent, project: Project) => Promise<void>;
   onExportArchive: (e: React.MouseEvent, project: Project) => void;
-  onDeleteProject: (e: React.MouseEvent, project: Project) => void;
+  onDeleteProject: (project: Project) => Promise<void>;
   onRecoverSession: (sessionId: string) => void;
   onDiscardSession: (sessionId: string) => void;
   onCleanupOrphans: () => void;
@@ -186,6 +195,8 @@ export function ProjectLibrary({
   onLaunchDemo,
   onOpenProject,
   onRenameProject,
+  onDuplicateProject,
+  onTogglePinProject,
   onExportArchive,
   onDeleteProject,
   onRecoverSession,
@@ -195,12 +206,105 @@ export function ProjectLibrary({
   const [showStorageTools, setShowStorageTools] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<ProjectSortMode>('updated');
+  const [opfsSummary, setOpfsSummary] = useState<{ count: number; bytes: number } | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<{
+    project: Project;
+    exclusiveBlobCount: number;
+    sharedBlobCount: number;
+    exclusiveBytes: number;
+  } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!showStorageTools) return;
+    let cancelled = false;
+    const inspectOpfs = async () => {
+      try {
+        if (!navigator.storage?.getDirectory) return;
+        const root = await navigator.storage.getDirectory();
+        const entries = (
+          root as unknown as { entries?: () => AsyncIterable<[string, FileSystemHandle]> }
+        ).entries;
+        if (typeof entries !== 'function') return;
+        let count = 0;
+        let bytes = 0;
+        for await (const [name, handle] of entries.call(root)) {
+          if (!/^framely_stream_/i.test(name)) continue;
+          if (handle.kind === 'file') {
+            const file = await (handle as FileSystemFileHandle).getFile().catch(() => null);
+            count += 1;
+            if (file) bytes += file.size;
+          }
+        }
+        if (!cancelled) setOpfsSummary({ count, bytes });
+      } catch {
+        if (!cancelled) setOpfsSummary(null);
+      }
+    };
+    void inspectOpfs();
+    return () => {
+      cancelled = true;
+    };
+  }, [showStorageTools, projects.length]);
+
+  const projectSizeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    storageBreakdown?.projects.forEach((item) => map.set(item.projectId, item.bytes));
+    return map;
+  }, [storageBreakdown]);
+
+  const filteredProjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = q
+      ? projects.filter((p) => (p.title || 'Untitled Project').toLowerCase().includes(q))
+      : [...projects];
+
+    list.sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      switch (sortBy) {
+        case 'created':
+          return (b.createdAt ?? 0) - (a.createdAt ?? 0);
+        case 'opened':
+          return (b.lastOpenedAt ?? b.updatedAt ?? 0) - (a.lastOpenedAt ?? a.updatedAt ?? 0);
+        case 'name':
+          return (a.title || '').localeCompare(b.title || '');
+        case 'updated':
+        default:
+          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+      }
+    });
+    return list;
+  }, [projects, searchQuery, sortBy]);
 
   const commitRename = async (proj: Project) => {
     const trimmed = titleDraft.trim();
     setEditingId(null);
     if (trimmed && trimmed !== proj.title) {
       await onRenameProject(proj, trimmed);
+    }
+  };
+
+  const requestDeleteConfirm = async (e: React.MouseEvent, proj: Project) => {
+    e.stopPropagation();
+    const refs = await countSharedMediaReferences(proj).catch(() => ({
+      exclusiveBlobCount: 1,
+      sharedBlobCount: 0,
+      exclusiveBytes: projectSizeMap.get(proj.id) ?? 0,
+    }));
+    setDeleteCandidate({ project: proj, ...refs });
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteCandidate || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await onDeleteProject(deleteCandidate.project);
+      setDeleteCandidate(null);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -253,6 +357,55 @@ export function ProjectLibrary({
           </button>
         </div>
       </div>
+
+      {/* Library Search & Sort Controls (visible when projects exist) */}
+      {projects.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[200px] max-w-xs">
+            <Search
+              className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              strokeWidth={1.75}
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search projects..."
+              aria-label="Search local projects"
+              data-testid="project-library-search"
+              className="w-full h-9 pl-8 pr-8 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-focus)]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear project search"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <label htmlFor="project-library-sort" className="text-[var(--text-muted)]">
+              Sort
+            </label>
+            <select
+              id="project-library-sort"
+              aria-label="Sort local projects"
+              data-testid="project-library-sort"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as ProjectSortMode)}
+              className="h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
+            >
+              <option value="updated">Last edited</option>
+              <option value="opened">Recently opened</option>
+              <option value="created">Newest created</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
+          </div>
+        </div>
+      )}
 
       {/* Recovery Banner */}
       {orphanedSessions.length > 0 && (
@@ -335,7 +488,14 @@ export function ProjectLibrary({
           )}
 
           <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-            Browser-local storage is private to this device but can be evicted by your browser under disk pressure. Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
+            Origin quota above is a browser-wide estimate; per-project numbers reflect exact IndexedDB media blob sizes.
+            {storageBreakdown.chunkBytes > 0
+              ? ` Active recovery chunks: ${formatStorageSize(storageBreakdown.chunkBytes)} (protected).`
+              : ''}
+            {opfsSummary && opfsSummary.count > 0
+              ? ` Temporary OPFS export files: ${opfsSummary.count} (${formatStorageSize(opfsSummary.bytes)}).`
+              : ''}{' '}
+            Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
           </p>
         </div>
       )}
@@ -375,11 +535,22 @@ export function ProjectLibrary({
             onAction={supportsDisplayCapture ? onStartRecording : onLaunchDemo}
           />
         </div>
+      ) : filteredProjects.length === 0 ? (
+        <div data-testid="project-library-no-match">
+          <EmptyState
+            icon={<Search className="w-5 h-5" strokeWidth={1.75} />}
+            title="No matching projects"
+            description={`No saved projects match "${searchQuery.trim()}".`}
+            actionLabel="Clear search"
+            onAction={() => setSearchQuery('')}
+          />
+        </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {projects.map((proj) => {
+          {filteredProjects.map((proj) => {
             const editedMs = getEditedDurationMs(proj.clips);
             const isEditing = editingId === proj.id;
+            const mediaBytes = projectSizeMap.get(proj.id);
 
             return (
               <article
@@ -412,6 +583,21 @@ export function ProjectLibrary({
                   <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 border border-[var(--border-subtle)] font-mono text-[11px] tabular-nums text-[var(--text-secondary)] uppercase">
                     {proj.canvasStyle.aspectRatio}
                   </span>
+                  <button
+                    type="button"
+                    data-testid={`pin-project-${proj.id}`}
+                    aria-label={proj.pinned ? `Unpin ${proj.title}` : `Pin ${proj.title}`}
+                    aria-pressed={Boolean(proj.pinned)}
+                    title={proj.pinned ? 'Pinned project' : 'Pin project'}
+                    onClick={(e) => void onTogglePinProject(e, proj)}
+                    className={`absolute top-2 right-2 size-7 inline-grid place-items-center rounded-[var(--radius-xs)] border transition-colors cursor-pointer ${
+                      proj.pinned
+                        ? 'bg-[var(--action-primary)] border-[var(--action-primary)] text-white'
+                        : 'bg-[var(--bg-canvas)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] opacity-85 group-hover:opacity-100'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
                 </div>
 
                 {/* Metadata + Document Actions */}
@@ -457,6 +643,9 @@ export function ProjectLibrary({
                       {proj.media.width}×{proj.media.height} · {proj.zoomSegments.length} zoom
                       {proj.zoomSegments.length === 1 ? '' : 's'}
                       {proj.media.webcamBlobId ? ' · Camera' : ''}
+                      {typeof mediaBytes === 'number' && mediaBytes > 0
+                        ? ` · ${formatStorageSize(mediaBytes)}`
+                        : ''}
                     </p>
                   </div>
 
@@ -465,11 +654,23 @@ export function ProjectLibrary({
                       {new Date(proj.updatedAt).toLocaleDateString()}
                     </span>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5 flex-wrap justify-end">
                       <button
                         type="button"
+                        data-testid={`duplicate-project-${proj.id}`}
+                        aria-label={`Duplicate ${proj.title}`}
+                        onClick={(e) => void onDuplicateProject(e, proj)}
+                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                        title="Duplicate project without copying source video bytes"
+                      >
+                        <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Duplicate</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Export archive for ${proj.title}`}
                         onClick={(e) => onExportArchive(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
                         title="Export .framely portable archive"
                       >
                         <Archive className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -477,9 +678,11 @@ export function ProjectLibrary({
                       </button>
                       <button
                         type="button"
-                        onClick={(e) => onDeleteProject(e, proj)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors cursor-pointer"
-                        title="Delete project and local media"
+                        data-testid={`delete-project-${proj.id}`}
+                        aria-label={`Delete ${proj.title}`}
+                        onClick={(e) => void requestDeleteConfirm(e, proj)}
+                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors cursor-pointer"
+                        title="Delete project"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                         <span>Delete</span>
@@ -492,6 +695,67 @@ export function ProjectLibrary({
           })}
         </div>
       )}
+
+      {/* Safe Delete Confirmation Dialog */}
+      <Dialog
+        open={Boolean(deleteCandidate)}
+        onClose={() => !isDeleting && setDeleteCandidate(null)}
+        title="Delete local project?"
+        description={
+          deleteCandidate
+            ? `"${deleteCandidate.project.title}" will be removed from IndexedDB.`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+      >
+        {deleteCandidate && (
+          <div data-testid="delete-project-confirm-dialog" className="space-y-4 text-xs text-[var(--text-secondary)] leading-relaxed">
+            <p>
+              {deleteCandidate.exclusiveBlobCount > 0 ? (
+                <>
+                  This permanently deletes <strong className="text-[var(--text-primary)]">{deleteCandidate.exclusiveBlobCount}</strong> exclusive media file(s) ({formatStorageSize(deleteCandidate.exclusiveBytes)}) along with project edits.
+                </>
+              ) : (
+                <>Project edits and metadata will be deleted.</>
+              )}{' '}
+              {deleteCandidate.sharedBlobCount > 0 && (
+                <span>
+                  <strong className="text-[var(--text-primary)]">{deleteCandidate.sharedBlobCount}</strong> media file(s) shared with duplicate projects or brand kits will stay intact.
+                </span>
+              )}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <Button
+                variant="subtle"
+                size="sm"
+                iconLeft={<Archive className="w-3.5 h-3.5" />}
+                onClick={(e) => onExportArchive(e, deleteCandidate.project)}
+              >
+                Backup .framely first
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteCandidate(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={isDeleting}
+                  data-testid="confirm-delete-project-btn"
+                  onClick={() => void confirmDelete()}
+                >
+                  Delete permanently
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   FolderOpen,
   AlertTriangle,
@@ -21,28 +21,37 @@ import {
   cleanupOrphanedStorage,
   clearSessionChunks,
   deleteProjectAndMedia,
+  duplicateProject,
   getProjectStorageBreakdown,
   getStorageEstimate,
   listOrphanedRecordingSessions,
   listProjects,
+  markProjectOpened,
   saveProject,
+  toggleProjectPinned,
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
 } from '../../db/database';
 import { subscribeDataSync } from '../../db/recordingSessionLocks';
-import { recoverOrphanedRecordingSession } from '../../engine/capture/captureEngine';
-import { importVideoFile } from '../../engine/capture/mediaImport';
-import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
-import { exportFramelyArchive, importFramelyArchive } from '../../engine/storage/projectArchive';
+import { getBrowserCapabilities } from '../../engine/capture/capabilities';
 import { getNetworkAuditSnapshot, subscribeNetworkAudit } from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { usePresetsStore } from '../../store/usePresetsStore';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
-import { DiagnosticsModal } from '../common/DiagnosticsModal';
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import { HeroProof } from './HeroProof';
-import { ProductInfoModal, type ProductInfoTab } from './ProductInfoModal';
-import { ProjectLibrary } from './ProjectLibrary';
+import type { ProductInfoTab } from './ProductInfoModal';
+
+const ProjectLibrary = lazy(() =>
+  import('./ProjectLibrary').then((m) => ({ default: m.ProjectLibrary }))
+);
+
+const DiagnosticsModal = lazy(() =>
+  import('../common/DiagnosticsModal').then((m) => ({ default: m.DiagnosticsModal }))
+);
+const ProductInfoModal = lazy(() =>
+  import('./ProductInfoModal').then((m) => ({ default: m.ProductInfoModal }))
+);
 
 function formatDuration(ms: number): string {
   const totalSec = Math.max(0, Math.round(ms / 1000));
@@ -134,12 +143,10 @@ export function LandingPage() {
     if (!isMobileViewport) setMobileMenuOpen(false);
   }, [isMobileViewport]);
 
-  const supportsDisplayCapture =
-    typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
-  const supportsWebCodecs =
-    typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
-  const supportsMediaRecorder = typeof MediaRecorder !== 'undefined';
+  const capabilities = getBrowserCapabilities();
+  const supportsDisplayCapture = capabilities.canRecordScreen;
+  const supportsWebCodecs = capabilities.canExportWebCodecs;
+  const supportsMediaRecorder = capabilities.canExportWebM;
 
   const refreshProjectsAndStorage = async () => {
     const revision = ++projectRefresh.current;
@@ -181,6 +188,7 @@ export function LandingPage() {
     demoRequest.current?.abort();
     setIsRecovering(true);
     try {
+      const { recoverOrphanedRecordingSession } = await import('../../engine/capture/captureEngine');
       const recovered = await recoverOrphanedRecordingSession(sessionId);
       if (recovered) {
         setProject(recovered);
@@ -214,10 +222,16 @@ export function LandingPage() {
       const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
       const isZipSignature = head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b;
       const isFramely = file.name.toLowerCase().endsWith('.framely') || isZipSignature;
-      let project = isFramely
-        ? await importFramelyArchive(file)
-        : await importVideoFile(file);
+      let project: Project;
+      if (isFramely) {
+        const { importFramelyArchive } = await import('../../engine/storage/projectArchive');
+        project = await importFramelyArchive(file);
+      } else {
+        const { importVideoFile } = await import('../../engine/capture/mediaImport');
+        project = await importVideoFile(file);
+      }
       if (!isFramely && stagedSharedPreset) {
+        const { applySharedPresetToProject } = await import('../../engine/presets/presetUrlCodec');
         project = applySharedPresetToProject(project, stagedSharedPreset);
         await saveProject(project);
         setStagedSharedPreset(null);
@@ -235,10 +249,9 @@ export function LandingPage() {
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, project: Project) => {
-    e.stopPropagation();
+  const handleDelete = async (project: Project) => {
     await deleteProjectAndMedia(project);
-    addToast('Deleted project & freed local IndexedDB media', 'info');
+    addToast('Deleted project & updated local IndexedDB media', 'info');
     await refreshProjectsAndStorage();
   };
 
@@ -248,9 +261,24 @@ export function LandingPage() {
     await refreshProjectsAndStorage();
   };
 
+  const handleDuplicateProject = async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    const copy = await duplicateProject(project);
+    addToast(`Duplicated "${copy.title}" without copying media blobs`, 'success');
+    await refreshProjectsAndStorage();
+  };
+
+  const handleTogglePinProject = async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    const nextPinned = await toggleProjectPinned(project.id);
+    addToast(nextPinned ? `Pinned "${project.title}"` : `Unpinned "${project.title}"`, 'info');
+    await refreshProjectsAndStorage();
+  };
+
   const handleExportProjectArchive = async (e: React.MouseEvent, project: Project) => {
     e.stopPropagation();
     try {
+      const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
       const { blob, filename } = await exportFramelyArchive(project);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -277,6 +305,7 @@ export function LandingPage() {
 
   const handleOpenProject = (project: Project) => {
     demoRequest.current?.abort();
+    void markProjectOpened(project.id);
     setProject(project);
     setView('editor');
   };
@@ -294,8 +323,10 @@ export function LandingPage() {
     try {
       const response = await fetch(SHOWCASE_ARCHIVE, { signal: request.signal });
       if (!response.ok) throw new Error('The release project could not be downloaded.');
+      const { importFramelyArchive } = await import('../../engine/storage/projectArchive');
       let demo = await importFramelyArchive(await response.blob(), { demo: true, signal: request.signal });
       if (stagedSharedPreset) {
+        const { applySharedPresetToProject } = await import('../../engine/presets/presetUrlCodec');
         demo = applySharedPresetToProject(demo, stagedSharedPreset);
         setStagedSharedPreset(null);
       }
@@ -336,7 +367,7 @@ export function LandingPage() {
     !compatDismissed &&
     (!supportsDisplayCapture || !supportsWebCodecs || !supportsMediaRecorder);
 
-  const docsUrl = SUPPORT_CONFIG.githubRepoUrl + '#readme';
+  const docsUrl = '/docs/';
   const headerLinks = [
     { label: 'Examples', href: '#examples' },
     { label: 'Studio', href: '#studio' },
@@ -364,10 +395,16 @@ export function LandingPage() {
       icon: <LaptopMinimal className="size-4" />,
       onSelect: () => { void promptInstall(); },
     }] : []),
+    {
+      id: 'tools-guide',
+      label: 'Tools & workflow guide',
+      icon: <Wrench className="size-4" />,
+      description: 'Captions, OCR blur, audio cleanup, zooms, and formats.',
+      onSelect: () => { window.location.assign('/tools/'); },
+    },
   ];
   const headerLink = (link: (typeof headerLinks)[number], mobile: boolean) => (
     <a key={link.href} href={link.href}
-      {...(link.href === docsUrl ? { target: '_blank', rel: 'noreferrer' } : {})}
       onClick={mobile ? () => {
         setMobileMenuOpen(false);
         if (link.href.startsWith('#')) {
@@ -425,11 +462,13 @@ export function LandingPage() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
-            <button type="button" data-testid="nav-support-btn" onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setMobileMenuOpen(false);
-              setSupportModalOpen(true);
-            }}
+            <button type="button" data-testid="nav-support-btn"
+              title="Voluntary financial support — Framely is free to use"
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                setMobileMenuOpen(false);
+                setSupportModalOpen(true);
+              }}
               className="inline-flex min-h-10 items-center rounded-md px-2.5 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] cursor-pointer">
               Support
             </button>
@@ -574,19 +613,42 @@ export function LandingPage() {
               >
                 Make every recording worth watching.
               </h1>
-              <p className="mt-3 sm:mt-6 max-w-[34ch] text-base sm:text-[17px] leading-relaxed text-[var(--text-secondary)]">
-                Record your screen, refine it in Studio, and export a video worth sharing.
-                Everything runs in your browser.
+              <p className="mt-3 sm:mt-6 max-w-[36ch] text-base sm:text-[17px] leading-relaxed text-[var(--text-secondary)]">
+                {supportsDisplayCapture
+                  ? 'Record your screen, camera, or voice, edit and polish in Studio, and export MP4 or WebM locally without watermarks.'
+                  : capabilities.canRecordCamera
+                  ? 'Record your camera or voice, import device screen captures, edit in Studio, and export locally without watermarks.'
+                  : 'Try the interactive demo or import a video to cut, zoom, caption, and polish locally in your browser.'}
               </p>
               <div data-testid={isMobileShowcase ? 'mobile-showcase-cta' : undefined} className="mt-4 sm:mt-7 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  {supportsDisplayCapture && (
+                  {supportsDisplayCapture ? (
                     <Button variant="primary" size="lg" className="min-h-11" onClick={handleStartRecording}>
                       Start recording
                     </Button>
-                  )}
+                  ) : capabilities.canRecordCamera ? (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      data-testid="mobile-record-camera-btn"
+                      className="min-h-11"
+                      onClick={handleStartRecording}
+                    >
+                      Record camera
+                    </Button>
+                  ) : capabilities.canRecordMicrophone ? (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      data-testid="mobile-record-audio-btn"
+                      className="min-h-11"
+                      onClick={handleStartRecording}
+                    >
+                      Record voice
+                    </Button>
+                  ) : null}
                   <Button
-                    variant={supportsDisplayCapture ? 'secondary' : 'primary'}
+                    variant={supportsDisplayCapture || capabilities.canRecordAny ? 'secondary' : 'primary'}
                     size="lg"
                     className="min-h-11"
                     loading={isGeneratingDemo}
@@ -614,7 +676,9 @@ export function LandingPage() {
                 <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
                   {supportsDisplayCapture
                     ? 'Free, ad-free, and open source.'
-                    : 'Try the demo or import a clip here. Capture is available in supported desktop browsers.'}
+                    : capabilities.canRecordCamera
+                    ? 'Record your camera directly here, or record your screen with your device’s built-in screen recorder and import the video into Framely.'
+                    : 'Try the demo or import a clip here. Browser capture is unavailable in this environment.'}
                 </p>
               </div>
               <input
@@ -638,27 +702,31 @@ export function LandingPage() {
 
         {/* Returning-User Local Projects Library (Hidden for First-Time Visitors) */}
         {!isLoading && (projects.length > 0 || orphanedSessions.length > 0 || Boolean(loadError)) && (
-          <ProjectLibrary
-            projects={projects}
-            isLoading={isLoading}
-            loadError={loadError}
-            orphanedSessions={orphanedSessions}
-            isRecovering={isRecovering}
-            storageInfo={storageInfo}
-            storageBreakdown={storageBreakdown}
-            supportsDisplayCapture={supportsDisplayCapture}
-            onRetryLoad={() => void refreshProjectsAndStorage()}
-            onStartRecording={handleStartRecording}
-            onImportClick={() => fileInputRef.current?.click()}
-            onLaunchDemo={() => void handleLaunchDemo()}
-            onOpenProject={handleOpenProject}
-            onRenameProject={handleRenameProject}
-            onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
-            onDeleteProject={(e, proj) => void handleDelete(e, proj)}
-            onRecoverSession={(id) => void handleRecoverSession(id)}
-            onDiscardSession={(id) => void handleDiscardSession(id)}
-            onCleanupOrphans={() => void handleCleanupOrphans()}
-          />
+          <Suspense fallback={null}>
+            <ProjectLibrary
+              projects={projects}
+              isLoading={isLoading}
+              loadError={loadError}
+              orphanedSessions={orphanedSessions}
+              isRecovering={isRecovering}
+              storageInfo={storageInfo}
+              storageBreakdown={storageBreakdown}
+              supportsDisplayCapture={supportsDisplayCapture}
+              onRetryLoad={() => void refreshProjectsAndStorage()}
+              onStartRecording={handleStartRecording}
+              onImportClick={() => fileInputRef.current?.click()}
+              onLaunchDemo={() => void handleLaunchDemo()}
+              onOpenProject={handleOpenProject}
+              onRenameProject={handleRenameProject}
+              onDuplicateProject={handleDuplicateProject}
+              onTogglePinProject={handleTogglePinProject}
+              onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
+              onDeleteProject={handleDelete}
+              onRecoverSession={(id) => void handleRecoverSession(id)}
+              onDiscardSession={(id) => void handleDiscardSession(id)}
+              onCleanupOrphans={() => void handleCleanupOrphans()}
+            />
+          </Suspense>
         )}
 
         {/* Band 5 — Privacy & Local-First Section */}
@@ -679,22 +747,30 @@ export function LandingPage() {
                 Framely processes your recordings on your device, without sending your video to a
                 processing server.
               </p>
-              <button
-                type="button"
-                onClick={() => openInfoModal('privacy')}
-                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
-              >
-                <span>Read privacy and network documentation</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex flex-wrap items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => openInfoModal('privacy')}
+                  className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[var(--text-accent)] hover:text-[var(--text-primary)] underline underline-offset-4 cursor-pointer"
+                >
+                  <span>Privacy &amp; network summary</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <a
+                  href="/privacy/"
+                  className="text-[14px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4"
+                >
+                  Full privacy &amp; storage guide
+                </a>
+              </div>
             </div>
 
             <dl className="lg:col-span-7 divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <dt className="text-[14px] font-medium text-[var(--text-primary)]">Local storage &amp; export</dt>
                 <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
-                  Captured tracks and imported files stay in IndexedDB inside your browser and
-                  render straight to files on disk.
+                  Captured tracks stay in browser IndexedDB/OPFS and render straight to files on disk.
+                  Export a portable <code>.framely</code> archive as a permanent backup.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -714,7 +790,7 @@ export function LandingPage() {
                 <dt className="text-[14px] font-medium text-[var(--text-primary)]">On-device AI downloads</dt>
                 <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
                   Standard page assets load when visiting the site; optional transcription,
-                  background cutout, or OCR fetch public weights once on first use.
+                  background cutout, or Optical Character Recognition (OCR) fetch public weights once on first use.
                 </dd>
               </div>
             </dl>
@@ -731,8 +807,8 @@ export function LandingPage() {
             <div className="md:col-span-5 space-y-3">
               <BrandLockup variant="compact" height={28} theme="dark" />
               <p className="text-[13px] leading-relaxed text-[var(--text-secondary)] max-w-[38ch]">
-                Free, open-source, local-first screen recording and editing studio for modern
-                desktop browsers.
+                Free, open-source, local-first screen, camera, and voice recorder with a browser
+                video editor.
               </p>
               <button
                 type="button"
@@ -761,15 +837,15 @@ export function LandingPage() {
                     <button
                       type="button"
                       onClick={handleStartRecording}
-                      disabled={!supportsDisplayCapture}
+                      disabled={!capabilities.canRecordAny}
                       title={
-                        supportsDisplayCapture
-                          ? 'Open recording studio'
-                          : 'Screen capture requires a supported desktop browser'
+                        capabilities.canRecordAny
+                          ? 'Open recording setup'
+                          : 'Media recording is unavailable in this browser'
                       }
-                      className="hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed text-left"
                     >
-                      Studio
+                      {supportsDisplayCapture ? 'Recording Studio' : capabilities.canRecordCamera ? 'Camera Studio' : 'Studio'}
                     </button>
                   </li>
                   <li>
@@ -778,14 +854,54 @@ export function LandingPage() {
                       onClick={() => void handleLaunchDemo()}
                       className="hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      Demo
+                      Interactive Demo
+                    </button>
+                  </li>
+                  <li>
+                    <a href="#examples" className="hover:text-[var(--text-primary)]">
+                      Feature examples
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/tools/" className="hover:text-[var(--text-primary)]">
+                      Tools directory
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="font-medium text-[var(--text-primary)]">Documentation</h3>
+                <ul className="space-y-2 text-[var(--text-secondary)]">
+                  <li>
+                    <a href="/docs/" className="hover:text-[var(--text-primary)]">
+                      User guide
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/compatibility/" className="hover:text-[var(--text-primary)]">
+                      Browser compatibility
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/privacy/" className="hover:text-[var(--text-primary)]">
+                      Privacy &amp; storage
+                    </a>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => openInfoModal('compatibility')}
+                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
+                    >
+                      Quick compatibility summary
                     </button>
                   </li>
                 </ul>
               </div>
 
               <div className="space-y-3">
-                <h3 className="font-medium text-[var(--text-primary)]">Project</h3>
+                <h3 className="font-medium text-[var(--text-primary)]">Open Source</h3>
                 <ul className="space-y-2 text-[var(--text-secondary)]">
                   <li>
                     <a
@@ -794,7 +910,7 @@ export function LandingPage() {
                       rel="noreferrer"
                       className="hover:text-[var(--text-primary)]"
                     >
-                      GitHub
+                      GitHub repository
                     </a>
                   </li>
                   <li>
@@ -824,7 +940,7 @@ export function LandingPage() {
                       rel="noreferrer"
                       className="hover:text-[var(--text-primary)]"
                     >
-                      MIT Licence
+                      MIT License
                     </a>
                   </li>
                   <li>
@@ -837,31 +953,7 @@ export function LandingPage() {
                       }}
                       className="hover:text-[var(--text-primary)] cursor-pointer text-left"
                     >
-                      Support Framely
-                    </button>
-                  </li>
-                </ul>
-              </div>
-
-              <div className="space-y-3">
-                <h3 className="font-medium text-[var(--text-primary)]">Information</h3>
-                <ul className="space-y-2 text-[var(--text-secondary)]">
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => openInfoModal('privacy')}
-                      className="hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      Privacy
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => openInfoModal('compatibility')}
-                      className="hover:text-[var(--text-primary)] cursor-pointer text-left"
-                    >
-                      Browser compatibility
+                      Donate / Support Framely
                     </button>
                   </li>
                 </ul>
@@ -876,12 +968,20 @@ export function LandingPage() {
         </div>
       </footer>
 
-      <DiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
-      <ProductInfoModal
-        open={infoModalOpen}
-        initialTab={infoModalTab}
-        onClose={() => setInfoModalOpen(false)}
-      />
+      {diagnosticsOpen && (
+        <Suspense fallback={null}>
+          <DiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+        </Suspense>
+      )}
+      {infoModalOpen && (
+        <Suspense fallback={null}>
+          <ProductInfoModal
+            open={infoModalOpen}
+            initialTab={infoModalTab}
+            onClose={() => setInfoModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,37 +1,81 @@
-import { lazy, Suspense, useEffect } from 'react';
-import {
-  decodePresetFromHash,
-  sharedPresetToBrandPreset,
-} from './engine/presets/presetUrlCodec';
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import { usePresetsStore } from './store/usePresetsStore';
 import { useProjectStore } from './store/useProjectStore';
 import { ToastContainer } from './components/common/ToastContainer';
 import { PwaUpdateToast } from './components/common/PwaUpdateToast';
-import { ShortcutsModal } from './components/common/ShortcutsModal';
-import { ExtensionModal } from './components/common/ExtensionModal';
-import { SupportModal } from './components/common/SupportModal';
 import { LandingPage } from './components/landing/LandingPage';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
-const RecordingStudio = lazy(() =>
-  import('./components/capture/RecordingStudio').then((m) => ({ default: m.RecordingStudio }))
+function lazyResilient<T extends ComponentType<any>>(
+  loader: () => Promise<{ default: T }>,
+  featureLabel: string,
+  onFailure?: () => void
+) {
+  return lazy(async () => {
+    try {
+      return await loader();
+    } catch {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      useProjectStore
+        .getState()
+        .addToast(
+          offline
+            ? `${featureLabel} is unavailable offline until cached.`
+            : `Failed to load ${featureLabel}. Please refresh and retry.`,
+          'error'
+        );
+      onFailure?.();
+      return { default: (() => null) as unknown as T };
+    }
+  });
+}
+
+const RecordingStudio = lazyResilient(
+  () => import('./components/capture/RecordingStudio').then((m) => ({ default: m.RecordingStudio })),
+  'Recording Studio',
+  () => useProjectStore.getState().setView('landing')
 );
-const EditorWorkspace = lazy(() =>
-  import('./components/editor/EditorWorkspace').then((m) => ({ default: m.EditorWorkspace }))
+const EditorWorkspace = lazyResilient(
+  () => import('./components/editor/EditorWorkspace').then((m) => ({ default: m.EditorWorkspace })),
+  'Studio Workspace',
+  () => useProjectStore.getState().setView('landing')
 );
-const TimelineDock = lazy(() =>
-  import('./components/timeline/TimelineDock').then((m) => ({ default: m.TimelineDock }))
+const TimelineDock = lazyResilient(
+  () => import('./components/timeline/TimelineDock').then((m) => ({ default: m.TimelineDock })),
+  'Timeline'
 );
-const ExportModal = lazy(() =>
-  import('./components/export/ExportModal').then((m) => ({ default: m.ExportModal }))
+const ExportModal = lazyResilient(
+  () => import('./components/export/ExportModal').then((m) => ({ default: m.ExportModal })),
+  'Export modal',
+  () => useProjectStore.getState().setExportModalOpen(false)
 );
-const CommandPalette = lazy(() =>
-  import('./components/common/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+const ShortcutsModal = lazyResilient(
+  () => import('./components/common/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
+  'Keyboard shortcuts',
+  () => useProjectStore.getState().setShortcutsModalOpen(false)
 );
-const ThumbnailStudioModal = lazy(() =>
-  import('./components/export/ThumbnailStudioModal').then((m) => ({
-    default: m.ThumbnailStudioModal,
-  }))
+const ExtensionModal = lazyResilient(
+  () => import('./components/common/ExtensionModal').then((m) => ({ default: m.ExtensionModal })),
+  'Cursor companions',
+  () => useProjectStore.getState().setExtensionModalOpen(false)
+);
+const SupportModal = lazyResilient(
+  () => import('./components/common/SupportModal').then((m) => ({ default: m.SupportModal })),
+  'Support dialog',
+  () => useProjectStore.getState().setSupportModalOpen(false)
+);
+const CommandPalette = lazyResilient(
+  () => import('./components/common/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+  'Command palette',
+  () => useProjectStore.getState().setCommandPaletteOpen(false)
+);
+const ThumbnailStudioModal = lazyResilient(
+  () =>
+    import('./components/export/ThumbnailStudioModal').then((m) => ({
+      default: m.ThumbnailStudioModal,
+    })),
+  'Thumbnail Studio',
+  () => useProjectStore.getState().setThumbnailModalOpen(false)
 );
 const DesignSystemPage = import.meta.env.DEV
   ? lazy(() =>
@@ -49,21 +93,49 @@ function StudioFallback() {
   );
 }
 
+const isKnownAppPath = (pathname: string) =>
+  pathname === '/' || pathname === '/index.html';
+
 export function App() {
+  const [unknownPath, setUnknownPath] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return isKnownAppPath(window.location.pathname) ? null : window.location.pathname;
+  });
+
   const isDevDesignSystem =
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).has('design-system');
 
   const view = useProjectStore((s) => s.view);
+  const isExportModalOpen = useProjectStore((s) => s.isExportModalOpen);
+  const isShortcutsModalOpen = useProjectStore((s) => s.isShortcutsModalOpen);
+  const isExtensionModalOpen = useProjectStore((s) => s.isExtensionModalOpen);
+  const isSupportModalOpen = useProjectStore((s) => s.isSupportModalOpen);
   const isCommandPaletteOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const isThumbnailModalOpen = useProjectStore((s) => s.isThumbnailModalOpen);
   useKeyboardShortcuts();
 
   useEffect(() => {
-    const applyHashPreset = () => {
+    if (!unknownPath) return;
+    document.title = 'Page not found — Framely';
+    const meta = document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex';
+    document.head.appendChild(meta);
+    return () => {
+      meta.remove();
+      document.title = 'Framely — Free Browser Screen Recorder & Video Editor';
+    };
+  }, [unknownPath]);
+
+  useEffect(() => {
+    const applyHashPreset = async () => {
       const hash = window.location.hash;
       if (!hash || !hash.startsWith('#preset=')) return;
+      const { decodePresetFromHash, sharedPresetToBrandPreset } = await import(
+        './engine/presets/presetUrlCodec'
+      );
       const decoded = decodePresetFromHash(hash);
       if (!decoded) return;
 
@@ -87,9 +159,12 @@ export function App() {
       }
     };
 
-    applyHashPreset();
-    window.addEventListener('hashchange', applyHashPreset);
-    return () => window.removeEventListener('hashchange', applyHashPreset);
+    void applyHashPreset();
+    const onHashChange = () => {
+      void applyHashPreset();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   if (isDevDesignSystem && DesignSystemPage) {
@@ -97,6 +172,42 @@ export function App() {
       <Suspense fallback={<StudioFallback />}>
         <DesignSystemPage />
       </Suspense>
+    );
+  }
+
+  if (unknownPath) {
+    return (
+      <main className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center px-6 py-16">
+        <div className="max-w-md w-full space-y-5 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-7">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[var(--text-accent)]">404 &middot; Route not found</p>
+            <h1 className="text-2xl font-medium tracking-tight">This page does not exist.</h1>
+            <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+              The path <code className="text-[var(--text-primary)]">{unknownPath}</code> is not part of
+              Framely. Return to the recorder and editor, or open the documentation.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                window.history.replaceState(null, '', '/');
+                setUnknownPath(null);
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--action-primary)] px-4 text-sm font-medium text-white hover:bg-[var(--action-primary-hover)]"
+            >
+              Go to Framely
+            </a>
+            <a
+              href="/docs/"
+              className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              Documentation
+            </a>
+          </div>
+        </div>
+      </main>
     );
   }
 
@@ -109,13 +220,31 @@ export function App() {
         {view === 'editor' && (
           <EditorWorkspace
             timelineSlot={(openTool) => <TimelineDock onOpenTool={openTool} />}
-            exportModalSlot={<ExportModal />}
+            exportModalSlot={
+              isExportModalOpen ? (
+                <Suspense fallback={null}>
+                  <ExportModal />
+                </Suspense>
+              ) : null
+            }
           />
         )}
       </Suspense>
-      <ShortcutsModal />
-      <ExtensionModal />
-      <SupportModal />
+      {isShortcutsModalOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsModal />
+        </Suspense>
+      )}
+      {isExtensionModalOpen && (
+        <Suspense fallback={null}>
+          <ExtensionModal />
+        </Suspense>
+      )}
+      {isSupportModalOpen && (
+        <Suspense fallback={null}>
+          <SupportModal />
+        </Suspense>
+      )}
       {view === 'editor' && isCommandPaletteOpen && (
         <Suspense fallback={null}>
           <CommandPalette />

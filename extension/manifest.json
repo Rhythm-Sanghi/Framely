@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Framely — Cursor Companion",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Captures 60Hz cursor telemetry, clicks, cursor icons, and keyboard shortcuts across any tab for Framely — 100% locally with zero servers.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -14,10 +14,12 @@
     "matches": [
       "https://framely.works/*",
       "https://www.framely.works/*",
+      "https://framely.pages.dev/*",
+      "https://*.framely.pages.dev/*",
+      "https://framely-studio.workers.dev/*",
+      "https://*.framely-studio.workers.dev/*",
       "http://localhost/*",
-      "http://127.0.0.1/*",
-      "https://*.pages.dev/*",
-      "https://*.workers.dev/*"
+      "http://127.0.0.1/*"
     ]
   },
   "background": {

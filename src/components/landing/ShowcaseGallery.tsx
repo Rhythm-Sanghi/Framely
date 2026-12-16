@@ -10,25 +10,25 @@ const examples = [
   {
     id: 'zoom',
     asset: 'feature-manual-zoom-cursor',
-    label: 'Zoom and cursor',
-    title: 'Bring the export setting into focus',
-    description: 'A manual zoom enlarges the Export panel as the tracked pointer moves from 60 to 30 fps. This browser-tab recording uses Framely’s Cursor Companion extension. Desktop tracking uses the local bridge.',
+    label: 'Manual zoom & cursor',
+    title: 'Place precise zoom emphasis over controls',
+    description: 'Manual zoom enlarges the Export panel at your chosen timestamp and magnification. Cursor movement and click smoothing are recorded here using Framely’s optional browser extension (desktop app tracking uses the local bridge; imported videos track zoom targets without synthetic cursor coordinates).',
     alt: 'The tracked pointer and 30 fps control in the enlarged Export panel',
   },
   {
     id: 'captions',
     asset: 'feature-caption-edit',
-    label: 'Captions',
-    title: 'Correct a caption in place',
-    description: 'Change “Release overview.” to “Release walkthrough.” in the Script panel and check the updated caption on the canvas.',
+    label: 'Caption editing',
+    title: 'Fix caption wording and timing offline',
+    description: 'Change “Release overview.” to “Release walkthrough.” inside the Script panel or import .SRT/.VTT files — caption editing and subtitle styling work without any model download.',
     alt: 'The corrected Release walkthrough caption over the Studio recording',
   },
   {
     id: 'looks',
     asset: 'feature-studio-looks',
     label: 'Studio Looks',
-    title: 'Compare two Looks on the same frame',
-    description: 'Product Demo adds room and a window frame. Tutorial brings the controls closer, and Minimal removes the added padding. The backdrop stays the same.',
+    title: 'Compare visual Looks without losing edits',
+    description: 'Product Demo adds framing and window chrome. Tutorial brings controls closer, and Minimal removes padding — each Look can be replaced or removed without touching captions or cuts.',
     alt: 'The same tutorial frame with a Studio Look applied',
   },
   {
@@ -36,31 +36,31 @@ const examples = [
     asset: 'feature-camera-to-split',
     label: 'Camera layout',
     title: 'Move a camera from the corner to its own panel',
-    description: 'A test camera track starts in picture-in-picture, then moves beside the screen recording as the timeline reaches the split layout.',
-    alt: 'A test camera feed and the Framely screen recording in a split layout',
+    description: 'A webcam track starts in picture-in-picture, then shifts cleanly beside the screen capture as the timeline reaches a split layout segment.',
+    alt: 'A camera feed and the Framely screen recording in a split layout',
   },
   {
     id: 'formats',
     asset: 'feature-aspect-ratios',
     label: 'Aspect ratios',
-    title: 'Reframe the same action for portrait',
-    description: 'Compare 16:9 and 9:16 exports from the same moment. The portrait crop keeps the frame-rate buttons and export action in view.',
+    title: 'Reframe independently for widescreen or portrait',
+    description: 'Compare 16:9 and 9:16 exports from the same timeline. Camera dimensions and placement save per aspect ratio so portrait adjustments do not distort widescreen framing.',
     alt: 'Widescreen and portrait exports side by side, with Framely’s Export panel visible in both',
   },
   {
     id: 'autozoom',
     asset: 'feature-autozoom-suggested',
     label: 'Automatic zoom',
-    title: 'Let Studio suggest the zoom',
-    description: 'Suggest Zooms finds a framing change and adds one timeline region. The result uses the suggested target as generated from the recording pixels.',
+    title: 'Detect focus changes automatically',
+    description: 'Suggest Zooms analyzes visual movement in the recorded frames (for imported clips or captures without pointer tracking) and adds editable zoom regions you can adjust or remove.',
     alt: 'A Studio-generated zoom region and the original recorded action',
   },
   {
     id: 'on-device-captions',
     asset: 'feature-captions-on-device',
     label: 'On-device captions',
-    title: 'Match the phrase to the voice',
-    description: 'Whisper Tiny English downloads its model once, then runs on your device. Studio generates an editable phrase and lets you refine its timing. Enable sound to hear the source take.',
+    title: 'Transcribe speech locally on your device',
+    description: 'Whisper Tiny English downloads model weights once on first use, then runs locally to draft timed phrases you can refine. Offline use works once cached. Enable sound to hear the source take.',
     alt: 'The spoken instruction with a corrected phrase caption',
     sound: true,
   },
@@ -69,8 +69,8 @@ const examples = [
     asset: 'feature-audio-cleanup-before',
     afterAsset: 'feature-audio-cleanup-after',
     label: 'Audio cleanup',
-    title: 'Hear what changes between words',
-    description: 'Compare the same passage at similar loudness. The After take uses Framely’s 85 Hz high-pass filter and Noise Reduction.',
+    title: 'Compare speech before and after filtering',
+    description: 'Compare the same passage at matched loudness. The After take applies Framely’s 85 Hz high-pass Voice Enhance filter and Noise Reduction locally in your browser.',
     alt: 'The same voice take prepared for a Before and After audio comparison',
     sound: true,
   },
@@ -78,8 +78,8 @@ const examples = [
     id: 'timeline',
     asset: 'feature-cut-the-pause',
     label: 'Timeline split',
-    title: 'Remove the pause before the instruction',
-    description: 'Split the source at the start of the speech, remove the opening clip, then play the shortened take.',
+    title: 'Remove pauses cleanly at the playhead',
+    description: 'Split clips with S, trim quiet openings or mistakes, and preview immediately with frame-accurate audio and video sync.',
     alt: 'The edit point separates the starting pause from the spoken tutorial',
   },
 ] as const;
@@ -268,15 +268,15 @@ export function ShowcaseGallery({ onLaunchDemo, demoLoading }: {
 
         <div id="studio" className="scroll-mt-24 flex flex-col items-start gap-6 border-t border-[var(--border-subtle)] pt-6 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="font-medium">Edit the walkthrough in Studio</h3>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">The project opens on a finished frame. Try the Tutorial framing, then export your version.</p>
+            <h3 className="font-medium">Open this project directly in Studio</h3>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">Switch from watching the clips above to editing the full project: tweak Looks, zoom regions, captions, or export your own MP4/WebM cut.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="secondary" size="lg" onClick={onLaunchDemo} disabled={demoLoading}>
-              {demoLoading ? 'Preparing demo…' : 'Open the release project'}
+              {demoLoading ? 'Preparing demo…' : 'Edit project in Studio'}
             </Button>
             <a href={SHOWCASE_ARCHIVE} download className="inline-flex min-h-11 items-center gap-1.5 text-sm text-[var(--text-secondary)] underline underline-offset-4 hover:text-[var(--text-primary)]">
-              <Download className="size-4" aria-hidden="true" /> Download the .framely project
+              <Download className="size-4" aria-hidden="true" /> Download .framely archive
             </a>
           </div>
         </div>

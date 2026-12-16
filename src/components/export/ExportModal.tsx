@@ -11,6 +11,11 @@ import {
   Image as ImageIcon,
   FileImage,
   Layers,
+  Plus,
+  Edit3,
+  Copy,
+  Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../db/database';
 import { renderFrame } from '../../engine/compositor/renderFrame';
@@ -26,6 +31,11 @@ import {
   type ExportProgress,
 } from '../../engine/export/webcodecsExporter';
 import {
+  buildWebmFallbackDisclosure,
+  classifyExportError,
+  type WebmFallbackDisclosure,
+} from '../../engine/export/exportErrorClassifier';
+import {
   findSupportedMp4AudioCodec,
   type Mp4AudioCodecSupport,
 } from '../../engine/export/audioCodecSupport';
@@ -33,11 +43,18 @@ import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
 import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
-import { PUBLISHING_EXPORT_PRESETS } from '../../engine/presets/exportPresets';
+import {
+  clearCustomExportPresets,
+  loadCustomExportPresets,
+  persistCustomExportPresets,
+  PUBLISHING_EXPORT_PRESETS,
+  type CustomExportPreset,
+} from '../../engine/presets/exportPresets';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { LowStorageBanner } from '../common/LowStorageBanner';
 import { AdvancedSection } from '../editor/InspectorControls';
 import type {
+  AspectRatio,
   ExportFps,
   ExportResolution,
   ExportSettings,
@@ -49,12 +66,21 @@ type ExportFormat = 'mp4' | 'webm' | 'gif' | 'batch';
 interface CompletedDownload {
   blob: Blob;
   filename: string;
+  extension?: 'mp4' | 'webm';
   elapsedMs: number;
   url?: string;
   streamedToDisk?: boolean;
   hasAudioTrack?: boolean;
   audioCodec?: 'aac' | 'opus';
   audioOmittedReason?: string;
+  cleanup?: () => Promise<void>;
+}
+
+function disposeDownloads(items: CompletedDownload[]): void {
+  for (const item of items) {
+    if (item.url) URL.revokeObjectURL(item.url);
+    if (item.cleanup) void item.cleanup();
+  }
 }
 
 function formatBytes(bytes: number): string {
@@ -117,7 +143,15 @@ export function ExportModal() {
   const [streamToDisk, setStreamToDisk] = useState(false);
   const [selectedExportPresetId, setSelectedExportPresetId] = useState<string | null>(null);
   const [applyPresetRecommendedCam, setApplyPresetRecommendedCam] = useState(false);
+  const [customPresets, setCustomPresets] = useState<CustomExportPreset[]>(() =>
+    loadCustomExportPresets()
+  );
+  const [isSavingPreset, setIsSavingPreset] = useState(false);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const applyPublishingPreset = useProjectStore((s) => s.applyPublishingPreset);
+  const updateCanvasStyle = useProjectStore((s) => s.updateCanvasStyle);
 
   const [gifWidth, setGifWidth] = useState<GifExportSettings['width']>(720);
   const [gifFps, setGifFps] = useState<GifExportSettings['fps']>(15);
@@ -125,9 +159,13 @@ export function ExportModal() {
 
   const [batchInclude169, setBatchInclude169] = useState(true);
   const [batchInclude916, setBatchInclude916] = useState(true);
+  const [batchInclude11, setBatchInclude11] = useState(false);
   const [batchIncludeGif, setBatchIncludeGif] = useState(true);
   const [batchIncludePng, setBatchIncludePng] = useState(true);
   const [batchStatus, setBatchStatus] = useState('');
+  const [batchQueue, setBatchQueue] = useState<
+    { label: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' }[]
+  >([]);
 
   const [webCodecsReady, setWebCodecsReady] = useState<boolean | null>(null);
   const [mp4AudioSupport, setMp4AudioSupport] = useState<Mp4AudioCodecSupport | null | 'checking'>(
@@ -138,9 +176,15 @@ export function ExportModal() {
   const [isCapturingPng, setIsCapturingPng] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [pendingFallback, setPendingFallback] = useState<{
+    disclosure: WebmFallbackDisclosure;
+    mode: 'mp4' | 'batch';
+  } | null>(null);
   const [results, setResults] = useState<CompletedDownload[]>([]);
 
   const abortRef = useRef<AbortController | null>(null);
+  const resultsRef = useRef<CompletedDownload[]>([]);
+  resultsRef.current = results;
 
   useEffect(() => {
     if (isOpen) {
@@ -148,24 +192,32 @@ export function ExportModal() {
       setWebCodecsReady(null);
       setMp4AudioSupport('checking');
       setAllowSilentFallback(false);
+      setPendingFallback(null);
       void isWebCodecsSupported(resolution, fps).then(setWebCodecsReady);
       void findSupportedMp4AudioCodec(48000, 2).then(setMp4AudioSupport);
     } else {
       setResults((prev) => {
-        prev.forEach((r) => r.url && URL.revokeObjectURL(r.url));
+        disposeDownloads(prev);
         return [];
       });
       setProgress(null);
       setExportError(null);
+      setPendingFallback(null);
       setBatchStatus('');
+      setBatchQueue([]);
+      setCustomPresets(loadCustomExportPresets());
     }
   }, [isOpen, resolution, fps, setIsPlaying]);
 
   useEffect(() => {
+    setPendingFallback(null);
+  }, [format, resolution, fps]);
+
+  useEffect(() => {
     return () => {
-      results.forEach((r) => r.url && URL.revokeObjectURL(r.url));
+      disposeDownloads(resultsRef.current);
     };
-  }, [results]);
+  }, []);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -327,15 +379,19 @@ export function ExportModal() {
   };
 
   const handleCaptureThumbnailPng = async () => {
+    if (isCapturingPng) return;
+    setExportError(null);
     setIsCapturingPng(true);
     try {
       const res = await renderThumbnailPngBlob(project);
       const pngUrl = URL.createObjectURL(res.blob);
       triggerDownload(pngUrl, res.filename);
       setTimeout(() => URL.revokeObjectURL(pngUrl), 5000);
-      addToast('Downloaded high-res Thumbnail PNG.', 'success');
+      addToast(`Downloaded ${res.filename}.`, 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Thumbnail capture failed', 'error');
+      const msg = err instanceof Error ? err.message : 'Thumbnail capture failed';
+      setExportError(msg);
+      addToast(msg, 'error');
     } finally {
       setIsCapturingPng(false);
     }
@@ -346,71 +402,97 @@ export function ExportModal() {
     settings: ExportSettings,
     signal: AbortSignal,
     suffix?: string,
-    forceWebm = false
+    useWebm = false
   ): Promise<CompletedDownload> => {
-    const canWc = !forceWebm && (await isWebCodecsSupported(settings.resolution, settings.fps));
     let res: CompletedDownload;
-    if (canWc) {
-      try {
-        res = await exportWithWebCodecs(targetProject, settings, setProgress, signal);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') throw err;
-        // Surface real source/storage/audio-capability errors instead of silently discarding audio
-        if (
-          err instanceof Error &&
-          /not found|storage|quota|disk|unable to create|AudioEncoder|cannot encode MP4 audio/i.test(
-            err.message
-          )
-        ) {
-          throw err;
-        }
-        res = await exportWithWebmFallback(targetProject, settings, setProgress, signal);
-      }
-    } else {
+    if (useWebm) {
       res = await exportWithWebmFallback(targetProject, settings, setProgress, signal);
+    } else {
+      const canWc = await isWebCodecsSupported(settings.resolution, settings.fps);
+      if (!canWc) {
+        throw new Error(
+          `WebCodecs H.264 configuration is not supported at ${settings.resolution.toUpperCase()} ${settings.fps}fps in this browser.`
+        );
+      }
+      res = await exportWithWebCodecs(targetProject, settings, setProgress, signal);
     }
 
     if (suffix) {
       const dot = res.filename.lastIndexOf('.');
+      const fallbackExt = res.extension === 'webm' ? '.webm' : '.mp4';
       const base = dot > 0 ? res.filename.slice(0, dot) : res.filename;
-      const ext = dot > 0 ? res.filename.slice(dot) : '.mp4';
+      const ext = dot > 0 ? res.filename.slice(dot) : fallbackExt;
       res = { ...res, filename: `${base}-${suffix}${ext}` };
     }
     return res;
   };
 
-  const handleStartExport = async () => {
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    results.forEach((r) => r.url && URL.revokeObjectURL(r.url));
-    setResults([]);
+  const handleStartExport = async (confirmedWebmFallback = false) => {
+    setResults((prev) => {
+      disposeDownloads(prev);
+      return [];
+    });
     setExportError(null);
+    setPendingFallback(null);
     setProgress(null);
     setBatchStatus('');
+
+    // Gate WebCodecs unavailability upfront instead of silently substituting WebM
+    if (!confirmedWebmFallback && format === 'mp4') {
+      const canWc = await isWebCodecsSupported(resolution, fps);
+      if (!canWc) {
+        setPendingFallback({
+          disclosure: buildWebmFallbackDisclosure(
+            'unsupported',
+            undefined,
+            `${resolution.toUpperCase()} ${fps}fps`
+          ),
+          mode: 'mp4',
+        });
+        return;
+      }
+    } else if (
+      !confirmedWebmFallback &&
+      format === 'batch' &&
+      (batchInclude169 || batchInclude916 || batchInclude11)
+    ) {
+      const canWc = await isWebCodecsSupported('1080p', 60);
+      if (!canWc) {
+        setPendingFallback({
+          disclosure: buildWebmFallbackDisclosure('unsupported', undefined, '1080p 60fps'),
+          mode: 'batch',
+        });
+        return;
+      }
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
     setIsExporting(true);
+    setBatchQueue([]);
+    const completed: CompletedDownload[] = [];
 
     try {
-      const completed: CompletedDownload[] = [];
-
       if (format === 'batch') {
+        const videoContainerLabel = confirmedWebmFallback ? 'WebM' : 'MP4';
         const jobs: { label: string; run: () => Promise<CompletedDownload> }[] = [];
 
         if (batchInclude169) {
           jobs.push({
-            label: 'Exporting 16:9 1080p60 MP4...',
+            label: `Exporting 16:9 1080p60 ${videoContainerLabel}...`,
             run: () =>
               runVideoExport(
                 { ...project, canvasStyle: { ...project.canvasStyle, aspectRatio: '16:9' } },
                 { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
                 controller.signal,
-                '16x9'
+                '16x9',
+                confirmedWebmFallback
               ),
           });
         }
         if (batchInclude916) {
           jobs.push({
-            label: 'Exporting 9:16 Vertical MP4...',
+            label: `Exporting 9:16 Vertical ${videoContainerLabel}...`,
             run: () =>
               runVideoExport(
                 {
@@ -422,7 +504,27 @@ export function ExportModal() {
                 },
                 { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
                 controller.signal,
-                '9x16-vertical'
+                '9x16-vertical',
+                confirmedWebmFallback
+              ),
+          });
+        }
+        if (batchInclude11) {
+          jobs.push({
+            label: `Exporting 1:1 Square 1080p60 ${videoContainerLabel}...`,
+            run: () =>
+              runVideoExport(
+                {
+                  ...project,
+                  canvasStyle: {
+                    ...project.canvasStyle,
+                    aspectRatio: '1:1',
+                  },
+                },
+                { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
+                controller.signal,
+                '1x1-square',
+                confirmedWebmFallback
               ),
           });
         }
@@ -449,14 +551,36 @@ export function ExportModal() {
           throw new Error('Select at least one format in the Batch Export Pack.');
         }
 
+        setBatchQueue(jobs.map((j) => ({ label: j.label, status: 'queued' })));
+
         for (let idx = 0; idx < jobs.length; idx++) {
           if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+          setBatchQueue((prev) =>
+            prev.map((q, qIdx) => (qIdx === idx ? { ...q, status: 'running' } : q))
+          );
           setBatchStatus(`${idx + 1} of ${jobs.length} · ${jobs[idx].label}`);
-          const item = await jobs[idx].run();
-          const url = URL.createObjectURL(item.blob);
-          const withUrl = { ...item, url };
-          completed.push(withUrl);
-          triggerDownload(url, item.filename);
+          try {
+            const item = await jobs[idx].run();
+            const url = URL.createObjectURL(item.blob);
+            const withUrl = { ...item, url };
+            completed.push(withUrl);
+            triggerDownload(url, item.filename);
+            setBatchQueue((prev) =>
+              prev.map((q, qIdx) => (qIdx === idx ? { ...q, status: 'done' } : q))
+            );
+          } catch (jobErr) {
+            const aborted = controller.signal.aborted || (jobErr instanceof DOMException && jobErr.name === 'AbortError');
+            setBatchQueue((prev) =>
+              prev.map((q, qIdx) =>
+                qIdx === idx
+                  ? { ...q, status: aborted ? 'cancelled' : 'failed' }
+                  : qIdx > idx && aborted
+                  ? { ...q, status: 'cancelled' }
+                  : q
+              )
+            );
+            throw jobErr;
+          }
         }
       } else if (format === 'gif') {
         const res = await exportAnimatedGif(
@@ -469,12 +593,13 @@ export function ExportModal() {
         completed.push({ ...res, url });
         triggerDownload(url, res.filename);
       } else {
+        const useWebm = format === 'webm' || confirmedWebmFallback;
         const estBytes = estimateExportBytes(
           getEditedDurationMs(project.clips),
           { resolution, fps, quality },
           project.media.hasAudio && !project.audioConfig.muted
         );
-        const shouldStream = streamToDisk || estBytes > 150 * 1024 * 1024;
+        const shouldStream = !useWebm && (streamToDisk || estBytes > 150 * 1024 * 1024);
         let directWritableStream: FileSystemWritableFileStream | null = null;
         if (
           shouldStream &&
@@ -511,7 +636,7 @@ export function ExportModal() {
           },
           controller.signal,
           undefined,
-          format === 'webm'
+          useWebm
         );
         if (res.streamedToDisk) {
           completed.push(res);
@@ -530,12 +655,43 @@ export function ExportModal() {
         'success'
       );
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        addToast('Export cancelled', 'info');
+      if (completed.length > 0) {
+        // Preserve already-finished outputs when a later batch item fails or is cancelled
+        setResults(completed);
       } else {
-        const msg = err instanceof Error ? err.message : 'Export failed';
-        setExportError(msg);
-        addToast(msg, 'error');
+        disposeDownloads(completed);
+      }
+      const failure = classifyExportError(err);
+      if (failure.kind === 'abort') {
+        addToast(
+          completed.length > 0
+            ? `Batch cancelled — preserved ${completed.length} completed file${completed.length > 1 ? 's' : ''}`
+            : 'Export cancelled',
+          'info'
+        );
+      } else {
+        setExportError(failure.message);
+        addToast(failure.message, 'error');
+        if (
+          failure.canOfferWebmFallback &&
+          (format === 'mp4' ||
+            (format === 'batch' && (batchInclude169 || batchInclude916 || batchInclude11)))
+        ) {
+          const reasonKind =
+            failure.kind === 'audio'
+              ? 'audio'
+              : failure.kind === 'unsupported'
+              ? 'unsupported'
+              : 'encoder';
+          setPendingFallback({
+            disclosure: buildWebmFallbackDisclosure(
+              reasonKind,
+              failure.message,
+              format === 'batch' ? '1080p 60fps' : `${resolution.toUpperCase()} ${fps}fps`
+            ),
+            mode: format === 'batch' ? 'batch' : 'mp4',
+          });
+        }
       }
     } finally {
       setIsExporting(false);
@@ -588,7 +744,70 @@ export function ExportModal() {
           {!isExporting && results.length === 0 && (
             <>
               <LowStorageBanner active={isOpen} />
-              {exportError && (
+              {pendingFallback && (
+                <div
+                  role="alert"
+                  data-testid="webm-fallback-disclosure"
+                  className="rounded-[var(--radius-md)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 p-3.5 space-y-2.5 text-xs text-[var(--text-primary)]"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-[var(--status-warning-text)] shrink-0 mt-0.5" />
+                    <div className="space-y-1 min-w-0">
+                      <p className="font-semibold text-[var(--status-warning-text)]">
+                        {pendingFallback.disclosure.title}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                        {pendingFallback.disclosure.summary}
+                      </p>
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                        {pendingFallback.disclosure.differences.map((diff) => (
+                          <li key={diff}>{diff}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {pendingFallback.disclosure.reasonKind === 'encoder' && (
+                      <button
+                        type="button"
+                        data-testid="retry-mp4-btn"
+                        onClick={() => {
+                          setPendingFallback(null);
+                          void handleStartExport(false);
+                        }}
+                        className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                      >
+                        Retry MP4
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="cancel-webm-fallback-btn"
+                      onClick={() => setPendingFallback(null)}
+                      className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="accept-webm-fallback-btn"
+                      onClick={() => {
+                        const mode = pendingFallback.mode;
+                        setPendingFallback(null);
+                        if (mode === 'mp4') {
+                          setFormat('webm');
+                        }
+                        void handleStartExport(true);
+                      }}
+                      className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Export as WebM (.webm)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {exportError && !pendingFallback && (
                 <div
                   role="alert"
                   className="rounded-[var(--radius-md)] bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/35 p-3 flex items-center justify-between gap-3 text-xs text-[var(--status-danger-text)]"
@@ -878,7 +1097,7 @@ export function ExportModal() {
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-[var(--status-warning)]/15 text-[var(--status-warning-text)] border border-[var(--status-warning)]/30 font-medium flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3" />
-                            WebM Fallback
+                            WebCodecs MP4 unavailable
                           </span>
                         )}
                       </div>
@@ -963,6 +1182,16 @@ export function ExportModal() {
                     />
                   </label>
                   <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                    <span className="text-[var(--text-primary)]">1:1 Square 1080p60 MP4 (LinkedIn / Feed)</span>
+                    <input
+                      type="checkbox"
+                      data-testid="batch-include-1x1"
+                      checked={batchInclude11}
+                      onChange={(e) => setBatchInclude11(e.target.checked)}
+                      className="accent-[var(--action-primary)] w-4 h-4"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
                     <span className="text-[var(--text-primary)]">720px 15fps Loop GIF (README / Docs)</span>
                     <input
                       type="checkbox"
@@ -983,14 +1212,258 @@ export function ExportModal() {
                 </div>
               )}
 
-              {/* Publishing Destination Presets (Format + Export Settings, Explicit Disclosure) */}
-              <div className="space-y-2">
-                <div className="pt-3 border-t border-[var(--border-subtle)]">
+              {/* Publishing & Custom Export Presets (Format + Export Settings, Explicit Disclosure) */}
+              <div className="space-y-2.5">
+                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
                   <p className="text-sm text-[var(--text-primary)] font-medium">
-                    Publishing Presets
+                    Export Presets
                   </p>
+                  <div className="flex items-center gap-1.5">
+                    {format !== 'batch' && (
+                      <button
+                        type="button"
+                        data-testid="save-custom-export-preset-btn"
+                        onClick={() => {
+                          setIsSavingPreset((v) => !v);
+                          setNewPresetName(`${ratio === 'auto' ? 'Auto' : ratio} ${resolution.toUpperCase()} ${format.toUpperCase()}`);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-accent)] cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Save Current
+                      </button>
+                    )}
+                    {customPresets.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="restore-default-export-presets-btn"
+                        onClick={() => {
+                          const cleared = clearCustomExportPresets();
+                          setCustomPresets(cleared);
+                          if (selectedExportPresetId?.startsWith('custom_exp_')) {
+                            setSelectedExportPresetId(null);
+                          }
+                          addToast('Custom export presets cleared; built-in defaults preserved.', 'info');
+                        }}
+                        title="Remove all custom export presets and keep built-in defaults"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Publishing export presets">
+
+                {isSavingPreset && format !== 'batch' && (
+                  <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/40 flex items-center gap-2">
+                    <input
+                      type="text"
+                      data-testid="custom-export-preset-name-input"
+                      value={newPresetName}
+                      onChange={(e) => setNewPresetName(e.target.value)}
+                      placeholder="Preset name..."
+                      aria-label="Custom export preset name"
+                      className="flex-1 min-w-0 bg-[var(--bg-panel)] border border-[var(--border-subtle)] rounded-[var(--radius-xs)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                    />
+                    <button
+                      type="button"
+                      data-testid="confirm-save-export-preset-btn"
+                      onClick={() => {
+                        const trimmed = newPresetName.trim();
+                        if (!trimmed) return;
+                        const now = Date.now();
+                        const preset: CustomExportPreset = {
+                          id: `custom_exp_${now.toString(36)}`,
+                          name: trimmed,
+                          aspectRatio: ratio,
+                          format,
+                          resolution,
+                          fps,
+                          gifWidth,
+                          gifFps,
+                          quality,
+                          createdAt: now,
+                          updatedAt: now,
+                        };
+                        const next = [preset, ...customPresets];
+                        persistCustomExportPresets(next);
+                        setCustomPresets(next);
+                        setSelectedExportPresetId(preset.id);
+                        setIsSavingPreset(false);
+                        setNewPresetName('');
+                        addToast(`Saved export preset "${trimmed}".`, 'success');
+                      }}
+                      className="px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white text-xs font-medium cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsSavingPreset(false)}
+                      className="px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                {customPresets.length > 0 && (
+                  <div className="space-y-1.5" data-testid="custom-export-presets-list">
+                    <p className="text-[11px] font-medium text-[var(--text-muted)]">Saved Custom Presets</p>
+                    {customPresets.map((cp) => {
+                      const active = selectedExportPresetId === cp.id;
+                      const mp4Unsupported = cp.format === 'mp4' && webCodecsReady === false;
+                      return (
+                        <div
+                          key={cp.id}
+                          data-testid={`custom-export-preset-${cp.id}`}
+                          className={`p-2 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 transition-colors ${
+                            active
+                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)]'
+                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)]'
+                          }`}
+                        >
+                          {renamingPresetId === cp.id ? (
+                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                aria-label="Rename custom export preset"
+                                className="flex-1 min-w-0 bg-[var(--bg-panel)] border border-[var(--border-subtle)] rounded px-2 py-0.5 text-xs text-[var(--text-primary)]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextName = renameDraft.trim();
+                                  if (nextName) {
+                                    const next = customPresets.map((p) =>
+                                      p.id === cp.id ? { ...p, name: nextName, updatedAt: Date.now() } : p
+                                    );
+                                    persistCustomExportPresets(next);
+                                    setCustomPresets(next);
+                                  }
+                                  setRenamingPresetId(null);
+                                }}
+                                className="px-2 py-0.5 rounded bg-[var(--action-primary)] text-white text-[11px] cursor-pointer"
+                              >
+                                OK
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedExportPresetId(cp.id);
+                                  setFormat(cp.format);
+                                  setResolution(cp.resolution);
+                                  setFps(cp.fps);
+                                  if (cp.gifWidth) setGifWidth(cp.gifWidth);
+                                  if (cp.gifFps) setGifFps(cp.gifFps);
+                                  setQuality(cp.quality);
+                                  if (cp.aspectRatio !== 'auto' && cp.aspectRatio !== ratio) {
+                                    updateCanvasStyle({ aspectRatio: cp.aspectRatio as AspectRatio });
+                                  }
+                                }}
+                                className="flex-1 min-w-0 text-left cursor-pointer"
+                              >
+                                <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                  {cp.name}
+                                </div>
+                                <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                                  {cp.aspectRatio} · {cp.format.toUpperCase()} · {cp.format === 'gif' ? `${cp.gifWidth ?? 720}px ${cp.gifFps ?? 15}fps` : `${cp.resolution.toUpperCase()} ${cp.fps}fps`} ({cp.quality})
+                                  {mp4Unsupported ? ' — MP4 WebCodecs unsupported in this browser' : ''}
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                {active && format !== 'batch' && (
+                                  <button
+                                    type="button"
+                                    title="Update preset with current settings"
+                                    onClick={() => {
+                                      const next = customPresets.map((p) =>
+                                        p.id === cp.id
+                                          ? {
+                                              ...p,
+                                              aspectRatio: ratio,
+                                              format,
+                                              resolution,
+                                              fps,
+                                              gifWidth,
+                                              gifFps,
+                                              quality,
+                                              updatedAt: Date.now(),
+                                            }
+                                          : p
+                                      );
+                                      persistCustomExportPresets(next);
+                                      setCustomPresets(next);
+                                      addToast(`Updated "${cp.name}".`, 'success');
+                                    }}
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-medium text-[var(--text-accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                  >
+                                    Update
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`Rename ${cp.name}`}
+                                  title="Rename preset"
+                                  onClick={() => {
+                                    setRenamingPresetId(cp.id);
+                                    setRenameDraft(cp.name);
+                                  }}
+                                  className="size-7 inline-grid place-items-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Duplicate ${cp.name}`}
+                                  title="Duplicate preset"
+                                  onClick={() => {
+                                    const now = Date.now();
+                                    const copy: CustomExportPreset = {
+                                      ...cp,
+                                      id: `custom_exp_${now.toString(36)}`,
+                                      name: `${cp.name} (Copy)`,
+                                      createdAt: now,
+                                      updatedAt: now,
+                                    };
+                                    const next = [copy, ...customPresets];
+                                    persistCustomExportPresets(next);
+                                    setCustomPresets(next);
+                                  }}
+                                  className="size-7 inline-grid place-items-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                >
+                                  <Copy className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Delete ${cp.name}`}
+                                  title="Delete preset"
+                                  onClick={() => {
+                                    const next = customPresets.filter((p) => p.id !== cp.id);
+                                    persistCustomExportPresets(next);
+                                    setCustomPresets(next);
+                                    if (selectedExportPresetId === cp.id) setSelectedExportPresetId(null);
+                                  }}
+                                  className="size-7 inline-grid place-items-center rounded text-[var(--text-secondary)] hover:text-[var(--status-danger-text)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Built-in export presets">
                   {PUBLISHING_EXPORT_PRESETS.map((preset) => {
                     const active = selectedExportPresetId === preset.id;
                     return (
@@ -1063,8 +1536,35 @@ export function ExportModal() {
           {isExporting && (
             <div className="space-y-4 py-2" role="status" aria-live="polite">
               {batchStatus && (
-                <div className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)]/15 border border-[var(--action-primary)]/30 text-xs font-medium text-[var(--text-accent)]">
-                  {batchStatus}
+                <div className="space-y-1.5">
+                  <div className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)]/15 border border-[var(--action-primary)]/30 text-xs font-medium text-[var(--text-accent)]">
+                    {batchStatus}
+                  </div>
+                  {batchQueue.length > 0 && (
+                    <ul className="space-y-1 text-[11px]" data-testid="batch-queue-status">
+                      {batchQueue.map((q) => (
+                        <li
+                          key={q.label}
+                          className="flex items-center justify-between px-2.5 py-1 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
+                        >
+                          <span className="truncate text-[var(--text-secondary)]">{q.label}</span>
+                          <span
+                            className={`ml-2 font-medium capitalize shrink-0 ${
+                              q.status === 'done'
+                                ? 'text-[var(--status-success-text)]'
+                                : q.status === 'running'
+                                ? 'text-[var(--text-accent)]'
+                                : q.status === 'failed'
+                                ? 'text-[var(--status-danger-text)]'
+                                : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {q.status}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
 
@@ -1171,7 +1671,12 @@ export function ExportModal() {
                   </button>
                 )}
                 <button
-                  onClick={() => setResults([])}
+                  onClick={() =>
+                    setResults((prev) => {
+                      disposeDownloads(prev);
+                      return [];
+                    })
+                  }
                   className="px-4 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer"
                 >
                   New Export
@@ -1199,17 +1704,19 @@ export function ExportModal() {
             </button>
             <button
               type="button"
+              data-testid="export-png-frame-btn"
               onClick={() => void handleCaptureThumbnailPng()}
               disabled={isCapturingPng}
-              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              aria-busy={isCapturingPng}
+              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               title="Capture current styled frame as high-res PNG"
             >
               {isCapturingPng ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-[var(--text-accent)]" />
               ) : (
                 <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
               )}
-              PNG Frame
+              {isCapturingPng ? 'Capturing PNG...' : 'PNG Frame'}
             </button>
             <button
               type="button"

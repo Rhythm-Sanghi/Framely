@@ -5,7 +5,12 @@ import {
   resolveAspectCameraPlacement,
   resolveCompositionLayoutForAspect,
 } from '../engine/compositor/cameraLayout';
-import { getClipDurationMs } from '../engine/compositor/timelineMath';
+import {
+  getClipDurationMs,
+  getClipTimelineBounds,
+  shiftChaptersForCuts,
+  shiftSegmentsForCuts,
+} from '../engine/compositor/timelineMath';
 import {
   applyLookRecipe,
   findLookRecipe,
@@ -23,6 +28,7 @@ import {
   DEFAULT_RETENTION_BAR,
   DEFAULT_WEBCAM_CONFIG,
   ensureProjectDefaults,
+  MAX_PROJECT_SNAPSHOTS,
   type AnnotationSegment,
   type AspectCameraPlacement,
   type AudioConfig,
@@ -39,6 +45,7 @@ import {
   type MusicTrackConfig,
   type PlaybackSpeed,
   type Project,
+  type ProjectSnapshot,
   type RetentionBarConfig,
   type SilenceRegion,
   type TitleCardSegment,
@@ -54,7 +61,16 @@ import {
   type KeystrokeHudConfig,
   type TelemetryTrack,
 } from '../types/telemetry';
-import { discardDemoMedia, keepDemoMediaAndProject, saveProject } from '../db/database';
+import {
+  discardDemoMedia,
+  duplicateProject,
+  keepDemoMediaAndProject,
+  loadMediaBlob,
+  loadProject,
+  saveProjectChecked,
+  subscribeDbUpgradeBlocked,
+} from '../db/database';
+import { subscribeDataSync } from '../db/recordingSessionLocks';
 
 export type AppView = 'landing' | 'recording-setup' | 'recording' | 'editor';
 
@@ -93,7 +109,15 @@ interface UIAndPlaybackState {
   isCroppingSource: boolean;
   previewLookId: string | null;
   showSafeAreaGuides: boolean;
-  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+  syncConflict: {
+    projectId: string;
+    reason: 'conflict' | 'deleted-remotely';
+    localProject: Project;
+    remoteProject: Project | null;
+    detectedAt: number;
+  } | null;
+  isSyncConflictModalOpen: boolean;
   lastSavedAt: number | null;
   isDemo: boolean;
   toasts: ToastMessage[];
@@ -150,6 +174,11 @@ interface ProjectActions {
   setThumbnailModalOpen: (open: boolean) => void;
   setSupportModalOpen: (open: boolean) => void;
   setWalkthroughOpen: (open: boolean) => void;
+  setSyncConflictModalOpen: (open: boolean) => void;
+  reloadRemoteConflictVersion: () => Promise<boolean>;
+  saveConflictAsCopy: () => Promise<Project | null>;
+  overwriteWithLocalConflict: () => Promise<boolean>;
+  discardRemoteDeletedProject: () => void;
   setPreviewQuality: (quality: 'auto' | '720p' | '480p') => void;
   setIsCroppingSource: (active: boolean) => void;
   addToast: (message: string, type?: ToastMessage['type']) => void;
@@ -161,10 +190,17 @@ interface ProjectActions {
   deleteClip: (clipId: string) => void;
   trimClip: (clipId: string, sourceStartMs: number, sourceEndMs: number) => void;
   setClipSpeed: (clipId: string, speed: PlaybackSpeed) => void;
+  setClipVolume: (clipId: string, volume: number) => void;
   setClipTransition: (clipId: string, transition: ClipTransition) => void;
   appendClip: (clip: Omit<Clip, 'id'>) => void;
   removeSilenceRegions: (silences: SilenceRegion[]) => void;
   removeTimelineRanges: (ranges: { startTimeMs: number; endTimeMs: number }[]) => void;
+  resetActiveComposition: () => void;
+
+  // Bounded project snapshots (metadata-only, no media duplication)
+  createProjectSnapshot: (name?: string) => string | null;
+  restoreProjectSnapshot: (snapshotId: string) => void;
+  deleteProjectSnapshot: (snapshotId: string) => void;
 
   // Zoom keyframe mutations
   addZoomSegment: (segment: Omit<ZoomSegment, 'id'>) => string;
@@ -185,6 +221,7 @@ interface ProjectActions {
 
   // Overlays / Annotations Track
   addAnnotation: (ann: Omit<AnnotationSegment, 'id'>) => string;
+  duplicateAnnotation: (id: string) => string | null;
   updateAnnotation: (id: string, partial: Partial<AnnotationSegment>) => void;
   deleteAnnotation: (id: string) => void;
 
@@ -214,13 +251,84 @@ let lastPersistedProject: Project | null = null;
 let suppressAutoPersistProject: Project | null = null;
 let activeSavePromise: Promise<boolean> | null = null;
 let persistSeq = 0;
+const lastKnownDbUpdatedAt = new Map<string, number>();
 
-export function hasPendingProjectSave(): boolean {
-  const status = useProjectStore.getState().saveStatus;
-  return Boolean(saveDebounceTimer || activeSavePromise || pendingProjectToSave || status === 'error');
+if (typeof window !== 'undefined') {
+  subscribeDbUpgradeBlocked((blocked) => {
+    if (blocked) {
+      useProjectStore
+        .getState()
+        .addToast('Close other open Framely tabs to finish updating local project storage.', 'error');
+    }
+  });
+
+  subscribeDataSync((type) => {
+    if (type !== 'projects-changed') return;
+    const state = useProjectStore.getState();
+    const cur = state.project;
+    if (!cur || state.isDemo || state.view !== 'editor') return;
+    if (state.saveStatus === 'saving' || activeSavePromise) return;
+    const known = lastKnownDbUpdatedAt.get(cur.id);
+    if (known === undefined) return;
+    void loadProject(cur.id)
+      .then((remote) => {
+        const latestState = useProjectStore.getState();
+        if (!latestState.project || latestState.project.id !== cur.id || latestState.isDemo) return;
+        const stillKnown = lastKnownDbUpdatedAt.get(cur.id);
+        if (stillKnown === undefined) return;
+        if (!remote) {
+          const alreadyOpen = latestState.syncConflict?.projectId === cur.id;
+          useProjectStore.setState({
+            saveStatus: 'conflict',
+            isSyncConflictModalOpen: alreadyOpen ? latestState.isSyncConflictModalOpen : true,
+            syncConflict: {
+              projectId: cur.id,
+              reason: 'deleted-remotely',
+              localProject: latestState.project,
+              remoteProject: null,
+              detectedAt: Date.now(),
+            },
+          });
+          return;
+        }
+        if (remote.updatedAt > stillKnown) {
+          const alreadyOpen = latestState.syncConflict?.projectId === cur.id;
+          useProjectStore.setState({
+            saveStatus: 'conflict',
+            isSyncConflictModalOpen: alreadyOpen ? latestState.isSyncConflictModalOpen : true,
+            syncConflict: {
+              projectId: cur.id,
+              reason: 'conflict',
+              localProject: latestState.project,
+              remoteProject: remote,
+              detectedAt: Date.now(),
+            },
+          });
+        }
+      })
+      .catch(() => {});
+  });
 }
 
-async function persistProjectNow(project: Project): Promise<boolean> {
+export function hasPendingProjectSave(): boolean {
+  const state = useProjectStore.getState();
+  return Boolean(
+    saveDebounceTimer ||
+      activeSavePromise ||
+      pendingProjectToSave ||
+      state.saveStatus === 'error' ||
+      state.saveStatus === 'conflict' ||
+      state.syncConflict
+  );
+}
+
+async function persistProjectNow(project: Project, forceOverwrite = false): Promise<boolean> {
+  const existingConflict = useProjectStore.getState().syncConflict;
+  if (!forceOverwrite && existingConflict?.projectId === project.id) {
+    pendingProjectToSave = project;
+    return false;
+  }
+
   const seq = persistSeq;
   pendingProjectToSave = null;
   if (useProjectStore.getState().saveStatus !== 'saving') {
@@ -229,13 +337,40 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 
   const run = (async () => {
     try {
-      await saveProject(project);
+      const known = forceOverwrite ? undefined : lastKnownDbUpdatedAt.get(project.id);
+      const res = await saveProjectChecked(project, {
+        expectedUpdatedAt: known,
+        forceOverwrite,
+      });
+      if (!res.ok) {
+        pendingProjectToSave = project;
+        const alreadyOpen = useProjectStore.getState().syncConflict?.projectId === project.id;
+        useProjectStore.setState({
+          saveStatus: 'conflict',
+          isSyncConflictModalOpen: alreadyOpen ? useProjectStore.getState().isSyncConflictModalOpen : true,
+          syncConflict: {
+            projectId: project.id,
+            reason: res.reason,
+            localProject: project,
+            remoteProject: res.remoteProject ?? null,
+            detectedAt: Date.now(),
+          },
+        });
+        return false;
+      }
+
+      lastKnownDbUpdatedAt.set(project.id, res.updatedAt);
       lastPersistedProject = project;
       if (pendingProjectToSave && pendingProjectToSave !== project) {
         return true;
       }
-      if (seq === persistSeq) {
-        useProjectStore.setState({ saveStatus: 'saved', lastSavedAt: Date.now() });
+      if (seq === persistSeq || forceOverwrite) {
+        useProjectStore.setState({
+          saveStatus: 'saved',
+          lastSavedAt: Date.now(),
+          syncConflict: null,
+          isSyncConflictModalOpen: false,
+        });
       }
       return true;
     } catch {
@@ -255,6 +390,18 @@ async function persistProjectNow(project: Project): Promise<boolean> {
 
 function schedulePersist(project: Project | null) {
   if (!project || useProjectStore.getState().isDemo) return;
+  const activeConflict = useProjectStore.getState().syncConflict;
+  if (activeConflict && activeConflict.projectId === project.id) {
+    pendingProjectToSave = project;
+    useProjectStore.setState({
+      saveStatus: 'conflict',
+      syncConflict: {
+        ...activeConflict,
+        localProject: project,
+      },
+    });
+    return;
+  }
   persistSeq += 1;
   lastScheduledProject = project;
   pendingProjectToSave = project;
@@ -377,6 +524,8 @@ export const useProjectStore = create<ProjectStore>()(
       previewLookId: null,
       showSafeAreaGuides: false,
       saveStatus: 'saved',
+      syncConflict: null,
+      isSyncConflictModalOpen: false,
       lastSavedAt: null,
       isDemo: false,
       toasts: [],
@@ -402,9 +551,14 @@ export const useProjectStore = create<ProjectStore>()(
         lastScheduledProject = project;
         lastPersistedProject = project;
         suppressAutoPersistProject = project;
+        if (project && !isDemo) {
+          lastKnownDbUpdatedAt.set(project.id, project.updatedAt);
+        }
         set({
           project,
           isDemo,
+          syncConflict: null,
+          isSyncConflictModalOpen: false,
           ...(isDemo ? { activeInspectorTab: 'background' as const } : {}),
           currentTimeMs: 0,
           isPlaying: false,
@@ -427,9 +581,10 @@ export const useProjectStore = create<ProjectStore>()(
         if (!isDemo || !project || saveStatus === 'saving') return false;
         set({ saveStatus: 'saving' });
         try {
-          await keepDemoMediaAndProject(project);
+          const savedTs = await keepDemoMediaAndProject(project);
+          lastKnownDbUpdatedAt.set(project.id, savedTs);
           lastPersistedProject = project;
-          set({ isDemo: false, saveStatus: 'saved', lastSavedAt: Date.now() });
+          set({ isDemo: false, saveStatus: 'saved', lastSavedAt: Date.now(), syncConflict: null, isSyncConflictModalOpen: false });
           if (get().project !== project) schedulePersist(get().project);
           return true;
         } catch {
@@ -458,11 +613,88 @@ export const useProjectStore = create<ProjectStore>()(
           return true;
         }
         let ok = await persistProjectNow(current);
-        while (pendingProjectToSave) {
+        while (pendingProjectToSave && !useProjectStore.getState().syncConflict) {
           const next = pendingProjectToSave;
           ok = await persistProjectNow(next);
         }
         return ok;
+      },
+
+      setSyncConflictModalOpen: (open) => set({ isSyncConflictModalOpen: open }),
+
+      reloadRemoteConflictVersion: async () => {
+        const conflict = get().syncConflict;
+        if (!conflict) return false;
+        const fresh = await loadProject(conflict.projectId);
+        if (!fresh) {
+          set({
+            syncConflict: {
+              ...conflict,
+              reason: 'deleted-remotely',
+              remoteProject: null,
+            },
+          });
+          get().addToast('The saved version no longer exists in storage.', 'error');
+          return false;
+        }
+        get().setProject(fresh);
+        get().addToast('Reloaded latest saved version from local storage.', 'info');
+        return true;
+      },
+
+      saveConflictAsCopy: async () => {
+        const current = get().syncConflict?.localProject ?? get().project;
+        if (!current) return null;
+        try {
+          const primaryBlob = await loadMediaBlob(current.media.screenBlobId);
+          if (!primaryBlob) {
+            get().addToast(
+              'Cannot save as copy because source media was removed when the other tab deleted this project.',
+              'error'
+            );
+            return null;
+          }
+          const copy = await duplicateProject(
+            current,
+            `${(current.title || 'Untitled Project').trim()} (Conflict Copy)`
+          );
+          get().setProject(copy);
+          get().addToast(`Saved your edits as "${copy.title}".`, 'success');
+          return copy;
+        } catch {
+          get().addToast('Failed to save conflict copy locally.', 'error');
+          return null;
+        }
+      },
+
+      overwriteWithLocalConflict: async () => {
+        const conflict = get().syncConflict;
+        const current = conflict?.localProject ?? get().project;
+        if (!current) return false;
+        if (saveDebounceTimer) {
+          clearTimeout(saveDebounceTimer);
+          saveDebounceTimer = null;
+        }
+        const ok = await persistProjectNow(current, true);
+        if (ok) {
+          get().addToast('Saved this tab as the latest project revision.', 'success');
+        }
+        return ok;
+      },
+
+      discardRemoteDeletedProject: () => {
+        if (saveDebounceTimer) {
+          clearTimeout(saveDebounceTimer);
+          saveDebounceTimer = null;
+        }
+        pendingProjectToSave = null;
+        set({
+          project: null,
+          view: 'landing',
+          saveStatus: 'idle',
+          syncConflict: null,
+          isSyncConflictModalOpen: false,
+        });
       },
 
       replaceProjectAtomic: (nextProject) =>
@@ -1107,14 +1339,21 @@ export const useProjectStore = create<ProjectStore>()(
       deleteClip: (clipId) =>
         set((state) => {
           if (!state.project || state.project.clips.length <= 1) return state;
+          const idx = state.project.clips.findIndex((c) => c.id === clipId);
+          if (idx < 0) return state;
+          const bounds = getClipTimelineBounds(state.project.clips, idx);
+          const cutRanges = [{ startTimeMs: bounds.startMs, endTimeMs: bounds.endMs }];
           const nextClips = state.project.clips.filter((c) => c.id !== clipId);
           const newTotal = getEditedDurationMs(nextClips);
           const updated: Project = {
             ...state.project,
             clips: nextClips,
-            zoomSegments: state.project.zoomSegments
-              .filter((z) => z.startTimeMs < newTotal)
-              .map((z) => ({ ...z, endTimeMs: Math.min(z.endTimeMs, newTotal) })),
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, cutRanges, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, cutRanges, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, cutRanges, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, cutRanges, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, cutRanges, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1128,6 +1367,8 @@ export const useProjectStore = create<ProjectStore>()(
       trimClip: (clipId, sourceStartMs, sourceEndMs) =>
         set((state) => {
           if (!state.project) return state;
+          const idx = state.project.clips.findIndex((c) => c.id === clipId);
+          const oldBounds = idx >= 0 ? getClipTimelineBounds(state.project.clips, idx) : null;
           const nextClips = state.project.clips.map((c) => {
             if (c.id !== clipId) return c;
             const safeStart = Math.max(0, Math.min(sourceStartMs, sourceEndMs - 200));
@@ -1135,7 +1376,25 @@ export const useProjectStore = create<ProjectStore>()(
             const safeEnd = Math.min(maxEnd, Math.max(sourceEndMs, safeStart + 200));
             return { ...c, sourceStartMs: safeStart, sourceEndMs: safeEnd };
           });
-          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          const newTotal = getEditedDurationMs(nextClips);
+          let nextChapters = state.project.chapters;
+          if (oldBounds && idx >= 0) {
+            const newBounds = getClipTimelineBounds(nextClips, idx);
+            const delta = newBounds.endMs - oldBounds.endMs;
+            if (Math.abs(delta) > 1 && nextChapters) {
+              nextChapters = nextChapters.map((ch) =>
+                ch.timeMs >= oldBounds.endMs
+                  ? { ...ch, timeMs: Math.max(0, Math.min(newTotal, Math.round(ch.timeMs + delta))) }
+                  : { ...ch, timeMs: Math.min(newTotal, ch.timeMs) }
+              );
+            }
+          }
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            chapters: nextChapters,
+            updatedAt: Date.now(),
+          };
           schedulePersist(updated);
           return { project: updated };
         }),
@@ -1145,6 +1404,18 @@ export const useProjectStore = create<ProjectStore>()(
           if (!state.project) return state;
           const nextClips = state.project.clips.map((c) =>
             c.id === clipId ? { ...c, speed } : c
+          );
+          const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setClipVolume: (clipId, volume) =>
+        set((state) => {
+          if (!state.project) return state;
+          const safeVol = Math.max(0, Math.min(1.5, volume));
+          const nextClips = state.project.clips.map((c) =>
+            c.id === clipId ? { ...c, volume: safeVol } : c
           );
           const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
           schedulePersist(updated);
@@ -1183,6 +1454,12 @@ export const useProjectStore = create<ProjectStore>()(
           const updated: Project = {
             ...state.project,
             clips: nextClips,
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, silences, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, silences, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, silences, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, silences, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, silences, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1202,6 +1479,12 @@ export const useProjectStore = create<ProjectStore>()(
           const updated: Project = {
             ...state.project,
             clips: nextClips,
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, ranges, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, ranges, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, ranges, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, ranges, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, ranges, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1210,6 +1493,109 @@ export const useProjectStore = create<ProjectStore>()(
             currentTimeMs: Math.min(state.currentTimeMs, newTotal),
             selectedClipId: nextClips[0]?.id ?? null,
           };
+        }),
+
+      resetActiveComposition: () =>
+        set((state) => {
+          if (!state.project) return state;
+          const activeAspect = state.project.canvasStyle.aspectRatio;
+          const updated: Project = {
+            ...state.project,
+            canvasStyle: {
+              ...state.project.canvasStyle,
+              compositionLayout: 'floating',
+              compositionByAspect: {
+                ...(state.project.canvasStyle.compositionByAspect ?? {}),
+                [activeAspect]: 'floating',
+              },
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      createProjectSnapshot: (name) => {
+        const cur = get().project;
+        if (!cur) return null;
+        const id = createId('snap');
+        const snap: ProjectSnapshot = {
+          id,
+          name: name?.trim() || `Snapshot ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          createdAt: Date.now(),
+          clips: JSON.parse(JSON.stringify(cur.clips)) as Clip[],
+          zoomSegments: JSON.parse(JSON.stringify(cur.zoomSegments)),
+          canvasStyle: JSON.parse(JSON.stringify(cur.canvasStyle)),
+          webcamConfig: JSON.parse(JSON.stringify(cur.webcamConfig)),
+          audioConfig: JSON.parse(JSON.stringify(cur.audioConfig)),
+          appliedLook: cur.appliedLook ? JSON.parse(JSON.stringify(cur.appliedLook)) : null,
+          cursorConfig: cur.cursorConfig ? JSON.parse(JSON.stringify(cur.cursorConfig)) : undefined,
+          keystrokeHudConfig: cur.keystrokeHudConfig ? JSON.parse(JSON.stringify(cur.keystrokeHudConfig)) : undefined,
+          captionConfig: cur.captionConfig ? JSON.parse(JSON.stringify(cur.captionConfig)) : undefined,
+          layoutSegments: cur.layoutSegments ? JSON.parse(JSON.stringify(cur.layoutSegments)) : undefined,
+          annotations: cur.annotations ? JSON.parse(JSON.stringify(cur.annotations)) : undefined,
+          titleCards: cur.titleCards ? JSON.parse(JSON.stringify(cur.titleCards)) : undefined,
+          chapters: cur.chapters ? JSON.parse(JSON.stringify(cur.chapters)) : undefined,
+          lowerThird: cur.lowerThird ? JSON.parse(JSON.stringify(cur.lowerThird)) : undefined,
+          retentionBar: cur.retentionBar ? JSON.parse(JSON.stringify(cur.retentionBar)) : undefined,
+        };
+        set((state) => {
+          if (!state.project) return state;
+          const nextSnaps = [snap, ...(state.project.snapshots ?? [])].slice(0, MAX_PROJECT_SNAPSHOTS);
+          const updated: Project = {
+            ...state.project,
+            snapshots: nextSnaps,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        });
+        return id;
+      },
+
+      restoreProjectSnapshot: (snapshotId) =>
+        set((state) => {
+          if (!state.project) return state;
+          const snap = (state.project.snapshots ?? []).find((s) => s.id === snapshotId);
+          if (!snap) return state;
+          const updated: Project = ensureProjectDefaults({
+            ...state.project,
+            clips: JSON.parse(JSON.stringify(snap.clips)),
+            zoomSegments: JSON.parse(JSON.stringify(snap.zoomSegments)),
+            canvasStyle: JSON.parse(JSON.stringify(snap.canvasStyle)),
+            webcamConfig: JSON.parse(JSON.stringify(snap.webcamConfig)),
+            audioConfig: JSON.parse(JSON.stringify(snap.audioConfig)),
+            appliedLook: snap.appliedLook ? JSON.parse(JSON.stringify(snap.appliedLook)) : null,
+            cursorConfig: snap.cursorConfig ? JSON.parse(JSON.stringify(snap.cursorConfig)) : state.project.cursorConfig,
+            keystrokeHudConfig: snap.keystrokeHudConfig ? JSON.parse(JSON.stringify(snap.keystrokeHudConfig)) : state.project.keystrokeHudConfig,
+            captionConfig: snap.captionConfig ? JSON.parse(JSON.stringify(snap.captionConfig)) : state.project.captionConfig,
+            layoutSegments: snap.layoutSegments ? JSON.parse(JSON.stringify(snap.layoutSegments)) : state.project.layoutSegments,
+            annotations: snap.annotations ? JSON.parse(JSON.stringify(snap.annotations)) : state.project.annotations,
+            titleCards: snap.titleCards ? JSON.parse(JSON.stringify(snap.titleCards)) : state.project.titleCards,
+            chapters: snap.chapters ? JSON.parse(JSON.stringify(snap.chapters)) : state.project.chapters,
+            lowerThird: snap.lowerThird ? JSON.parse(JSON.stringify(snap.lowerThird)) : state.project.lowerThird,
+            retentionBar: snap.retentionBar ? JSON.parse(JSON.stringify(snap.retentionBar)) : state.project.retentionBar,
+            updatedAt: Date.now(),
+          });
+          const newTotal = getEditedDurationMs(updated.clips);
+          schedulePersist(updated);
+          return {
+            project: updated,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+            selectedClipId: updated.clips[0]?.id ?? null,
+          };
+        }),
+
+      deleteProjectSnapshot: (snapshotId) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            snapshots: (state.project.snapshots ?? []).filter((s) => s.id !== snapshotId),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
         }),
 
       addZoomSegment: (segment) => {
@@ -1352,6 +1738,12 @@ export const useProjectStore = create<ProjectStore>()(
             ...state.project,
             transcript: nextTranscript,
             clips: nextClips,
+            zoomSegments:
+              shiftSegmentsForCuts(state.project.zoomSegments, ranges, newTotal, 250) ?? [],
+            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, ranges, newTotal, 200),
+            annotations: shiftSegmentsForCuts(state.project.annotations, ranges, newTotal, 200),
+            titleCards: shiftSegmentsForCuts(state.project.titleCards, ranges, newTotal, 200),
+            chapters: shiftChaptersForCuts(state.project.chapters, ranges, newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
@@ -1442,6 +1834,24 @@ export const useProjectStore = create<ProjectStore>()(
           };
         });
         return id;
+      },
+
+      duplicateAnnotation: (id) => {
+        const cur = get().project;
+        const src = cur?.annotations?.find((a) => a.id === id);
+        if (!cur || !src) return null;
+        const total = getEditedDurationMs(cur.clips);
+        const offsetX = src.x + 0.04 <= 0.85 ? src.x + 0.04 : Math.max(0.02, src.x - 0.04);
+        const offsetY = src.y + 0.04 <= 0.85 ? src.y + 0.04 : Math.max(0.02, src.y - 0.04);
+        const dur = Math.max(300, src.endTimeMs - src.startTimeMs);
+        const nextStart = Math.min(src.startTimeMs, Math.max(0, total - 300));
+        return get().addAnnotation({
+          ...src,
+          x: offsetX,
+          y: offsetY,
+          startTimeMs: nextStart,
+          endTimeMs: Math.min(total, nextStart + dur),
+        });
       },
 
       updateAnnotation: (id, partial) =>

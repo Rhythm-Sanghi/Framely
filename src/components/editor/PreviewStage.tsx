@@ -11,7 +11,10 @@ import {
 } from 'lucide-react';
 import { IconButton, ToolbarButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
-import { buildVoiceProcessingGraph } from '../../engine/audio/audioProcessor';
+import {
+  buildVoiceProcessingGraph,
+  computeEnvelopeGain,
+} from '../../engine/audio/audioProcessor';
 import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
 import {
   computeScreenFrameRect,
@@ -36,6 +39,11 @@ function formatTimecode(ms: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${tenths}`;
 }
 
+function TransportCurrentTime() {
+  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
+  return <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>;
+}
+
 export function PreviewStage({
   onScreenVideoReady,
   portraitFocused,
@@ -46,7 +54,6 @@ export function PreviewStage({
   onTogglePortraitFocus?: () => void;
 }) {
   const project = useProjectStore((s) => s.project);
-  const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
   const isPlaying = useProjectStore((s) => s.isPlaying);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
@@ -66,11 +73,14 @@ export function PreviewStage({
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const segmentedWebcamRef = useRef<CanvasImageSource | null>(null);
   const isSegmentingRef = useRef(false);
+  const lastSegKeyRef = useRef('');
+  const schedulePausedDrawRef = useRef<(() => void) | null>(null);
   const customBgRef = useRef<HTMLImageElement | null>(null);
   const brandLogoRef = useRef<HTMLImageElement | null>(null);
   const voiceGraphRef = useRef<{
     ctx: AudioContext;
     updateConfig: (cfg: NonNullable<typeof project>['audioConfig']) => void;
+    setEnvelopeScale: (scale: number) => void;
     pulseCutFade: () => void;
     disconnect: () => void;
   } | null>(null);
@@ -138,6 +148,12 @@ export function PreviewStage({
 
     setMediaReady(false);
     setMediaError(null);
+    // Clear any stale frame from a previously open project immediately
+    const canvasEl = canvasRef.current;
+    const clearCtx = canvasEl?.getContext('2d');
+    if (canvasEl && clearCtx) {
+      clearCtx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+    }
 
     const loadMedia = async () => {
       const screenRec = await loadMediaBlob(project.media.screenBlobId);
@@ -186,7 +202,53 @@ export function PreviewStage({
         webcamVideoRef.current = null;
       }
 
-      if (!cancelled) {
+      if (cancelled) return;
+
+      // Pre-warm the initial frame at the current playhead before revealing the canvas to avoid a black flash
+      const latestProj = useProjectStore.getState().project;
+      const startMs = useProjectStore.getState().currentTimeMs;
+      const initMapping = latestProj ? mapTimelineToSource(latestProj.clips, startMs) : null;
+      if (initMapping && initMapping.sourceTimeMs > 40) {
+        const initSec = initMapping.sourceTimeMs / 1000;
+        const seekInit = (vid: HTMLVideoElement | null) =>
+          new Promise<void>((resolve) => {
+            if (!vid) { resolve(); return; }
+            const clamped = Math.max(0, Math.min(initSec, Number.isFinite(vid.duration) && vid.duration > 0.02 ? vid.duration - 0.02 : initSec));
+            if (Math.abs(vid.currentTime - clamped) <= 0.02) { resolve(); return; }
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(t);
+              vid.removeEventListener('seeked', finish);
+              resolve();
+            };
+            const t = setTimeout(finish, 250);
+            vid.addEventListener('seeked', finish);
+            vid.currentTime = clamped;
+          });
+        await Promise.all([seekInit(sv), seekInit(webcamVideoRef.current)]);
+      }
+
+      if (!cancelled && latestProj) {
+        const stageCanvas = canvasRef.current;
+        const stageCtx = stageCanvas?.getContext('2d');
+        if (stageCanvas && stageCtx && sv.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          renderFrame(
+            stageCtx,
+            latestProj,
+            startMs,
+            {
+              screenVideo: sv,
+              webcamVideo: webcamVideoRef.current,
+              segmentedWebcam: segmentedWebcamRef.current,
+              customBgImage: customBgRef.current,
+              brandLogoImage: brandLogoRef.current,
+            },
+            stageCanvas.width,
+            stageCanvas.height
+          );
+        }
         setMediaReady(true);
       }
     };
@@ -239,7 +301,10 @@ export function PreviewStage({
       bgUrl = URL.createObjectURL(rec.blob);
       const img = new Image();
       img.onload = () => {
-        if (!cancelled) customBgRef.current = img;
+        if (!cancelled) {
+          customBgRef.current = img;
+          schedulePausedDrawRef.current?.();
+        }
       };
       img.src = bgUrl;
     });
@@ -264,7 +329,10 @@ export function PreviewStage({
       logoUrl = URL.createObjectURL(rec.blob);
       const img = new Image();
       img.onload = () => {
-        if (!cancelled) brandLogoRef.current = img;
+        if (!cancelled) {
+          brandLogoRef.current = img;
+          schedulePausedDrawRef.current?.();
+        }
       };
       img.src = logoUrl;
     });
@@ -303,7 +371,10 @@ export function PreviewStage({
           v.onloadeddata = () => r();
           v.onerror = () => r();
         });
-        if (!cancelled) extraVideosRef.current.set(id, v);
+        if (!cancelled) {
+          extraVideosRef.current.set(id, v);
+          schedulePausedDrawRef.current?.();
+        }
       })
     );
 
@@ -331,6 +402,7 @@ export function PreviewStage({
         voiceGraphRef.current = {
           ctx: audioCtx,
           updateConfig: graph.updateConfig,
+          setEnvelopeScale: graph.setEnvelopeScale,
           pulseCutFade: graph.pulseCutFade,
           disconnect: graph.disconnect,
         };
@@ -499,6 +571,18 @@ export function PreviewStage({
             voiceGraphRef.current?.pulseCutFade();
           }
 
+          const envGain = computeEnvelopeGain(
+            activeTimeMs,
+            totalDuration,
+            latestProject.audioConfig,
+            mapping.clip.volume ?? 1
+          );
+          if (voiceGraphRef.current) {
+            voiceGraphRef.current.setEnvelopeScale(envGain);
+          } else {
+            sv.volume = Math.max(0, Math.min(1, latestProject.audioConfig.volume * envGain));
+          }
+
           const expectedSec = mapping.sourceTimeMs / 1000;
           if (mapping.clip.isFreeze) {
             if (!wasFreeze) {
@@ -538,7 +622,7 @@ export function PreviewStage({
         activeTimeMs = useProjectStore.getState().currentTimeMs;
       }
 
-      // Async non-blocking AI webcam segmentation refresh
+      // Async non-blocking AI webcam segmentation refresh (avoid re-running same paused frame)
       const wv = webcamVideoRef.current;
       if (
         wv &&
@@ -546,16 +630,22 @@ export function PreviewStage({
         latestProject.webcamConfig.bgMode !== 'original' &&
         !isSegmentingRef.current
       ) {
-        isSegmentingRef.current = true;
-        void processWebcamFrame(wv, latestProject.webcamConfig)
-          .then((res) => {
-            segmentedWebcamRef.current = res;
-          })
-          .finally(() => {
-            isSegmentingRef.current = false;
-          });
+        const segKey = `${wv.currentTime.toFixed(3)}:${latestProject.webcamConfig.bgMode}:${latestProject.webcamConfig.bgBlurStrength}:${latestProject.webcamConfig.bgBackdropColor}`;
+        if (lastSegKeyRef.current !== segKey) {
+          lastSegKeyRef.current = segKey;
+          isSegmentingRef.current = true;
+          void processWebcamFrame(wv, latestProject.webcamConfig)
+            .then((res) => {
+              segmentedWebcamRef.current = res;
+              schedulePausedDrawRef.current?.();
+            })
+            .finally(() => {
+              isSegmentingRef.current = false;
+            });
+        }
       } else if (!wv || latestProject.webcamConfig.bgMode === 'original') {
         segmentedWebcamRef.current = null;
+        lastSegKeyRef.current = '';
       }
 
       const activeMapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
@@ -611,13 +701,48 @@ export function PreviewStage({
         guidesOn && !isPlaying ? { showSafeAreaGuides: true } : undefined
       );
 
-      rafId = requestAnimationFrame(drawLoop);
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const needsAnimatedLoop =
+        Boolean(renderTarget.canvasStyle.animatedBackground) && !reduceMotion;
+
+      if (isPlaying || needsAnimatedLoop) {
+        rafId = requestAnimationFrame(drawLoop);
+      } else {
+        rafId = 0;
+      }
     };
 
-    rafId = requestAnimationFrame(drawLoop);
+    const scheduleDraw = () => {
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(drawLoop);
+      }
+    };
+    schedulePausedDrawRef.current = isPlaying ? null : scheduleDraw;
+    scheduleDraw();
+
+    let unsub: (() => void) | undefined;
+    if (!isPlaying) {
+      unsub = useProjectStore.subscribe((state, prev) => {
+        if (
+          state.currentTimeMs !== prev.currentTimeMs ||
+          state.project !== prev.project ||
+          state.previewLookId !== prev.previewLookId ||
+          state.showSafeAreaGuides !== prev.showSafeAreaGuides ||
+          state.activeInspectorTab !== prev.activeInspectorTab
+        ) {
+          scheduleDraw();
+        }
+      });
+    }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      unsub?.();
+      if (schedulePausedDrawRef.current === scheduleDraw) {
+        schedulePausedDrawRef.current = null;
+      }
+      if (rafId !== 0) cancelAnimationFrame(rafId);
       sv.pause();
       webcamVideoRef.current?.pause();
     };
@@ -868,7 +993,7 @@ export function PreviewStage({
       <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-3">
         <div className="flex items-center shrink-0">
           <div className="font-mono whitespace-nowrap text-xs text-[var(--text-primary)] tabular-nums">
-            <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>
+            <TransportCurrentTime />
             <span className="text-[var(--text-muted)] mx-1">/</span>
             <span data-testid="transport-total-time" className="text-[var(--text-secondary)]">
               {formatTimecode(totalDurationMs)}

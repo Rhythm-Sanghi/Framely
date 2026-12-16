@@ -70,3 +70,68 @@ test('phone selects a dedicated portrait pair and swaps immediately under reduce
   await expect(raw).toHaveJSProperty('videoHeight', 1920);
   expect(await stage.boundingBox()).toEqual(first);
 });
+
+test('syncs cleanly at start, middle, end/ended state in both directions and survives rapid toggles without errors', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'The reset media is verified in Chromium.');
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/');
+
+  const stage = page.getByTestId('hero-media-stage');
+  const figure = page.locator('figure').filter({ has: stage });
+  const raw = stage.locator('video[data-version=raw]');
+  const finished = stage.locator('video[data-version=finished]');
+  const rawButton = figure.getByRole('button', { name: 'Raw capture', exact: true });
+  const finishButton = figure.getByRole('button', { name: 'Finished walkthrough', exact: true });
+
+  // Start playback then pause to load both video streams
+  await figure.getByRole('button', { name: 'Play finished walkthrough' }).click();
+  await expect(figure.getByRole('button', { name: 'Pause finished walkthrough' })).toBeVisible();
+  await figure.getByRole('button', { name: 'Pause finished walkthrough' }).click();
+
+  const seek = figure.getByRole('slider', { name: 'Walkthrough position' });
+  await expect(seek).toBeVisible();
+
+  // 1. Toggle at beginning (Home) in both directions
+  await seek.press('Home');
+  await rawButton.click();
+  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
+  await finishButton.click();
+  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
+
+  // 2. Toggle near middle (~2.5s)
+  await raw.evaluate((v) => { (v as HTMLVideoElement).currentTime = 2.5; });
+  await finished.evaluate((v) => { (v as HTMLVideoElement).currentTime = 2.5; });
+  await rawButton.click();
+  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
+  await finishButton.click();
+  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
+
+  // 3. Drive finished video all the way to actual ended state and toggle back and forth
+  await finished.evaluate((v) => {
+    const vid = v as HTMLVideoElement;
+    vid.currentTime = Math.max(0, vid.duration - 0.12);
+    return vid.play();
+  });
+  await expect(finished).toHaveJSProperty('ended', true, { timeout: 5_000 });
+  await rawButton.click();
+  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
+  await finishButton.click();
+  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
+
+  // 4. Rapid repeated toggles while playing must not lock or show errors
+  await seek.press('Home');
+  await figure.getByRole('button', { name: 'Replay finished walkthrough' }).or(figure.getByRole('button', { name: 'Play finished walkthrough' })).click();
+  await rawButton.click();
+  await finishButton.click();
+  await rawButton.click();
+  await finishButton.click();
+  await rawButton.click();
+  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
+  // Controls stay responsive after rapid sequence
+  await finishButton.click();
+  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
+});

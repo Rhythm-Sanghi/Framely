@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0C0C0E" />
+    <link rel="canonical" href="https://framely.works/compatibility/" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/site-pages.css" />
+    <title>Browser Compatibility &amp; Recording Limits — Framely</title>
+    <meta
+      name="description"
+      content="Honest browser support guide for Framely across desktop Chromium, Firefox, Safari, and mobile devices, including screen capture, camera recording, codecs, system audio, and MP4/WebM export."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="framely.works" />
+    <meta property="og:url" content="https://framely.works/compatibility/" />
+    <meta property="og:title" content="Browser Compatibility &amp; Recording Limits — Framely" />
+    <meta
+      property="og:description"
+      content="Check which recording, editing, and MP4/WebM export capabilities are available in your browser and OS."
+    />
+    <meta property="og:image" content="https://framely.works/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://framely.works/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Framely", "item": "https://framely.works/" },
+          { "@type": "ListItem", "position": 2, "name": "Compatibility", "item": "https://framely.works/compatibility/" }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to compatibility guide</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand-link" href="/">
+          <img src="/icon.svg" alt="" width="24" height="24" />
+          <span>Framely</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary navigation">
+          <a href="/">Home</a>
+          <a href="/#examples">Examples</a>
+          <a href="/tools/">Tools</a>
+          <a href="/docs/">Docs</a>
+          <a href="/compatibility/" aria-current="page">Compatibility</a>
+          <a href="/privacy/">Privacy</a>
+          <a class="cta-link" href="/">Open Framely</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="page-shell">
+      <ol class="breadcrumb" aria-label="Breadcrumb">
+        <li><a href="/">Framely</a> /</li>
+        <li aria-current="page">Browser compatibility</li>
+      </ol>
+
+      <div class="hero-block">
+        <h1>Browser Compatibility &amp; Recording Limitations</h1>
+        <p class="lead">
+          Framely checks real runtime capabilities rather than trusting browser names. Below is what
+          depends on browser APIs, codecs, hardware, OS permissions, and HTTPS context.
+        </p>
+        <div class="action-row">
+          <a class="cta-link" href="/">Run Live Diagnostics in Framely</a>
+          <a class="cta-secondary" href="/docs/">Read User Guide</a>
+        </div>
+      </div>
+
+      <div class="content-flow">
+        <section aria-labelledby="h-matrix">
+          <h2 id="h-matrix">Capability overview by environment</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>Desktop Chrome / Edge / Brave</th>
+                  <th>Firefox / Safari (Desktop)</th>
+                  <th>Mobile Browsers (Android / iOS)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Screen capture</strong> (<code>getDisplayMedia</code>)</td>
+                  <td>Supported with window, monitor, and tab audio picker (OS-dependent).</td>
+                  <td>Varies by browser version and OS; system audio is often unavailable.</td>
+                  <td>Not exposed on most mobile OS browsers; use built-in OS recorder + Import.</td>
+                </tr>
+                <tr>
+                  <td><strong>Camera &amp; microphone capture</strong> (<code>getUserMedia</code>)</td>
+                  <td>Supported with device picker, front/rear flip, mic meter, and pause/resume.</td>
+                  <td>Supported where <code>MediaRecorder</code> and device permissions are exposed.</td>
+                  <td>Capability-dependent; camera-only and voice recording appear automatically when supported.</td>
+                </tr>
+                <tr>
+                  <td><strong>Video import &amp; Studio editing</strong></td>
+                  <td>Supported for H.264, VP8, VP9, and AV1 decodable streams.</td>
+                  <td>Supported for codecs your browser/OS natively decodes (e.g., H.264/HEVC on macOS Safari).</td>
+                  <td>Supported within device memory and native decoder limits.</td>
+                </tr>
+                <tr>
+                  <td><strong>MP4 export (WebCodecs)</strong></td>
+                  <td>Supported (hardware acceleration when available, software H.264 fallback otherwise).</td>
+                  <td>Capability-dependent; uses WebM fallback if WebCodecs H.264/audio encoding is unavailable.</td>
+                  <td>Depends on browser WebCodecs support; offers WebM fallback if <code>MediaRecorder</code> is present.</td>
+                </tr>
+                <tr>
+                  <td><strong>WebM fallback export</strong></td>
+                  <td>Supported explicitly via <code>MediaRecorder</code> (real-time duration).</td>
+                  <td>Supported where <code>MediaRecorder</code> supports WebM/VP8/VP9 + Opus.</td>
+                  <td>Varies by platform codec support.</td>
+                </tr>
+                <tr>
+                  <td><strong>Direct-to-disk streaming</strong></td>
+                  <td>Supported via File System Access save picker + OPFS &gt;150 MB streaming.</td>
+                  <td>OPFS / in-memory fallback depending on File System Access API exposure.</td>
+                  <td>Uses OPFS / standard browser download fallback.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <strong>Verification note:</strong> Automated cross-browser checks verify desktop Chromium
+            end-to-end plus Firefox/WebKit capability surfaces in CI. Physical Android Chrome and
+            physical iPhone Safari hardware runs require manual device verification because mobile
+            hardware codecs and OS background media suspension cannot be simulated fully in desktop
+            runners.
+          </p>
+        </section>
+
+        <section aria-labelledby="h-mobile">
+          <h2 id="h-mobile">Recording on phones and tablets</h2>
+          <p>
+            Mobile operating systems generally prevent web pages from calling
+            <code>navigator.mediaDevices.getDisplayMedia</code>. Framely handles this directly:
+          </p>
+          <ol>
+            <li>
+              <strong>Record camera or voice directly in Framely:</strong> When your browser supports
+              <code>getUserMedia</code> + <code>MediaRecorder</code>, Framely offers
+              <strong>Record camera</strong> (front/rear toggle, mic toggle, live preview) or
+              <strong>Record voice</strong> without asking for screen sharing.
+            </li>
+            <li>
+              <strong>Screen recordings via built-in OS recorder:</strong> Swipe down (iOS Control
+              Center or Android Quick Settings), capture your screen with the OS recorder, then
+              open Framely and tap <strong>Import video</strong> to zoom, add captions, crop, and
+              export cleanly.
+            </li>
+          </ol>
+          <p>
+            <strong>Backgrounding limitation:</strong> If you switch apps or lock your screen during an
+            active mobile browser recording, the mobile OS may suspend media capture tracks.
+          </p>
+        </section>
+
+        <section aria-labelledby="h-factors">
+          <h2 id="h-factors">What determines actual support at runtime</h2>
+          <ul>
+            <li>
+              <strong>Secure context (HTTPS):</strong> Media capture, WebCodecs, OPFS, and Service
+              Worker offline support require HTTPS (or <code>localhost</code> during development).
+            </li>
+            <li>
+              <strong>Permissions:</strong> Browsers gate camera, microphone, screen sharing, and
+              save-file dialogs per origin. Denied permissions never lock you out silently &mdash;
+              Framely displays direct recovery steps.
+            </li>
+            <li>
+              <strong>Export codecs &amp; hardware ceilings:</strong> Maximum supported resolution/FPS
+              (such as 4K60) depends on your GPU/CPU encoder. When WebCodecs cannot initialize for
+              MP4, Framely discloses what changes before switching to WebM fallback rather than
+              silently changing file format.
+            </li>
+            <li>
+              <strong>AI model weights:</strong> Whisper transcription, MediaPipe presenter cutout,
+              and Tesseract OCR load model assets once from public CDNs before running locally.
+            </li>
+          </ul>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>framely.works &middot; Free, open-source MIT software</span>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="/">Home</a>
+          <a href="/tools/">Tools</a>
+          <a href="/docs/">Docs</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/Rhythm-Sanghi/Framely" target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

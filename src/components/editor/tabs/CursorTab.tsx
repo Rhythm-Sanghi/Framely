@@ -19,7 +19,7 @@ import {
   type SyntheticCursorTheme,
   type TelemetryTrack,
 } from '../../../types/telemetry';
-import { Button, IconButton, InspectorSection } from '../../ui';
+import { Button, EmptyState, IconButton, InspectorSection } from '../../ui';
 import { AdvancedSection, SliderField, ToggleField } from '../InspectorControls';
 
 export function CursorTab() {
@@ -70,17 +70,40 @@ export function CursorTab() {
 
   const handleImportJson = async (file: File) => {
     try {
+      if (file.size > 25 * 1024 * 1024) {
+        addToast('Telemetry JSON file exceeds 25 MB limit.', 'error');
+        return;
+      }
       const text = await file.text();
-      const parsed = JSON.parse(text) as TelemetryTrack;
-      if (!Array.isArray(parsed.cursorEvents)) {
+      const parsed = JSON.parse(text, (k, v) =>
+        k === '__proto__' || k === 'constructor' || k === 'prototype' ? undefined : v
+      ) as TelemetryTrack;
+      if (!parsed || !Array.isArray(parsed.cursorEvents)) {
         throw new Error('Invalid telemetry JSON');
       }
+      const safeCursorEvents = parsed.cursorEvents
+        .filter(
+          (ev) =>
+            ev &&
+            typeof ev.t === 'number' &&
+            Number.isFinite(ev.t) &&
+            typeof ev.x === 'number' &&
+            Number.isFinite(ev.x) &&
+            typeof ev.y === 'number' &&
+            Number.isFinite(ev.y)
+        )
+        .slice(0, 120_000);
+      const safeKeyEvents = Array.isArray(parsed.keyEvents)
+        ? parsed.keyEvents
+            .filter((k) => k && typeof k.t === 'number' && Number.isFinite(k.t) && Array.isArray(k.keys))
+            .slice(0, 20_000)
+        : [];
       setTelemetry({
         source: 'imported',
-        cursorEvents: parsed.cursorEvents,
-        keyEvents: Array.isArray(parsed.keyEvents) ? parsed.keyEvents : [],
+        cursorEvents: safeCursorEvents,
+        keyEvents: safeKeyEvents,
       });
-      addToast(`Imported ${parsed.cursorEvents.length} cursor events`, 'success');
+      addToast(`Imported ${safeCursorEvents.length} cursor events`, 'success');
     } catch {
       addToast('Could not parse .telemetry.json file', 'error');
     }
@@ -89,6 +112,18 @@ export function CursorTab() {
   const cal = cursorConfig.calibration ?? DEFAULT_CURSOR_CALIBRATION;
   const isCalTuned =
     cal.offsetX !== 0 || cal.offsetY !== 0 || cal.scaleX !== 1 || cal.scaleY !== 1;
+
+  if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -192,7 +227,19 @@ export function CursorTab() {
                   ] as [SyntheticCursorTheme, string][]
                 ).map(([theme, label]) => {
                   const active = cursorConfig.theme === theme;
-                  return (
+                  if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
+
+  return (
                     <button
                       key={theme}
                       type="button"
@@ -265,7 +312,19 @@ export function CursorTab() {
                     ] as const
                   ).map(([styleId, label]) => {
                     const active = (cursorConfig.clickSoundStyle ?? 'macos-trackpad') === styleId;
-                    return (
+                    if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
+
+  return (
                       <button
                         key={styleId}
                         type="button"
@@ -369,7 +428,19 @@ export function CursorTab() {
           <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Keystroke HUD position">
             {(['bottom-left', 'bottom-center', 'bottom-right'] as const).map((pos) => {
               const active = keyHudConfig.position === pos;
-              return (
+              if (project.media.captureSource === 'camera') {
+    return (
+      <div className="p-4" data-testid="cursor-camera-only-notice">
+        <EmptyState
+          icon={<MousePointer2 className="w-4 h-4" strokeWidth={1.75} />}
+          title="Cursor Tracking Unavailable for Camera Recordings"
+          description="Camera-only recordings do not capture a desktop cursor or click telemetry. Trim, zoom keyframes, captions, overlays, and audio tools remain available."
+        />
+      </div>
+    );
+  }
+
+  return (
                 <button
                   key={pos}
                   type="button"

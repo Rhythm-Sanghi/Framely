@@ -76,6 +76,24 @@ export function buildShareablePresetUrl(project: Project, customName?: string): 
   return `${window.location.origin}${window.location.pathname}${hash}`;
 }
 
+const VALID_ASPECT_RATIOS = new Set(['16:9', '9:16', '1:1', '4:3', '4:5', 'auto']);
+const VALID_BG_TYPES = new Set(['gradient', 'solid', 'mesh', 'image']);
+const VALID_DEVICE_FRAMES = new Set(['none', 'macos-dark', 'macos-light', 'browser-minimal', 'iphone-16-pro', 'macbook-pro', 'glass-bezel']);
+const VALID_WEBCAM_CORNERS = new Set(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+const VALID_WEBCAM_SHAPES = new Set(['circle', 'rounded', 'square']);
+const VALID_WEBCAM_BG_MODES = new Set(['original', 'blur', 'cutout', 'color']);
+const SAFE_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([\d.,\s%]+\)|transparent)$/;
+
+function cleanColor(v: unknown, fallback?: string): string | undefined {
+  if (typeof v !== 'string') return fallback;
+  const t = v.trim().slice(0, 40);
+  return SAFE_COLOR_RE.test(t) ? t : fallback;
+}
+
+function clampFinite(v: unknown, min: number, max: number): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : undefined;
+}
+
 export function decodePresetFromHash(hash: string): SharedPresetPayload | null {
   try {
     if (!hash || !hash.startsWith(HASH_PREFIX) || hash.length > MAX_HASH_LENGTH) {
@@ -99,30 +117,108 @@ export function decodePresetFromHash(hash: string): SharedPresetPayload | null {
     }
 
     const cs = parsed.canvasStyle;
+    const rawBgType = cs.backgroundType === 'image' ? 'gradient' : cs.backgroundType;
     const sanitizedCanvas: Partial<CanvasStyle> = {
-      ...cs,
-      paddingPercent:
-        typeof cs.paddingPercent === 'number' && Number.isFinite(cs.paddingPercent)
-          ? Math.max(0, Math.min(30, cs.paddingPercent))
-          : undefined,
-      borderRadius:
-        typeof cs.borderRadius === 'number' && Number.isFinite(cs.borderRadius)
-          ? Math.max(0, Math.min(48, cs.borderRadius))
-          : undefined,
-      shadowIntensity:
-        typeof cs.shadowIntensity === 'number' && Number.isFinite(cs.shadowIntensity)
-          ? Math.max(0, Math.min(1, cs.shadowIntensity))
-          : undefined,
+      ...(VALID_ASPECT_RATIOS.has(String(cs.aspectRatio)) ? { aspectRatio: cs.aspectRatio } : {}),
+      ...(VALID_BG_TYPES.has(String(rawBgType)) ? { backgroundType: rawBgType } : {}),
+      ...(typeof cs.gradientId === 'string' && /^[a-z0-9-]{2,40}$/i.test(cs.gradientId)
+        ? { gradientId: cs.gradientId }
+        : {}),
+      ...(cleanColor(cs.solidColor) ? { solidColor: cleanColor(cs.solidColor) } : {}),
+      ...(clampFinite(cs.paddingPercent, 0, 30) !== undefined
+        ? { paddingPercent: clampFinite(cs.paddingPercent, 0, 30) }
+        : {}),
+      ...(clampFinite(cs.borderRadius, 0, 48) !== undefined
+        ? { borderRadius: clampFinite(cs.borderRadius, 0, 48) }
+        : {}),
+      ...(clampFinite(cs.shadowIntensity, 0, 1) !== undefined
+        ? { shadowIntensity: clampFinite(cs.shadowIntensity, 0, 1) }
+        : {}),
+      ...(typeof cs.insetBorder === 'boolean' ? { insetBorder: cs.insetBorder } : {}),
+      ...(VALID_DEVICE_FRAMES.has(String(cs.deviceFrame)) ? { deviceFrame: cs.deviceFrame } : {}),
+      ...(typeof cs.macWindowChrome === 'boolean' ? { macWindowChrome: cs.macWindowChrome } : {}),
+      ...(clampFinite(cs.tiltIntensity, 0, 1) !== undefined
+        ? { tiltIntensity: clampFinite(cs.tiltIntensity, 0, 1) }
+        : {}),
+      ...(typeof cs.noiseEnabled === 'boolean' ? { noiseEnabled: cs.noiseEnabled } : {}),
+      ...(typeof cs.animatedBackground === 'boolean'
+        ? { animatedBackground: cs.animatedBackground }
+        : {}),
     };
+
+    const wc = parsed.webcamConfig && typeof parsed.webcamConfig === 'object' ? parsed.webcamConfig : {};
+    const sanitizedWebcam: Partial<WebcamConfig> = {
+      ...(VALID_WEBCAM_CORNERS.has(String(wc.corner)) ? { corner: wc.corner } : {}),
+      ...(VALID_WEBCAM_SHAPES.has(String(wc.shape)) ? { shape: wc.shape } : {}),
+      ...(clampFinite(wc.sizePercent, 10, 42) !== undefined
+        ? { sizePercent: clampFinite(wc.sizePercent, 10, 42) }
+        : {}),
+      ...(clampFinite(wc.borderWidth, 0, 8) !== undefined
+        ? { borderWidth: clampFinite(wc.borderWidth, 0, 8) }
+        : {}),
+      ...(cleanColor(wc.borderColor) ? { borderColor: cleanColor(wc.borderColor) } : {}),
+      ...(VALID_WEBCAM_BG_MODES.has(String(wc.bgMode)) ? { bgMode: wc.bgMode } : {}),
+    };
+
+    const cc = parsed.captionConfig && typeof parsed.captionConfig === 'object' ? parsed.captionConfig : {};
+    const sanitizedCaption: Partial<CaptionConfig> = {
+      ...(typeof cc.enabled === 'boolean' ? { enabled: cc.enabled } : {}),
+      ...(clampFinite(cc.fontSize, 16, 64) !== undefined
+        ? { fontSize: clampFinite(cc.fontSize, 16, 64) }
+        : {}),
+      ...(clampFinite(cc.verticalPosition, 10, 90) !== undefined
+        ? { verticalPosition: clampFinite(cc.verticalPosition, 10, 90) }
+        : {}),
+      ...(clampFinite(cc.maxWordsPerLine, 2, 8) !== undefined
+        ? { maxWordsPerLine: clampFinite(cc.maxWordsPerLine, 2, 8) }
+        : {}),
+      ...(cleanColor(cc.textColor) ? { textColor: cleanColor(cc.textColor) } : {}),
+      ...(cleanColor(cc.highlightColor) ? { highlightColor: cleanColor(cc.highlightColor) } : {}),
+      ...(typeof cc.preset === 'string' && /^[a-z0-9-]{2,32}$/i.test(cc.preset)
+        ? { preset: cc.preset as CaptionConfig['preset'] }
+        : {}),
+      ...(typeof cc.fontFamily === 'string' && /^[a-z0-9-]{2,32}$/i.test(cc.fontFamily)
+        ? { fontFamily: cc.fontFamily as CaptionConfig['fontFamily'] }
+        : {}),
+    };
+
+    const cur = parsed.cursorConfig && typeof parsed.cursorConfig === 'object' ? parsed.cursorConfig : {};
+    const sanitizedCursor: Partial<CursorConfig> = {
+      ...(typeof cur.enabled === 'boolean' ? { enabled: cur.enabled } : {}),
+      ...(typeof cur.theme === 'string' && /^[a-z0-9-]{2,32}$/i.test(cur.theme)
+        ? { theme: cur.theme as CursorConfig['theme'] }
+        : {}),
+      ...(clampFinite(cur.scale, 0.5, 3.0) !== undefined
+        ? { scale: clampFinite(cur.scale, 0.5, 3.0) }
+        : {}),
+      ...(clampFinite(cur.smoothing, 0, 1) !== undefined
+        ? { smoothing: clampFinite(cur.smoothing, 0, 1) }
+        : {}),
+      ...(typeof cur.hideWhenIdle === 'boolean' ? { hideWhenIdle: cur.hideWhenIdle } : {}),
+      ...(typeof cur.clickRipples === 'boolean' ? { clickRipples: cur.clickRipples } : {}),
+      ...(cleanColor(cur.rippleColor) ? { rippleColor: cleanColor(cur.rippleColor) } : {}),
+    };
+
+    const rb = parsed.retentionBar && typeof parsed.retentionBar === 'object' ? parsed.retentionBar : undefined;
+    const sanitizedRetention: Partial<RetentionBarConfig> | undefined = rb
+      ? {
+          ...(typeof rb.enabled === 'boolean' ? { enabled: rb.enabled } : {}),
+          ...(rb.position === 'top' || rb.position === 'bottom' ? { position: rb.position } : {}),
+          ...(clampFinite(rb.heightPx, 2, 16) !== undefined
+            ? { heightPx: clampFinite(rb.heightPx, 2, 16) }
+            : {}),
+          ...(cleanColor(rb.color) ? { color: cleanColor(rb.color) } : {}),
+        }
+      : undefined;
 
     return {
       v: 1,
       name: parsed.name.slice(0, 64) || 'Shared Framely Look',
       canvasStyle: sanitizedCanvas,
-      webcamConfig: parsed.webcamConfig ?? {},
-      captionConfig: parsed.captionConfig ?? {},
-      cursorConfig: parsed.cursorConfig ?? {},
-      retentionBar: parsed.retentionBar,
+      webcamConfig: sanitizedWebcam,
+      captionConfig: sanitizedCaption,
+      cursorConfig: sanitizedCursor,
+      retentionBar: sanitizedRetention,
     };
   } catch {
     return null;

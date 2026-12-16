@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export interface DialogProps {
@@ -335,10 +336,14 @@ export function DropdownMenu({
   placement?: 'auto' | 'above';
 }) {
   const [open, setOpen] = useState(false);
-  const [alignLeft, setAlignLeft] = useState(false);
-  const [openAbove, setOpenAbove] = useState(false);
-  const [maxHeight, setMaxHeight] = useState<number>();
+  const [coords, setCoords] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    maxHeight: number;
+  }>({ left: 8, maxHeight: 360 });
   const rootRef = useRef<HTMLDivElement>(null);
+  const portalRef = useRef<HTMLDivElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   const closeAndRestoreFocus = () => {
@@ -354,26 +359,55 @@ export function DropdownMenu({
 
   useLayoutEffect(() => {
     if (!open || !rootRef.current) return;
-    const position = () => {
+    const updatePosition = () => {
       if (!rootRef.current) return;
       const rect = rootRef.current.getBoundingClientRect();
-      setAlignLeft(rect.right < 220 && window.innerWidth - rect.left > rect.right);
-      setOpenAbove(placement === 'above' || (window.innerHeight - rect.bottom < 220 && rect.top > 220));
-      if (placement === 'above') {
-        setMaxHeight(Math.min(Math.floor(window.innerHeight * 0.65), Math.max(0, rect.top - 12)));
-      }
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 8;
+      const measuredW = portalRef.current?.offsetWidth;
+      const estW = measuredW && measuredW > 0 ? measuredW : label ? Math.min(320, vw - margin * 2) : 210;
+
+      const spaceBelow = Math.max(0, vh - rect.bottom - 12);
+      const spaceAbove = Math.max(0, rect.top - 12);
+      const shouldOpenAbove =
+        placement === 'above'
+          ? spaceAbove >= 140 || spaceAbove > spaceBelow
+          : spaceBelow < 220 && spaceAbove > spaceBelow;
+
+      const maxHeight = Math.max(
+        120,
+        Math.min(Math.floor(vh * 0.72), shouldOpenAbove ? spaceAbove : spaceBelow)
+      );
+
+      // Prefer right-aligned to trigger when trigger sits on the right half, then clamp inside viewport
+      const preferLeftAlign = rect.right < 240 && vw - rect.left > rect.right;
+      const desiredLeft = preferLeftAlign ? rect.left : rect.right - estW;
+      const left = Math.max(margin, Math.min(desiredLeft, Math.max(margin, vw - estW - margin)));
+
+      setCoords(
+        shouldOpenAbove
+          ? { bottom: Math.max(margin, vh - rect.top + 6), left, maxHeight }
+          : { top: Math.min(vh - margin - 40, rect.bottom + 6), left, maxHeight }
+      );
     };
-    position();
-    if (placement === 'above') {
-      window.addEventListener('resize', position);
-      return () => window.removeEventListener('resize', position);
-    }
-  }, [open, placement]);
+
+    updatePosition();
+    const rafId = requestAnimationFrame(updatePosition);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, placement, label, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (rootRef.current?.contains(e.target as Node)) return;
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || portalRef.current?.contains(target)) return;
       setOpen(false);
       requestAnimationFrame(() => {
         if (document.activeElement === document.body) {
@@ -395,6 +429,26 @@ export function DropdownMenu({
     };
   }, [open]);
 
+  const menuElement = open ? (
+    <div
+      ref={portalRef}
+      style={{
+        position: 'fixed',
+        top: coords.top,
+        bottom: coords.bottom,
+        left: coords.left,
+        zIndex: 60,
+      }}
+    >
+      <MenuSurface
+        items={items}
+        onClose={closeAndRestoreFocus}
+        label={label}
+        maxHeight={coords.maxHeight}
+      />
+    </div>
+  ) : null;
+
   return (
     <div ref={rootRef} className="relative inline-block">
       {trigger({
@@ -409,15 +463,9 @@ export function DropdownMenu({
           setOpen((v) => !v);
         },
       })}
-      {open && (
-        <div
-          className={`absolute z-40 ${alignLeft ? 'left-0' : 'right-0'} ${
-            openAbove ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-          }`}
-        >
-          <MenuSurface items={items} onClose={closeAndRestoreFocus} label={label} maxHeight={maxHeight} />
-        </div>
-      )}
+      {menuElement && typeof document !== 'undefined'
+        ? createPortal(menuElement, document.body)
+        : menuElement}
     </div>
   );
 }

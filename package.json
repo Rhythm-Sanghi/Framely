@@ -1,6 +1,6 @@
 {
   "name": "framely",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Framely — Open-source 100% client-side screen recorder and polished demo video studio",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "prebuild": "node scripts/zip-extension.mjs && node scripts/generate-brand-assets.mjs",
     "build": "tsc -b && vite build",
     "lint": "node scripts/lint-check.mjs",
-    "test:unit": "node --import ./scripts/ts-loader.mjs --test tests/unit/pureLogic.test.ts tests/unit/creativeComposition.test.ts",
+    "test:unit": "node --import ./scripts/ts-loader.mjs --test tests/unit/pureLogic.test.ts tests/unit/creativeComposition.test.ts tests/unit/exportReliability.test.ts tests/unit/recordingCapabilities.test.ts tests/unit/phase6Features.test.ts tests/unit/phase7Security.test.ts tests/unit/phase8Integrity.test.ts",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test:e2e": "playwright test --project=chromium"

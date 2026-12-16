@@ -16,19 +16,148 @@ import {
   DEFAULT_CANVAS_STYLE,
   DEFAULT_WEBCAM_CONFIG,
   ensureProjectDefaults,
+  type ChapterMarker,
   type Project,
 } from '../../types/project';
-import type { TelemetryTrack } from '../../types/telemetry';
+import { DEFAULT_CURSOR_CONFIG, type TelemetryTrack } from '../../types/telemetry';
 import { fixWebmDuration, probeVideoMetadata } from './webmDurationFix';
 
+export type RecordingQualityPreset = '720p30' | '1080p30' | '1080p60';
+
 export interface CaptureConfig {
+  mode?: 'screen' | 'camera';
   captureWebcam: boolean;
   webcamDeviceId?: string;
+  facingMode?: 'user' | 'environment';
+  qualityPreset?: RecordingQualityPreset;
   captureMic: boolean;
   micDeviceId?: string;
   captureSystemAudio: boolean;
   echoCancellation: boolean;
   noiseSuppression: boolean;
+}
+
+export interface NegotiatedCaptureInfo {
+  width?: number;
+  height?: number;
+  frameRate?: number;
+  facingMode?: string;
+}
+
+export interface RecordingDiagnosticsSnapshot {
+  mode: 'screen' | 'camera';
+  requestedPreset: RecordingQualityPreset;
+  negotiatedWidth?: number;
+  negotiatedHeight?: number;
+  negotiatedFps?: number;
+  durationMs: number;
+  chunkCount: number;
+  interrupted: boolean;
+  recordedAt: number;
+}
+
+const SESSION_DIAG_KEY = 'framely_last_recording_diag_v1';
+
+export function recordLastSessionDiagnostics(snap: RecordingDiagnosticsSnapshot): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(SESSION_DIAG_KEY, JSON.stringify(snap));
+    }
+  } catch {
+    // Ignore restricted sessionStorage environments
+  }
+}
+
+export function getLastSessionDiagnostics(): RecordingDiagnosticsSnapshot | null {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = sessionStorage.getItem(SESSION_DIAG_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as RecordingDiagnosticsSnapshot;
+      if (parsed && typeof parsed.durationMs === 'number' && typeof parsed.mode === 'string') {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed snapshot
+  }
+  return null;
+}
+
+const SESSION_MODE_PREFIX = 'framely_rec_mode_';
+const SESSION_BOOKMARK_PREFIX = 'framely_rec_bm_';
+
+function persistSessionMode(sessionId: string, mode: 'screen' | 'camera'): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SESSION_MODE_PREFIX}${sessionId}`, mode);
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
+function readAndClearSessionMode(sessionId: string): 'screen' | 'camera' {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const val = localStorage.getItem(`${SESSION_MODE_PREFIX}${sessionId}`);
+      localStorage.removeItem(`${SESSION_MODE_PREFIX}${sessionId}`);
+      if (val === 'camera') return 'camera';
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+  return 'screen';
+}
+
+function clearSessionModeTag(sessionId: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${SESSION_MODE_PREFIX}${sessionId}`);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function persistSessionBookmarks(sessionId: string, bookmarks: ChapterMarker[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`, JSON.stringify(bookmarks));
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
+function readAndClearSessionBookmarks(sessionId: string): ChapterMarker[] {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
+      localStorage.removeItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (b): b is ChapterMarker =>
+            b && typeof b.id === 'string' && typeof b.timeMs === 'number' && typeof b.title === 'string'
+        );
+      }
+    }
+  } catch {
+    // Ignore malformed bookmarks
+  }
+  return [];
+}
+
+function clearSessionBookmarksTag(sessionId: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
+    }
+  } catch {
+    // Ignore
+  }
 }
 
 export interface MediaDeviceOption {
@@ -66,8 +195,32 @@ function recordingMimeTypes(hasAudio: boolean): string[] {
         'video/webm;codecs=vp8,opus',
         'video/webm;codecs=h264,opus',
         'video/webm',
+        'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4',
       ]
-    : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    : [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+      ];
+}
+
+export function pickSupportedAudioMimeType(): string {
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4;codecs=mp4a.40.2',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return 'audio/webm';
 }
 
 export function pickSupportedMimeType(hasAudio: boolean): string {
@@ -94,7 +247,7 @@ function startChunkRecorder(
       recorder.ondataavailable = ({ data }) => {
         if (data.size > 0) onChunk(data);
       };
-      recorder.start(1000);
+      recorder.start(500);
       return { recorder, mimeType: recorder.mimeType || mimeType };
     } catch (error) {
       startError = error;
@@ -105,6 +258,7 @@ function startChunkRecorder(
 
 export class StudioRecorderSession {
   readonly sessionId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  private mode: 'screen' | 'camera' = 'screen';
   private screenStream: MediaStream | null = null;
   private webcamStream: MediaStream | null = null;
   private micStream: MediaStream | null = null;
@@ -125,10 +279,17 @@ export class StudioRecorderSession {
   private startTimestamp = 0;
   private accumulatedMs = 0;
   private isPaused = false;
+  private didPause = false;
   private isStopping = false;
+  private requestedPreset: RecordingQualityPreset = '1080p30';
+  private bookmarks: ChapterMarker[] = [];
   private onEndedExternally?: () => void;
   private onTrackLost?: (kind: 'webcam' | 'mic') => void;
   private onChunkError?: (err: Error) => void;
+
+  getMode(): 'screen' | 'camera' {
+    return this.mode;
+  }
 
   getScreenStream(): MediaStream | null {
     return this.screenStream;
@@ -138,10 +299,43 @@ export class StudioRecorderSession {
     return this.webcamStream;
   }
 
+  getNegotiatedCaptureInfo(): NegotiatedCaptureInfo {
+    const track = this.screenStream?.getVideoTracks()[0];
+    if (!track || typeof track.getSettings !== 'function') return {};
+    const s = track.getSettings();
+    return {
+      width: s.width,
+      height: s.height,
+      frameRate: s.frameRate ? Math.round(s.frameRate) : undefined,
+      facingMode: (s as MediaTrackSettings & { facingMode?: string }).facingMode,
+    };
+  }
+
+  canPauseResume(): boolean {
+    return Boolean(this.screenRecorder && typeof this.screenRecorder.pause === 'function');
+  }
+
   getElapsedMs(): number {
     if (this.startTimestamp === 0) return this.accumulatedMs;
     if (this.isPaused) return this.accumulatedMs;
     return this.accumulatedMs + (performance.now() - this.startTimestamp);
+  }
+
+  addBookmark(title?: string): ChapterMarker {
+    const timeMs = Math.max(0, Math.round(this.getElapsedMs()));
+    const idx = this.bookmarks.length + 1;
+    const marker: ChapterMarker = {
+      id: `ch_${Date.now().toString(36)}_${idx}`,
+      timeMs,
+      title: title?.trim() || `Bookmark ${idx}`,
+    };
+    this.bookmarks = [...this.bookmarks, marker].sort((a, b) => a.timeMs - b.timeMs);
+    persistSessionBookmarks(this.sessionId, this.bookmarks);
+    return marker;
+  }
+
+  getBookmarkCount(): number {
+    return this.bookmarks.length;
   }
 
   async prepareStreams(
@@ -152,6 +346,9 @@ export class StudioRecorderSession {
       onChunkError?: (err: Error) => void;
     }
   ): Promise<{ webcamError?: string; micError?: string }> {
+    this.mode = config.mode ?? 'screen';
+    this.requestedPreset = config.qualityPreset ?? '1080p30';
+    this.bookmarks = [];
     this.onEndedExternally = callbacks?.onExternalStop;
     this.onTrackLost = callbacks?.onTrackLost;
     this.onChunkError = callbacks?.onChunkError;
@@ -159,53 +356,98 @@ export class StudioRecorderSession {
 
     let webcamError: string | undefined;
     let micError: string | undefined;
+    const preset = config.qualityPreset ?? '1080p30';
+    const targetFps = preset === '1080p60' ? 60 : 30;
+    const targetW = preset === '720p30' ? 1280 : 1920;
+    const targetH = preset === '720p30' ? 720 : 1080;
 
     try {
-      this.screenStream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: 60, max: 60 },
-          width: { ideal: 2560 },
-          height: { ideal: 1440 },
-        },
-        audio: config.captureSystemAudio
+      if (this.mode === 'camera') {
+        const videoConstraints: MediaTrackConstraints = config.webcamDeviceId
           ? {
-              echoCancellation: false,
-              noiseSuppression: false,
-              autoGainControl: false,
+              deviceId: { exact: config.webcamDeviceId },
+              width: { ideal: targetW },
+              height: { ideal: targetH },
+              frameRate: { ideal: targetFps },
             }
-          : false,
-      });
+          : {
+              facingMode: config.facingMode ? { ideal: config.facingMode } : 'user',
+              width: { ideal: targetW },
+              height: { ideal: targetH },
+              frameRate: { ideal: targetFps },
+            };
 
-      const screenVideoTrack = this.screenStream.getVideoTracks()[0];
-      if (screenVideoTrack) {
-        screenVideoTrack.addEventListener('ended', () => {
+        try {
+          this.screenStream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
+            audio: false,
+          });
+        } catch (firstErr) {
+          // If an explicit deviceId constraint over-constrained mobile hardware, retry generic facingMode
+          if (config.webcamDeviceId) {
+            this.screenStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: config.facingMode ?? 'user' },
+              audio: false,
+            });
+          } else {
+            throw firstErr;
+          }
+        }
+
+        const primaryCamTrack = this.screenStream.getVideoTracks()[0];
+        primaryCamTrack?.addEventListener('ended', () => {
           if (!this.isStopping) {
             this.onEndedExternally?.();
           }
         });
-      }
+      } else {
+        this.screenStream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: targetFps, max: 60 },
+            width: { ideal: targetW },
+            height: { ideal: targetH },
+          },
+          audio: config.captureSystemAudio
+            ? {
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+              }
+            : false,
+        });
 
-      if (config.captureWebcam) {
-        try {
-          this.webcamStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              deviceId: config.webcamDeviceId ? { exact: config.webcamDeviceId } : undefined,
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 30 },
-            },
-            audio: false,
-          });
-          const camTrack = this.webcamStream.getVideoTracks()[0];
-          camTrack?.addEventListener('ended', () => {
+        const screenVideoTrack = this.screenStream.getVideoTracks()[0];
+        if (screenVideoTrack) {
+          screenVideoTrack.addEventListener('ended', () => {
             if (!this.isStopping) {
-              this.onTrackLost?.('webcam');
+              this.onEndedExternally?.();
             }
           });
-        } catch (err) {
-          this.webcamStream = null;
-          webcamError =
-            err instanceof Error ? err.message : 'Camera access was denied or unavailable.';
+        }
+
+        if (config.captureWebcam) {
+          try {
+            this.webcamStream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                deviceId: config.webcamDeviceId ? { exact: config.webcamDeviceId } : undefined,
+                facingMode: !config.webcamDeviceId && config.facingMode ? config.facingMode : undefined,
+                width: { ideal: 1280 },
+                height: { ideal: 720 },
+                frameRate: { ideal: 30 },
+              },
+              audio: false,
+            });
+            const camTrack = this.webcamStream.getVideoTracks()[0];
+            camTrack?.addEventListener('ended', () => {
+              if (!this.isStopping) {
+                this.onTrackLost?.('webcam');
+              }
+            });
+          } catch (err) {
+            this.webcamStream = null;
+            webcamError =
+              err instanceof Error ? err.message : 'Camera access was denied or unavailable.';
+          }
         }
       }
 
@@ -306,6 +548,8 @@ export class StudioRecorderSession {
     if (!this.sessionLock) {
       this.sessionLock = acquireRecordingSessionLock(this.sessionId);
     }
+    persistSessionMode(this.sessionId, this.mode);
+    this.didPause = false;
 
     const hasAudio = this.mixedStream.getAudioTracks().length > 0;
     this.screenChunkIdx = 0;
@@ -350,6 +594,7 @@ export class StudioRecorderSession {
     if (this.isPaused || !this.screenRecorder) return;
     this.accumulatedMs += performance.now() - this.startTimestamp;
     this.isPaused = true;
+    this.didPause = true;
     if (this.screenRecorder.state === 'recording') this.screenRecorder.pause();
     if (this.webcamRecorder?.state === 'recording') this.webcamRecorder.pause();
   }
@@ -368,6 +613,14 @@ export class StudioRecorderSession {
 
   async preserveForRecovery(): Promise<void> {
     if (this.isStopping) return;
+    recordLastSessionDiagnostics({
+      mode: this.mode,
+      requestedPreset: this.requestedPreset,
+      durationMs: Math.round(this.getElapsedMs()),
+      chunkCount: this.screenChunkIdx,
+      interrupted: true,
+      recordedAt: Date.now(),
+    });
     await this.stopWithoutProject(false);
   }
 
@@ -378,7 +631,11 @@ export class StudioRecorderSession {
     this.pendingChunkWrites.clear();
     this.releaseStreams();
     try {
-      if (discardChunks) await clearSessionChunks(this.sessionId, { force: true });
+      if (discardChunks) {
+        await clearSessionChunks(this.sessionId, { force: true });
+        clearSessionModeTag(this.sessionId);
+        clearSessionBookmarksTag(this.sessionId);
+      }
     } finally {
       this.sessionLock?.release();
       this.sessionLock = null;
@@ -421,6 +678,11 @@ export class StudioRecorderSession {
     }
 
     const hadMixedAudio = (this.mixedStream?.getAudioTracks().length ?? 0) > 0;
+    const negotiatedSnapshot = this.getNegotiatedCaptureInfo();
+    const persistedBookmarks = readAndClearSessionBookmarks(this.sessionId);
+    const mergedBookmarks = [...persistedBookmarks, ...this.bookmarks].filter(
+      (b, idx, arr) => arr.findIndex((x) => x.id === b.id) === idx
+    );
     let screenBlobId: string | undefined;
     let webcamBlobId: string | undefined;
 
@@ -436,39 +698,64 @@ export class StudioRecorderSession {
 
       const assembledScreen = await assembleSessionChunks(this.sessionId, 'screen', this.screenMime);
       if (!assembledScreen) {
-        throw new Error('No screen recording data was captured.');
+        throw new Error(
+          this.mode === 'camera'
+            ? 'No camera recording data was captured.'
+            : 'No screen recording data was captured.'
+        );
       }
 
-      // Probe true decoded WebM duration first before patching EBML Segment Info once
+      // Probe true decoded duration first before patching EBML Segment Info once.
+      // Exclude countdown / pause drift when WebM container PTS inflates beyond active elapsed time.
       const rawMeta = await probeVideoMetadata(assembledScreen.blob);
-      const durationMs = rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
+      const hasContainerInflation = this.didPause || rawMeta.durationMs > finalElapsedMs + 1000;
+      const durationMs =
+        !hasContainerInflation && rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
       const { blob: fixedScreenBlob } = await fixWebmDuration(assembledScreen.blob, durationMs);
 
-      screenBlobId = `media_screen_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      recordLastSessionDiagnostics({
+        mode: this.mode,
+        requestedPreset: this.requestedPreset,
+        negotiatedWidth: negotiatedSnapshot.width ?? rawMeta.width,
+        negotiatedHeight: negotiatedSnapshot.height ?? rawMeta.height,
+        negotiatedFps: negotiatedSnapshot.frameRate,
+        durationMs,
+        chunkCount: this.screenChunkIdx,
+        interrupted: false,
+        recordedAt: Date.now(),
+      });
+
+      const idPrefix = this.mode === 'camera' ? 'media_cam_primary' : 'media_screen';
+      screenBlobId = `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await saveMediaBlob(screenBlobId, fixedScreenBlob, assembledScreen.mimeType);
 
-      const assembledWebcam = await assembleSessionChunks(this.sessionId, 'webcam', this.webcamMime);
-      if (assembledWebcam) {
-        const camMeta = await probeVideoMetadata(assembledWebcam.blob).catch(() => ({
-          durationMs: 0,
-        }));
-        const camDurationMs = camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
-        const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, camDurationMs);
-        webcamBlobId = `media_cam_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        await saveMediaBlob(webcamBlobId, fixedCamBlob, assembledWebcam.mimeType);
+      if (this.mode === 'screen') {
+        const assembledWebcam = await assembleSessionChunks(this.sessionId, 'webcam', this.webcamMime);
+        if (assembledWebcam) {
+          const camMeta = await probeVideoMetadata(assembledWebcam.blob).catch(() => ({
+            durationMs: 0,
+          }));
+          const camDurationMs = camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
+          const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, camDurationMs);
+          webcamBlobId = `media_cam_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          await saveMediaBlob(webcamBlobId, fixedCamBlob, assembledWebcam.mimeType);
+        }
       }
 
+      const isCameraOnly = this.mode === 'camera';
+      const isPortraitPrimary = rawMeta.height > rawMeta.width;
       const now = Date.now();
       const rawProject: Project = {
         id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
         title:
           customTitle ||
-          `Demo Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          `${isCameraOnly ? 'Camera Recording' : 'Demo Recording'} ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
         createdAt: now,
         updatedAt: now,
         media: {
           screenBlobId,
           webcamBlobId,
+          captureSource: isCameraOnly ? 'camera' : 'screen',
           width: rawMeta.width,
           height: rawMeta.height,
           durationMs,
@@ -484,14 +771,21 @@ export class StudioRecorderSession {
           },
         ],
         zoomSegments: [],
-        canvasStyle: { ...DEFAULT_CANVAS_STYLE },
+        canvasStyle: {
+          ...DEFAULT_CANVAS_STYLE,
+          aspectRatio: isPortraitPrimary ? 'auto' : DEFAULT_CANVAS_STYLE.aspectRatio,
+        },
         webcamConfig: {
           ...DEFAULT_WEBCAM_CONFIG,
-          enabled: Boolean(webcamBlobId),
+          enabled: !isCameraOnly && Boolean(webcamBlobId),
         },
         audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+        chapters: mergedBookmarks
+          .filter((b) => b.timeMs <= durationMs)
+          .sort((a, b) => a.timeMs - b.timeMs),
+        cursorConfig: isCameraOnly ? { ...DEFAULT_CURSOR_CONFIG, enabled: false } : undefined,
         telemetry:
-          telemetry && (telemetry.cursorEvents.length > 0 || telemetry.keyEvents.length > 0)
+          !isCameraOnly && telemetry && (telemetry.cursorEvents.length > 0 || telemetry.keyEvents.length > 0)
             ? telemetry
             : undefined,
       };
@@ -499,6 +793,7 @@ export class StudioRecorderSession {
       const project = ensureProjectDefaults(rawProject);
       await saveProject(project);
       await clearSessionChunks(this.sessionId, { force: true });
+      clearSessionModeTag(this.sessionId);
       return project;
     } catch (err) {
       if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
@@ -572,15 +867,20 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
       await saveMediaBlob(webcamBlobId, fixedCam, assembledWebcam.mimeType);
     }
 
+    const recoveredMode = readAndClearSessionMode(sessionId);
+    const recoveredBookmarks = readAndClearSessionBookmarks(sessionId);
+    const isCameraOnly = recoveredMode === 'camera';
+    const isPortraitRecovered = (finalMeta.height || 1080) > (finalMeta.width || 1920);
     const now = Date.now();
     const project = ensureProjectDefaults({
       id: `proj_rec_${now}_${Math.random().toString(36).slice(2, 7)}`,
-      title: `Recovered Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+      title: `Recovered ${isCameraOnly ? 'Camera ' : ''}Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
       createdAt: now,
       updatedAt: now,
       media: {
         screenBlobId,
-        webcamBlobId,
+        webcamBlobId: isCameraOnly ? undefined : webcamBlobId,
+        captureSource: isCameraOnly ? 'camera' : 'screen',
         width: finalMeta.width || 1920,
         height: finalMeta.height || 1080,
         durationMs,
@@ -596,12 +896,19 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
         },
       ],
       zoomSegments: [],
-      canvasStyle: { ...DEFAULT_CANVAS_STYLE },
+      canvasStyle: {
+        ...DEFAULT_CANVAS_STYLE,
+        aspectRatio: isPortraitRecovered ? 'auto' : DEFAULT_CANVAS_STYLE.aspectRatio,
+      },
       webcamConfig: {
         ...DEFAULT_WEBCAM_CONFIG,
-        enabled: Boolean(webcamBlobId),
+        enabled: !isCameraOnly && Boolean(webcamBlobId),
       },
       audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+      chapters: recoveredBookmarks
+        .filter((b) => b.timeMs <= durationMs)
+        .sort((a, b) => a.timeMs - b.timeMs),
+      cursorConfig: isCameraOnly ? { ...DEFAULT_CURSOR_CONFIG, enabled: false } : undefined,
     });
 
     await saveProject(project);
@@ -611,5 +918,127 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
     if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
     if (webcamBlobId) await deleteMediaBlob(webcamBlobId).catch(() => {});
     throw err;
+  }
+}
+
+/**
+ * Pure microphone-only audio session for narration & voiceover notes without generating dummy video.
+ */
+export class StudioAudioRecorderSession {
+  private stream: MediaStream | null = null;
+  private recorder: MediaRecorder | null = null;
+  private chunks: Blob[] = [];
+  private mimeType = 'audio/webm';
+  private startTimestamp = 0;
+  private accumulatedMs = 0;
+  private isPaused = false;
+  private onTrackLost?: () => void;
+
+  getElapsedMs(): number {
+    if (this.startTimestamp === 0) return this.accumulatedMs;
+    if (this.isPaused) return this.accumulatedMs;
+    return this.accumulatedMs + (performance.now() - this.startTimestamp);
+  }
+
+  async prepare(
+    opts: {
+      micDeviceId?: string;
+      echoCancellation: boolean;
+      noiseSuppression: boolean;
+    },
+    onTrackLost?: () => void
+  ): Promise<void> {
+    this.onTrackLost = onTrackLost;
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: opts.micDeviceId ? { exact: opts.micDeviceId } : undefined,
+        echoCancellation: opts.echoCancellation,
+        noiseSuppression: opts.noiseSuppression,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+    const track = this.stream.getAudioTracks()[0];
+    track?.addEventListener('ended', () => {
+      if (this.recorder?.state === 'recording' || this.recorder?.state === 'paused') {
+        this.onTrackLost?.();
+      }
+    });
+  }
+
+  start(): void {
+    if (!this.stream) throw new Error('Microphone stream is not prepared.');
+    const mimeType = pickSupportedAudioMimeType();
+    this.chunks = [];
+    this.recorder = new MediaRecorder(this.stream, {
+      mimeType: MediaRecorder.isTypeSupported(mimeType) ? mimeType : undefined,
+      audioBitsPerSecond: 128_000,
+    });
+    this.mimeType = this.recorder.mimeType || mimeType;
+    this.recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) this.chunks.push(e.data);
+    };
+    this.recorder.start(250);
+    this.accumulatedMs = 0;
+    this.startTimestamp = performance.now();
+    this.isPaused = false;
+  }
+
+  pause(): void {
+    if (this.isPaused || !this.recorder || this.recorder.state !== 'recording') return;
+    this.accumulatedMs += performance.now() - this.startTimestamp;
+    this.isPaused = true;
+    this.recorder.pause();
+  }
+
+  resume(): void {
+    if (!this.isPaused || !this.recorder || this.recorder.state !== 'paused') return;
+    this.startTimestamp = performance.now();
+    this.isPaused = false;
+    this.recorder.resume();
+  }
+
+  async stop(): Promise<{ blob: Blob; mimeType: string; durationMs: number }> {
+    const durationMs = Math.max(250, Math.round(this.getElapsedMs()));
+    const rec = this.recorder;
+    if (rec && rec.state !== 'inactive') {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(t);
+          resolve();
+        };
+        const t = setTimeout(done, 3000);
+        rec.addEventListener('stop', done, { once: true });
+        try {
+          rec.stop();
+        } catch {
+          done();
+        }
+      });
+    }
+    this.release();
+    const blob = new Blob(this.chunks, { type: this.mimeType });
+    if (blob.size === 0) {
+      throw new Error('No microphone audio data was recorded.');
+    }
+    return { blob, mimeType: this.mimeType, durationMs };
+  }
+
+  discard(): void {
+    try {
+      if (this.recorder && this.recorder.state !== 'inactive') {
+        this.recorder.stop();
+      }
+    } catch {
+      // Ignore
+    }
+    this.release();
+    this.chunks = [];
+  }
+
+  private release(): void {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.recorder = null;
   }
 }

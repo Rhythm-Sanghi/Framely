@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Search, X } from 'lucide-react';
 
 interface FieldFrameProps {
@@ -53,11 +53,13 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   { label, hint, error, id, className = '', ...rest },
   ref
 ) {
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
   return (
-    <FieldFrame label={label} hint={hint} error={error} htmlFor={id}>
+    <FieldFrame label={label} hint={hint} error={error} htmlFor={inputId}>
       <input
         ref={ref}
-        id={id}
+        id={inputId}
         aria-invalid={Boolean(error) || undefined}
         className={`${INPUT_BASE} ${borderForState(error)} ${className}`}
         {...rest}
@@ -77,12 +79,14 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
   { label, hint, error, unit, id, className = '', ...rest },
   ref
 ) {
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
   return (
-    <FieldFrame label={label} hint={hint} error={error} htmlFor={id}>
+    <FieldFrame label={label} hint={hint} error={error} htmlFor={inputId}>
       <div className="relative flex items-center">
         <input
           ref={ref}
-          id={id}
+          id={inputId}
           type="number"
           aria-invalid={Boolean(error) || undefined}
           className={`${INPUT_BASE} font-mono tabular-nums ${unit ? 'pr-8' : ''} ${borderForState(error)} ${className}`}
@@ -282,12 +286,14 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   { label, hint, error, id, className = '', children, ...rest },
   ref
 ) {
+  const generatedId = useId();
+  const selectId = id ?? generatedId;
   return (
-    <FieldFrame label={label} hint={hint} error={error} htmlFor={id}>
+    <FieldFrame label={label} hint={hint} error={error} htmlFor={selectId}>
       <div className="relative">
         <select
           ref={ref}
-          id={id}
+          id={selectId}
           aria-invalid={Boolean(error) || undefined}
           className={`${INPUT_BASE} appearance-none pr-8 cursor-pointer ${borderForState(error)} ${className}`}
           {...rest}

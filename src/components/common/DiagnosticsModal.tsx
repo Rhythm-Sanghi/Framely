@@ -3,6 +3,11 @@ import { Activity, Bug, CheckCircle2, Copy, Lightbulb, XCircle } from 'lucide-re
 import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
 import { getStorageEstimate } from '../../db/database';
+import { getBrowserCapabilities } from '../../engine/capture/capabilities';
+import {
+  getLastSessionDiagnostics,
+  type RecordingDiagnosticsSnapshot,
+} from '../../engine/capture/captureEngine';
 import { getAiModelCacheSummary } from '../../engine/storage/aiModelCache';
 import { formatAuditBytes, getNetworkAuditSnapshot } from '../../engine/storage/networkAudit';
 import { useProjectStore } from '../../store/useProjectStore';
@@ -24,6 +29,7 @@ export function DiagnosticsModal({
   const addToast = useProjectStore((s) => s.addToast);
   const [checks, setChecks] = useState<DiagCheck[]>([]);
   const [storageText, setStorageText] = useState('Checking...');
+  const [lastRecordingDiag, setLastRecordingDiag] = useState<RecordingDiagnosticsSnapshot | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -58,7 +64,8 @@ export function DiagnosticsModal({
         hasWebGl2 = false;
       }
 
-      const hasDocPip = 'documentPictureInPicture' in window;
+      const caps = getBrowserCapabilities();
+      const hasDocPip = caps.hasDocPip;
       const hasOpfs =
         typeof navigator !== 'undefined' &&
         Boolean(navigator.storage && 'getDirectory' in navigator.storage);
@@ -70,11 +77,22 @@ export function DiagnosticsModal({
       if (cancelled) return;
       setStorageText(`${usedMb} MB used / ${quotaGb} GB quota`);
       const audit = getNetworkAuditSnapshot();
+      const lastRec = getLastSessionDiagnostics();
+      setLastRecordingDiag(lastRec);
       setChecks([
         {
           label: 'Zero-Upload Network Audit (HTTP)',
           ok: audit.active && audit.uploadedBytes === 0,
           detail: `${formatAuditBytes(audit.uploadedBytes)} uploaded via fetch/XHR (${audit.externalFetchHosts.length} external AI/CDN hosts)`,
+        },
+        {
+          label: 'Screen / Camera / Mic Capture',
+          ok: caps.canRecordAny,
+          detail: caps.canRecordScreen
+            ? 'Screen + Camera + Mic Ready'
+            : caps.canRecordCamera
+            ? 'Camera + Mic Ready (Screen capture unsupported)'
+            : 'Unavailable in this browser context',
         },
         {
           label: 'WebCodecs H.264 (1080p60 MP4)',
@@ -108,6 +126,15 @@ export function DiagnosticsModal({
           ok: typeof indexedDB !== 'undefined',
           detail: hasOpfs ? `IndexedDB + OPFS (${usedMb} MB used)` : `IndexedDB (${usedMb} MB used)`,
         },
+        ...(lastRec
+          ? [
+              {
+                label: 'Last Recording Session Quality',
+                ok: !lastRec.interrupted,
+                detail: `${lastRec.mode.toUpperCase()} · Requested ${lastRec.requestedPreset} · Negotiated ${lastRec.negotiatedWidth ?? '?'}x${lastRec.negotiatedHeight ?? '?'}${lastRec.negotiatedFps ? ` @ ${lastRec.negotiatedFps}fps` : ''} · ${(lastRec.durationMs / 1000).toFixed(1)}s · ${lastRec.chunkCount} chunks${lastRec.interrupted ? ' (interrupted)' : ''}`,
+              },
+            ]
+          : []),
       ]);
     };
 
@@ -127,6 +154,7 @@ export function DiagnosticsModal({
         userAgent: navigator.userAgent,
         crossOriginIsolated: Boolean(self.crossOriginIsolated),
         storage: storageText,
+        lastRecording: lastRecordingDiag,
         checks,
       },
       null,

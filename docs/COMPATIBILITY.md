@@ -1,21 +1,24 @@
 # Browser Compatibility and Known Limitations
 
-Framely runs in modern desktop browsers using WebCodecs, IndexedDB, and WebGL2. Feature availability varies by browser engine and operating system.
+Framely checks actual browser APIs, secure-context state, and codec support at runtime rather than assuming identical behavior across engines and operating systems.
 
-## Browser Support Summary
+## Capability Summary
 
-| Capability | Desktop Chromium (Chrome, Edge, Brave) | Firefox / Safari | Mobile Browsers (iOS / Android) |
+| Capability | Desktop Chromium (Chrome, Edge, Brave) | Firefox / Safari (Desktop) | Mobile Browsers (Android / iOS) |
 |---|---|---|---|
-| Screen capture (`getDisplayMedia`) | Supported | Partial (system audio limits vary; unavailable on iOS/Playwright Win WebKit) | Generally unsupported by OS/browser APIs |
-| Video import, editing & timeline | Supported (H.264/VP8/VP9/AV1) | Supported (native browser `<video>` codecs only) | Supported for preview when codecs decode |
-| Interactive procedural demo | Supported (WebCodecs or MediaRecorder) | Supported if `VideoEncoder` or `MediaRecorder` exists | Requires encoder API |
-| H.264 MP4 export (WebCodecs) | Hardware/software accelerated | Falls back to WebM where `MediaRecorder` is supported | Unavailable without encoder API |
-| WebM fallback export (`MediaRecorder`) | Supported | Supported where `MediaRecorder` is exposed (absent in Win WebKit) | Limited by OS codecs |
-| Companion cursor extension | Supported (Chromium unpacked extension) | Unavailable | Unavailable |
+| Screen capture (`getDisplayMedia`) | Supported with picker; tab/system audio varies by OS | Partial; system audio limits vary across versions | Usually unavailable; use built-in OS screen recorder + Import |
+| Camera-only & mic-only recording (`getUserMedia`) | Supported (device picker, flip, pause/resume) | Supported where `MediaRecorder` and permissions exist | Capability-dependent; exposed when browser provides required APIs |
+| Video import & Studio timeline editing | Supported (H.264, VP8, VP9, AV1 where browser decodes) | Supported for native browser `<video>` codecs | Supported within device memory and native decoder codecs |
+| WebCodecs H.264 MP4 export | Hardware accelerated when available, software H.264 fallback otherwise | Falls back to WebM where WebCodecs H.264/audio encoding is unavailable | Capability-dependent; WebM fallback used when WebCodecs is absent |
+| WebM fallback export (`MediaRecorder`) | Supported (explicitly disclosed before starting) | Supported where `MediaRecorder` supports WebM/VP8/VP9 | Limited by platform codec support |
+| Direct-to-disk / OPFS streaming export | Supported (File System Access + OPFS >150 MB) | OPFS / in-memory depending on File System Access API | OPFS / standard browser download fallback |
+| Companion cursor extension | Supported (unpacked Chrome/Edge extension) | Unavailable | Unavailable |
 
-## Known Limitations
+## Important Platform & Codec Details
 
-- **OS-wide cursor tracking outside browser tabs:** Web browsers isolate pointer events to web pages for security. Tracking pointer positions over native desktop applications (code editors, terminals, native design apps) requires running the optional local Desktop Cursor Bridge alongside your recording.
-- **Offline readiness scope:** Once installed or loaded cleanly, the core recorder, editor, and MP4/GIF/PNG exporters run offline via `/sw.js`. Optional AI features (**Whisper** captions, **MediaPipe** presenter segmentation, **Tesseract** OCR) require a network connection on first invocation to download and cache their model files. Homepage marketing showcase videos are excluded from core offline precache so offline startup remains lightweight.
-- **Export resolution and clip duration:** Export resolution (up to 4K 60fps where supported) and recording length depend on your system GPU/CPU, available RAM, and browser storage quota. For long multi-track sessions, enable **Stream to Disk** during export or export `.framely` archives periodically.
-- **AI transcription accuracy:** Local Whisper transcription convenience-edits spoken audio on-device; specialized vocabulary, accents, or background noise may still require manual typo fixes inside the Script panel before exporting captions.
+- **HTTPS / Secure Context Requirement:** Browser media capture, WebCodecs, OPFS, and Service Worker caching require HTTPS (or `localhost`).
+- **Verification Scope:** Automated tests verify Chromium end-to-end plus capability surfaces across Firefox/WebKit engines; Playwright's Windows WebKit build omits `MediaRecorder`. Physical iPhone Safari and physical Android Chrome hardware capture, mobile orientation transitions, and OS backgrounding suspension require testing on real devices.
+- **Mobile Backgrounding:** Mobile OS browsers often pause or stop active camera/microphone streams when switching apps or locking the screen.
+- **Native Desktop Cursor Tracking:** Browsers block reading OS cursor coordinates outside web pages. OS-wide pointer capture requires running the optional local Desktop Cursor Bridge (`desktop-bridge/`).
+- **Offline Scope & AI Weights:** Core capture, editing, subtitle import/export, and MP4/GIF/PNG exports work offline once the Service Worker shell is cached. On-device AI features (**Whisper** speech transcription, **MediaPipe** background segmentation, and **Tesseract** Optical Character Recognition) require network access once on first use to download weights before working offline.
+- **No Silent Format Downgrades:** If WebCodecs MP4 cannot initialize or lacks a browser audio encoder, Framely discloses exact changes before asking whether you want to proceed with a real-time WebM fallback.
