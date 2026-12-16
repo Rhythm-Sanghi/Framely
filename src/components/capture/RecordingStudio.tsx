@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
@@ -41,14 +41,17 @@ import {
 import { acquireScreenWakeLock } from '../../engine/export/exportClock';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
 import { listProjects, saveMediaBlob, saveProject } from '../../db/database';
-import { usePresetsStore } from '../../store/usePresetsStore';
+import { useStagedPresetStore } from '../../store/useStagedPresetStore';
 import { useProjectStore } from '../../store/useProjectStore';
 import type { Project } from '../../types/project';
 import type { CursorEvent, KeyEvent, TelemetryTrack } from '../../types/telemetry';
 import { LowStorageBanner } from '../common/LowStorageBanner';
 import { BrandLockup } from '../brand';
 import { Button } from '../ui';
-import { TeleprompterWindow } from './TeleprompterWindow';
+
+const TeleprompterWindow = lazy(() =>
+  import('./TeleprompterWindow').then((m) => ({ default: m.TeleprompterWindow }))
+);
 
 const COUNTDOWN_STORAGE_KEY = 'framely_countdown_seconds';
 type CountdownSeconds = 0 | 3 | 5;
@@ -176,6 +179,8 @@ export function RecordingStudio() {
   const micLoopbackCleanupRef = useRef<(() => void) | null>(null);
   const recordedAudioUrlRef = useRef<string | null>(null);
   recordedAudioUrlRef.current = recordedAudioNote?.url ?? null;
+  const activeAudioModeRecordingRef = useRef(false);
+  activeAudioModeRecordingRef.current = activeAudioModeRecording;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -189,8 +194,13 @@ export function RecordingStudio() {
       }
       desktopBridgeClient.cancelCapture();
       if (audioSessionRef.current) {
-        audioSessionRef.current.discard();
+        const audioSession = audioSessionRef.current;
         audioSessionRef.current = null;
+        if (activeAudioModeRecordingRef.current) {
+          void audioSession.preserveForRecovery();
+        } else {
+          audioSession.discard();
+        }
       }
       releaseCamPreviewRef.current?.();
       releaseMicTestRef.current?.();
@@ -646,7 +656,14 @@ export function RecordingStudio() {
             echoCancellation,
             noiseSuppression,
           },
-          () => addToast('Microphone input was disconnected.', 'error')
+          () => {
+            addToast('Microphone input was disconnected; saving captured audio.', 'error');
+            void handleStopRecording();
+          },
+          (err) => {
+            addToast(err.message, 'error');
+            setDeviceWarning(err.message);
+          }
         );
       } catch (err) {
         audioSession.discard();
@@ -833,11 +850,15 @@ export function RecordingStudio() {
         setView('recording-setup');
         addToast('Voiceover audio recorded locally.', 'success');
       } catch (err) {
-        audioSession.discard();
+        if (audioSession.getSessionId()) {
+          await audioSession.preserveForRecovery().catch(() => {});
+        } else {
+          audioSession.discard();
+        }
         audioSessionRef.current = null;
         setActiveAudioModeRecording(false);
         setView('recording-setup');
-        addToast(err instanceof Error ? err.message : 'Audio capture failed.', 'error');
+        addToast(err instanceof Error ? err.message : 'Audio capture failed. Recorded audio preserved for recovery.', 'error');
       } finally {
         setIsFinalizing(false);
       }
@@ -868,11 +889,11 @@ export function RecordingStudio() {
           setTimeout(() => reject(new Error('Finalizing recording timed out; chunks preserved for recovery.')), 20_000)
         ),
       ]);
-      const staged = usePresetsStore.getState().stagedSharedPreset;
+      const staged = useStagedPresetStore.getState().stagedSharedPreset;
       if (staged) {
         project = applySharedPresetToProject(project, staged);
         await saveProject(project);
-        usePresetsStore.getState().setStagedSharedPreset(null);
+        useStagedPresetStore.getState().setStagedSharedPreset(null);
       }
       sessionRef.current = null;
       setProject(project);
@@ -1185,7 +1206,11 @@ export function RecordingStudio() {
           </button>
         </div>
 
-        <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
+        {showTeleprompter && (
+          <Suspense fallback={null}>
+            <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
+          </Suspense>
+        )}
         <div role="status" aria-live="polite" className="sr-only">
           {isFinalizing
             ? 'Finalizing and saving local recording.'
@@ -1376,7 +1401,11 @@ export function RecordingStudio() {
             <span className="hidden min-[380px]:inline">Teleprompter</span>
           </button>
         </div>
-        <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
+        {showTeleprompter && (
+          <Suspense fallback={null}>
+            <TeleprompterWindow open={showTeleprompter} onClose={() => setShowTeleprompter(false)} />
+          </Suspense>
+        )}
 
         <div className="p-4 sm:p-7 space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">

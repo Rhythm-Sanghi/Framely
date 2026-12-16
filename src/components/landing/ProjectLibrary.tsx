@@ -26,7 +26,18 @@ import type { Project } from '../../types/project';
 import {
   projectHasPrivacyOverlays,
   UNREDACTED_ARCHIVE_WARNING,
-} from '../../engine/storage/projectArchive';
+} from '../../engine/storage/privacyArchiveHelpers';
+import {
+  clearAiModelCache,
+  getAiModelCacheSummary,
+  type AiModelCacheSummary,
+} from '../../engine/storage/aiModelCache';
+import {
+  describeStoragePersistence,
+  getStoragePersistenceStatus,
+  requestPersistentStorageOnce,
+  type StoragePersistenceStatus,
+} from '../../engine/storage/storagePersistence';
 import { Button, Dialog, EmptyState, ErrorState, IconButton, Skeleton } from '../ui';
 
 const thumbnailCache = new Map<string, string>();
@@ -213,6 +224,10 @@ export function ProjectLibrary({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<ProjectSortMode>('updated');
   const [opfsSummary, setOpfsSummary] = useState<{ count: number; bytes: number } | null>(null);
+  const [persistenceStatus, setPersistenceStatus] = useState<StoragePersistenceStatus | null>(null);
+  const [isRequestingPersist, setIsRequestingPersist] = useState(false);
+  const [aiCacheSummary, setAiCacheSummary] = useState<AiModelCacheSummary | null>(null);
+  const [isClearingAiCache, setIsClearingAiCache] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<{
     project: Project;
     exclusiveBlobCount: number;
@@ -224,7 +239,13 @@ export function ProjectLibrary({
   useEffect(() => {
     if (!showStorageTools) return;
     let cancelled = false;
-    const inspectOpfs = async () => {
+    const inspectStorageDetails = async () => {
+      void getStoragePersistenceStatus().then((status) => {
+        if (!cancelled) setPersistenceStatus(status);
+      });
+      void getAiModelCacheSummary().then((summary) => {
+        if (!cancelled) setAiCacheSummary(summary);
+      });
       try {
         if (!navigator.storage?.getDirectory) return;
         const root = await navigator.storage.getDirectory();
@@ -247,11 +268,11 @@ export function ProjectLibrary({
         if (!cancelled) setOpfsSummary(null);
       }
     };
-    void inspectOpfs();
+    void inspectStorageDetails();
     return () => {
       cancelled = true;
     };
-  }, [showStorageTools, projects.length]);
+  }, [showStorageTools, projects.length, storageInfo?.usageBytes]);
 
   const projectSizeMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -420,7 +441,11 @@ export function ProjectLibrary({
           <div className="flex items-center gap-2.5">
             <RotateCcw className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
             <div>
-              <p className="font-medium text-[var(--text-primary)]">Recover unsaved recording</p>
+              <p className="font-medium text-[var(--text-primary)]">
+                {orphanedSessions[0].hasAudioOnly
+                  ? 'Recover unsaved voice recording'
+                  : 'Recover unsaved recording'}
+              </p>
               <p className="text-xs text-[var(--text-secondary)] tabular-nums">
                 Found {orphanedSessions[0].chunkCount} interrupted chunks (
                 {formatStorageSize(orphanedSessions[0].totalBytes)}).
@@ -457,9 +482,21 @@ export function ProjectLibrary({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-medium text-[var(--text-primary)] inline-flex items-center gap-2">
               <HardDrive className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              <span>Local IndexedDB Storage Breakdown</span>
+              <span>Local Storage Breakdown</span>
+              {persistenceStatus && (
+                <span
+                  data-testid="storage-persistence-status"
+                  className="font-mono text-[11px] font-normal whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+                >
+                  {persistenceStatus === 'persistent'
+                    ? 'Persistent'
+                    : persistenceStatus === 'best-effort'
+                    ? 'Best-effort'
+                    : 'Browser-managed'}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-3 font-mono text-[var(--text-secondary)] tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[var(--text-secondary)] tabular-nums">
               <span>
                 {storageInfo ? formatStorageSize(storageInfo.usageBytes) : '0 KB'} used
                 {storageInfo?.quotaBytes
@@ -469,6 +506,38 @@ export function ProjectLibrary({
                   ? ` · ${storageBreakdown.orphanedCount} orphaned (${formatStorageSize(storageBreakdown.orphanedBytes)})`
                   : ''}
               </span>
+              {persistenceStatus === 'best-effort' && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={isRequestingPersist}
+                  data-testid="request-persistent-storage-btn"
+                  onClick={() => {
+                    setIsRequestingPersist(true);
+                    void requestPersistentStorageOnce({ force: true })
+                      .then((res) => setPersistenceStatus(res.status))
+                      .finally(() => setIsRequestingPersist(false));
+                  }}
+                >
+                  Request Persistence
+                </Button>
+              )}
+              {aiCacheSummary && aiCacheSummary.entryCount > 0 && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  loading={isClearingAiCache}
+                  onClick={() => {
+                    setIsClearingAiCache(true);
+                    void clearAiModelCache()
+                      .then(() => getAiModelCacheSummary())
+                      .then((next) => setAiCacheSummary(next))
+                      .finally(() => setIsClearingAiCache(false));
+                  }}
+                >
+                  Clear AI Models
+                </Button>
+              )}
               <Button variant="subtle" size="sm" onClick={onCleanupOrphans}>
                 Clean Cache
               </Button>
@@ -492,12 +561,16 @@ export function ProjectLibrary({
           )}
 
           <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+            {persistenceStatus ? `${describeStoragePersistence(persistenceStatus)} ` : ''}
             Origin quota above is a browser-wide estimate; per-project numbers reflect exact IndexedDB media blob sizes.
             {storageBreakdown.chunkBytes > 0
-              ? ` Active recovery chunks: ${formatStorageSize(storageBreakdown.chunkBytes)} (protected).`
+              ? ` Recoverable capture chunks: ${formatStorageSize(storageBreakdown.chunkBytes)} (protected).`
               : ''}
             {opfsSummary && opfsSummary.count > 0
               ? ` Temporary OPFS export files: ${opfsSummary.count} (${formatStorageSize(opfsSummary.bytes)}).`
+              : ''}
+            {aiCacheSummary && aiCacheSummary.entryCount > 0
+              ? ` Optional AI models cached: ${aiCacheSummary.entryCount} file(s)${aiCacheSummary.cachedBytes > 0 ? ` (${formatStorageSize(aiCacheSummary.cachedBytes)})` : ''}.`
               : ''}{' '}
             Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
           </p>

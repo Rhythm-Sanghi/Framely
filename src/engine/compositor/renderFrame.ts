@@ -49,6 +49,20 @@ function getTiltScratchCanvas(w: number, h: number): HTMLCanvasElement {
 let shadowScratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
 let shadowScratchKey = '';
 
+export function disposeRenderFrameCaches(): void {
+  if (tiltScratchCanvas) {
+    tiltScratchCanvas.width = 0;
+    tiltScratchCanvas.height = 0;
+    tiltScratchCanvas = null;
+  }
+  if (shadowScratchCanvas) {
+    shadowScratchCanvas.width = 0;
+    shadowScratchCanvas.height = 0;
+    shadowScratchCanvas = null;
+  }
+  shadowScratchKey = '';
+}
+
 function getCachedGroundedShadowLayer(
   canvasWidth: number,
   canvasHeight: number,
@@ -602,6 +616,31 @@ export function renderFrame(
     } else {
       targetCtx.fillStyle = '#09090b';
       targetCtx.fillRect(frameRect.x, frameRect.videoY, frameRect.width, frameRect.videoHeight);
+      if (project.media.captureSource === 'audio') {
+        const cx = frameRect.x + frameRect.width / 2;
+        const cy = frameRect.videoY + frameRect.videoHeight / 2;
+        const scale = Math.max(0.5, frameRect.height / 640);
+        targetCtx.save();
+        targetCtx.fillStyle = '#7C8DF2';
+        const bars = 9;
+        const barW = 8 * scale;
+        const gap = 8 * scale;
+        const totalW = bars * barW + (bars - 1) * gap;
+        for (let i = 0; i < bars; i++) {
+          const phase = (timelineMs / 240 + i * 0.65) % (Math.PI * 2);
+          const h = (18 + Math.abs(Math.sin(phase)) * 42) * scale;
+          const bx = cx - totalW / 2 + i * (barW + gap);
+          const by = cy - 16 * scale - h / 2;
+          roundedRectPath(targetCtx, bx, by, barW, h, 4 * scale);
+          targetCtx.fill();
+        }
+        targetCtx.fillStyle = '#F4F4F5';
+        targetCtx.font = `600 ${Math.round(20 * scale)}px Inter, system-ui, sans-serif`;
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'top';
+        targetCtx.fillText(project.title || 'Voice Recording', cx, cy + 28 * scale);
+        targetCtx.restore();
+      }
     }
     targetCtx.restore();
 

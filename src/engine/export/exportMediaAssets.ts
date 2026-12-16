@@ -75,10 +75,12 @@ export async function loadExportMediaAssets(
 
   try {
     if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
-    const primary = await loadVideoElementFromBlobId(project.media.screenBlobId);
-    if (!primary) throw new Error('Source screen recording not found in IndexedDB.');
-    videoMap.set(project.media.screenBlobId, primary.video);
-    urlsToRevoke.push(primary.url);
+    if (project.media.captureSource !== 'audio') {
+      const primary = await loadVideoElementFromBlobId(project.media.screenBlobId);
+      if (!primary) throw new Error('Source screen recording not found in IndexedDB.');
+      videoMap.set(project.media.screenBlobId, primary.video);
+      urlsToRevoke.push(primary.url);
+    }
     if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
 
     for (const clip of project.clips) {

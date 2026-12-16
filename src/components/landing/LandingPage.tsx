@@ -15,10 +15,11 @@ import {
 } from 'lucide-react';
 import type { Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
-import { BrandLockup } from '../brand';
-import { Button, DropdownMenu, type MenuItem } from '../ui';
+import { BrandLockup } from '../brand/BrandLockup';
+import { Button } from '../ui/Button';
+import { DropdownMenu, type MenuItem } from '../ui/Overlay';
 import {
-  cleanupOrphanedStorage,
+  cleanupSafeTemporaryStorage,
   clearSessionChunks,
   deleteProjectAndMedia,
   duplicateProject,
@@ -32,17 +33,21 @@ import {
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
 } from '../../db/database';
+import { requestPersistentStorageOnce } from '../../engine/storage/storagePersistence';
 import { subscribeDataSync } from '../../db/recordingSessionLocks';
 import { getBrowserCapabilities } from '../../engine/capture/capabilities';
 import { getNetworkAuditSnapshot, subscribeNetworkAudit } from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
-import { usePresetsStore } from '../../store/usePresetsStore';
+import { useStagedPresetStore } from '../../store/useStagedPresetStore';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import { HeroProof } from './HeroProof';
 import type { ProductInfoTab } from './ProductInfoModal';
-import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
-import { projectHasPrivacyOverlays } from '../../engine/storage/projectArchive';
+import { projectHasPrivacyOverlays } from '../../engine/storage/privacyArchiveHelpers';
+
+const ArchiveDisclosureDialog = lazy(() =>
+  import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
+);
 
 const ProjectLibrary = lazy(() =>
   import('./ProjectLibrary').then((m) => ({ default: m.ProjectLibrary }))
@@ -96,8 +101,8 @@ export function LandingPage() {
   const setExtensionModalOpen = useProjectStore((s) => s.setExtensionModalOpen);
   const setSupportModalOpen = useProjectStore((s) => s.setSupportModalOpen);
   const addToast = useProjectStore((s) => s.addToast);
-  const stagedSharedPreset = usePresetsStore((s) => s.stagedSharedPreset);
-  const setStagedSharedPreset = usePresetsStore((s) => s.setStagedSharedPreset);
+  const stagedSharedPreset = useStagedPresetStore((s) => s.stagedSharedPreset);
+  const setStagedSharedPreset = useStagedPresetStore((s) => s.setStagedSharedPreset);
   const { canInstall, isOnline, promptInstall } = usePwaInstall();
   const networkAudit = useSyncExternalStore(subscribeNetworkAudit, getNetworkAuditSnapshot);
 
@@ -189,10 +194,12 @@ export function LandingPage() {
   const handleRecoverSession = async (sessionId: string) => {
     demoRequest.current?.abort();
     setIsRecovering(true);
+    useProjectStore.getState().beginBusyOperation('recovery');
     try {
       const { recoverOrphanedRecordingSession } = await import('../../engine/capture/captureEngine');
       const recovered = await recoverOrphanedRecordingSession(sessionId);
       if (recovered) {
+        void requestPersistentStorageOnce();
         setProject(recovered);
         setView('editor');
         addToast('Recovered unsaved recording session.', 'success');
@@ -204,6 +211,7 @@ export function LandingPage() {
       addToast(err instanceof Error ? err.message : 'Recovery failed', 'error');
     } finally {
       setIsRecovering(false);
+      useProjectStore.getState().endBusyOperation('recovery');
     }
   };
 
@@ -220,6 +228,7 @@ export function LandingPage() {
   const handleImportFile = async (file: File) => {
     demoRequest.current?.abort();
     setIsImporting(true);
+    useProjectStore.getState().beginBusyOperation('import');
     try {
       const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
       const isZipSignature = head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b;
@@ -240,6 +249,7 @@ export function LandingPage() {
       }
       setProject(project);
       setView('editor');
+      void requestPersistentStorageOnce();
       addToast(
         isFramely ? `Restored .framely archive "${project.title}"` : `Imported "${project.title}"`,
         'success'
@@ -248,6 +258,7 @@ export function LandingPage() {
       addToast(err instanceof Error ? err.message : 'Import failed', 'error');
     } finally {
       setIsImporting(false);
+      useProjectStore.getState().endBusyOperation('import');
     }
   };
 
@@ -310,12 +321,15 @@ export function LandingPage() {
   };
 
   const handleCleanupOrphans = async () => {
-    const removed = await cleanupOrphanedStorage();
+    const res = await cleanupSafeTemporaryStorage();
     await refreshProjectsAndStorage();
+    const total = res.orphanedMediaRemoved + res.opfsRemoved;
     addToast(
-      removed > 0
-        ? `Cleaned ${removed} orphaned cache item${removed === 1 ? '' : 's'}`
-        : 'Local IndexedDB storage is already clean',
+      total > 0
+        ? `Cleaned ${res.orphanedMediaRemoved} orphaned blob(s) and ${res.opfsRemoved} temporary OPFS file(s)`
+        : res.skippedLockedOpfs > 0
+        ? 'Active export files in another tab were kept safe; no stale cache items found'
+        : 'Local IndexedDB & OPFS temporary storage is already clean',
       'info'
     );
   };
@@ -999,15 +1013,19 @@ export function LandingPage() {
           />
         </Suspense>
       )}
-      <ArchiveDisclosureDialog
-        open={Boolean(pendingArchiveProject)}
-        projectTitle={pendingArchiveProject?.title}
-        loading={isExportingArchive}
-        onCancel={() => setPendingArchiveProject(null)}
-        onConfirm={() => {
-          if (pendingArchiveProject) void performArchiveDownload(pendingArchiveProject);
-        }}
-      />
+      {pendingArchiveProject && (
+        <Suspense fallback={null}>
+          <ArchiveDisclosureDialog
+            open={Boolean(pendingArchiveProject)}
+            projectTitle={pendingArchiveProject?.title}
+            loading={isExportingArchive}
+            onCancel={() => setPendingArchiveProject(null)}
+            onConfirm={() => {
+              if (pendingArchiveProject) void performArchiveDownload(pendingArchiveProject);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

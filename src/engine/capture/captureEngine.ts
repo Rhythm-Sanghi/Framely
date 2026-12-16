@@ -20,6 +20,7 @@ import {
   type Project,
 } from '../../types/project';
 import { DEFAULT_CURSOR_CONFIG, type TelemetryTrack } from '../../types/telemetry';
+import { requestPersistentStorageOnce } from '../storage/storagePersistence';
 import { fixWebmDuration, probeVideoMetadata } from './webmDurationFix';
 
 export type RecordingQualityPreset = '720p30' | '1080p30' | '1080p60';
@@ -86,8 +87,56 @@ export function getLastSessionDiagnostics(): RecordingDiagnosticsSnapshot | null
 
 const SESSION_MODE_PREFIX = 'framely_rec_mode_';
 const SESSION_BOOKMARK_PREFIX = 'framely_rec_bm_';
+const SESSION_AUDIO_META_PREFIX = 'framely_rec_audio_meta_';
 
-function persistSessionMode(sessionId: string, mode: 'screen' | 'camera'): void {
+interface AudioSessionMeta {
+  durationMs: number;
+  mimeType: string;
+  startedAt: number;
+}
+
+function persistAudioSessionMeta(sessionId: string, meta: AudioSessionMeta): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`, JSON.stringify(meta));
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
+function readAndClearAudioSessionMeta(sessionId: string): AudioSessionMeta | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`);
+      localStorage.removeItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<AudioSessionMeta>;
+      if (parsed && typeof parsed.durationMs === 'number') {
+        return {
+          durationMs: Math.max(0, parsed.durationMs),
+          mimeType: typeof parsed.mimeType === 'string' ? parsed.mimeType : 'audio/webm',
+          startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+        };
+      }
+    }
+  } catch {
+    // Ignore malformed metadata
+  }
+  return null;
+}
+
+function clearAudioSessionMetaTag(sessionId: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function persistSessionMode(sessionId: string, mode: 'screen' | 'camera' | 'audio'): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(`${SESSION_MODE_PREFIX}${sessionId}`, mode);
@@ -97,12 +146,12 @@ function persistSessionMode(sessionId: string, mode: 'screen' | 'camera'): void 
   }
 }
 
-function readAndClearSessionMode(sessionId: string): 'screen' | 'camera' {
+function readAndClearSessionMode(sessionId: string): 'screen' | 'camera' | 'audio' {
   try {
     if (typeof localStorage !== 'undefined') {
       const val = localStorage.getItem(`${SESSION_MODE_PREFIX}${sessionId}`);
       localStorage.removeItem(`${SESSION_MODE_PREFIX}${sessionId}`);
-      if (val === 'camera') return 'camera';
+      if (val === 'camera' || val === 'audio') return val;
     }
   } catch {
     // Ignore restricted storage environments
@@ -794,6 +843,7 @@ export class StudioRecorderSession {
       await saveProject(project);
       await clearSessionChunks(this.sessionId, { force: true });
       clearSessionModeTag(this.sessionId);
+      void requestPersistentStorageOnce();
       return project;
     } catch (err) {
       if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
@@ -834,7 +884,138 @@ export class StudioRecorderSession {
 }
 
 /**
+ * Probes an assembled audio blob for real browser playability/decodability and duration.
+ */
+export async function probeAudioBlob(blob: Blob): Promise<{
+  playable: boolean;
+  durationMs: number;
+}> {
+  if (!blob || blob.size === 0) {
+    return { playable: false, durationMs: 0 };
+  }
+
+  let elementDurationMs = 0;
+  let elementPlayable = false;
+
+  if (typeof document !== 'undefined') {
+    const url = URL.createObjectURL(blob);
+    const audio = document.createElement('audio');
+    audio.preload = 'auto';
+    audio.muted = true;
+    audio.src = url;
+    try {
+      elementPlayable = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const done = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          audio.removeEventListener('loadeddata', onReady);
+          audio.removeEventListener('canplay', onReady);
+          audio.removeEventListener('loadedmetadata', onMeta);
+          audio.removeEventListener('error', onError);
+          resolve(ok);
+        };
+        const onReady = () => done(true);
+        const onMeta = () => {
+          if (audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            done(true);
+          }
+        };
+        const onError = () => done(false);
+        const timer = setTimeout(() => {
+          done(audio.readyState >= HTMLMediaElement.HAVE_METADATA);
+        }, 2500);
+        audio.addEventListener('loadeddata', onReady);
+        audio.addEventListener('canplay', onReady);
+        audio.addEventListener('loadedmetadata', onMeta);
+        audio.addEventListener('error', onError);
+      });
+
+      if (elementPlayable) {
+        if (!Number.isFinite(audio.duration) || audio.duration <= 0) {
+          audio.currentTime = 1e7;
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              audio.removeEventListener('seeked', finish);
+              resolve();
+            };
+            audio.addEventListener('seeked', finish, { once: true });
+            setTimeout(finish, 800);
+          });
+        }
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          elementDurationMs = Math.round(audio.duration * 1000);
+        }
+      }
+    } finally {
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  if (elementPlayable && elementDurationMs > 0) {
+    return { playable: true, durationMs: elementDurationMs };
+  }
+
+  // Verify or rescue duration via AudioContext.decodeAudioData (also catches corrupt containers)
+  if (typeof AudioContext !== 'undefined') {
+    const audioCtx = new AudioContext();
+    try {
+      const buf = await blob.slice(0, Math.min(blob.size, 32 * 1024 * 1024)).arrayBuffer();
+      const decoded = await audioCtx.decodeAudioData(buf);
+      if (decoded.length > 0 && decoded.sampleRate > 0) {
+        return {
+          playable: true,
+          durationMs: Math.round((decoded.length / decoded.sampleRate) * 1000),
+        };
+      }
+    } catch {
+      return { playable: elementPlayable, durationMs: elementDurationMs };
+    } finally {
+      await audioCtx.close().catch(() => {});
+    }
+  }
+
+  return { playable: elementPlayable, durationMs: elementDurationMs };
+}
+
+async function assemblePlayableAudioChunks(
+  sessionId: string,
+  fallbackMimeType: string,
+  fallbackDurationMs?: number
+): Promise<{ blob: Blob; mimeType: string; durationMs: number } | null> {
+  const assembled = await assembleSessionChunks(sessionId, 'audio', fallbackMimeType);
+  if (!assembled || assembled.blob.size === 0) return null;
+
+  let probe = await probeAudioBlob(assembled.blob);
+  let validBlob = assembled.blob;
+
+  // Handle incomplete or corrupt trailing chunk after sudden browser/tab termination
+  if (!probe.playable && assembled.chunkBlobs.length > 1) {
+    const trimmed = new Blob(assembled.chunkBlobs.slice(0, -1), { type: assembled.mimeType });
+    const trimmedProbe = await probeAudioBlob(trimmed);
+    if (trimmedProbe.playable) {
+      validBlob = trimmed;
+      probe = trimmedProbe;
+    }
+  }
+
+  if (!probe.playable || validBlob.size === 0) {
+    return null;
+  }
+
+  const durationMs =
+    probe.durationMs > 200
+      ? probe.durationMs
+      : Math.max(250, Math.round(fallbackDurationMs ?? 1000));
+  return { blob: validBlob, mimeType: assembled.mimeType, durationMs };
+}
+
+/**
  * Reassembles persisted chunks from an interrupted recording tab/crash into a playable Project.
+ * Supports screen, camera, and voice-only ('audio') sessions.
  */
 export async function recoverOrphanedRecordingSession(sessionId: string): Promise<Project | null> {
   if (await isRecordingSessionActive(sessionId)) {
@@ -843,8 +1024,59 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 
   const assembledScreen = await assembleSessionChunks(sessionId, 'screen', 'video/webm');
   if (!assembledScreen || assembledScreen.blob.size === 0) {
-    await clearSessionChunks(sessionId);
-    return null;
+    const audioMeta = readAndClearAudioSessionMeta(sessionId);
+    const recoveredAudio = await assemblePlayableAudioChunks(
+      sessionId,
+      audioMeta?.mimeType || 'audio/webm',
+      audioMeta?.durationMs
+    );
+    clearSessionModeTag(sessionId);
+    clearSessionBookmarksTag(sessionId);
+    if (!recoveredAudio) {
+      await clearSessionChunks(sessionId);
+      return null;
+    }
+
+    const now = Date.now();
+    const audioBlobId = `media_audio_recovered_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      await saveMediaBlob(audioBlobId, recoveredAudio.blob, recoveredAudio.mimeType);
+      const project = ensureProjectDefaults({
+        id: `proj_rec_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        title: `Recovered Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        createdAt: now,
+        updatedAt: now,
+        media: {
+          screenBlobId: audioBlobId,
+          captureSource: 'audio',
+          width: 1280,
+          height: 720,
+          durationMs: recoveredAudio.durationMs,
+          hasAudio: true,
+          mimeType: recoveredAudio.mimeType,
+        },
+        clips: [
+          {
+            id: `clip_${Math.random().toString(36).slice(2, 9)}`,
+            sourceStartMs: 0,
+            sourceEndMs: recoveredAudio.durationMs,
+            speed: 1,
+          },
+        ],
+        zoomSegments: [],
+        canvasStyle: { ...DEFAULT_CANVAS_STYLE },
+        webcamConfig: { ...DEFAULT_WEBCAM_CONFIG, enabled: false },
+        audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+        cursorConfig: { ...DEFAULT_CURSOR_CONFIG, enabled: false },
+      });
+      await saveProject(project);
+      await clearSessionChunks(sessionId);
+      void requestPersistentStorageOnce();
+      return project;
+    } catch (err) {
+      await deleteMediaBlob(audioBlobId).catch(() => {});
+      throw err;
+    }
   }
 
   let screenBlobId: string | undefined;
@@ -869,6 +1101,7 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 
     const recoveredMode = readAndClearSessionMode(sessionId);
     const recoveredBookmarks = readAndClearSessionBookmarks(sessionId);
+    clearAudioSessionMetaTag(sessionId);
     const isCameraOnly = recoveredMode === 'camera';
     const isPortraitRecovered = (finalMeta.height || 1080) > (finalMeta.width || 1920);
     const now = Date.now();
@@ -913,6 +1146,7 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 
     await saveProject(project);
     await clearSessionChunks(sessionId);
+    void requestPersistentStorageOnce();
     return project;
   } catch (err) {
     if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
@@ -922,17 +1156,28 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 }
 
 /**
- * Pure microphone-only audio session for narration & voiceover notes without generating dummy video.
+ * Pure microphone-only audio session for narration & voiceover notes with durable IndexedDB chunk recovery.
  */
 export class StudioAudioRecorderSession {
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
+  private sessionId = '';
+  private chunkIndex = 0;
+  private pendingChunkWrites = new Set<Promise<void>>();
+  private writeQueue: Promise<void> = Promise.resolve();
+  private chunkWriteError: Error | null = null;
+  private sessionLock: RecordingSessionLock | null = null;
   private mimeType = 'audio/webm';
   private startTimestamp = 0;
+  private startedAtWall = 0;
   private accumulatedMs = 0;
   private isPaused = false;
   private onTrackLost?: () => void;
+  private onStorageError?: (err: Error) => void;
+
+  getSessionId(): string {
+    return this.sessionId;
+  }
 
   getElapsedMs(): number {
     if (this.startTimestamp === 0) return this.accumulatedMs;
@@ -946,9 +1191,11 @@ export class StudioAudioRecorderSession {
       echoCancellation: boolean;
       noiseSuppression: boolean;
     },
-    onTrackLost?: () => void
+    onTrackLost?: () => void,
+    onStorageError?: (err: Error) => void
   ): Promise<void> {
     this.onTrackLost = onTrackLost;
+    this.onStorageError = onStorageError;
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: opts.micDeviceId ? { exact: opts.micDeviceId } : undefined,
@@ -966,22 +1213,64 @@ export class StudioAudioRecorderSession {
     });
   }
 
+  private enqueueChunk(blob: Blob): void {
+    if (!this.sessionId || blob.size === 0 || this.chunkWriteError) return;
+    const idx = this.chunkIndex++;
+    const sid = this.sessionId;
+    const elapsed = Math.round(this.getElapsedMs());
+    persistAudioSessionMeta(sid, {
+      durationMs: elapsed,
+      mimeType: this.mimeType,
+      startedAt: this.startedAtWall,
+    });
+
+    const p = this.writeQueue
+      .then(() => appendRecordingChunk(sid, 'audio', idx, blob))
+      .catch((err) => {
+        const error = err instanceof Error ? err : new Error('Failed to persist audio chunk.');
+        if (!this.chunkWriteError) {
+          this.chunkWriteError = error;
+          this.onStorageError?.(error);
+        }
+      })
+      .finally(() => {
+        this.pendingChunkWrites.delete(p);
+      });
+    this.writeQueue = p;
+    this.pendingChunkWrites.add(p);
+  }
+
   start(): void {
     if (!this.stream) throw new Error('Microphone stream is not prepared.');
     const mimeType = pickSupportedAudioMimeType();
-    this.chunks = [];
+    this.sessionId = `rec_audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    this.chunkIndex = 0;
+    this.pendingChunkWrites.clear();
+    this.writeQueue = Promise.resolve();
+    this.chunkWriteError = null;
+    this.startedAtWall = Date.now();
+    this.accumulatedMs = 0;
+    this.startTimestamp = performance.now();
+    this.isPaused = false;
+
+    this.sessionLock = acquireRecordingSessionLock(this.sessionId);
+    persistSessionMode(this.sessionId, 'audio');
+
     this.recorder = new MediaRecorder(this.stream, {
       mimeType: MediaRecorder.isTypeSupported(mimeType) ? mimeType : undefined,
       audioBitsPerSecond: 128_000,
     });
     this.mimeType = this.recorder.mimeType || mimeType;
+    persistAudioSessionMeta(this.sessionId, {
+      durationMs: 0,
+      mimeType: this.mimeType,
+      startedAt: this.startedAtWall,
+    });
+
     this.recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this.chunks.push(e.data);
+      if (e.data.size > 0) this.enqueueChunk(e.data);
     };
-    this.recorder.start(250);
-    this.accumulatedMs = 0;
-    this.startTimestamp = performance.now();
-    this.isPaused = false;
+    this.recorder.start(500);
   }
 
   pause(): void {
@@ -989,6 +1278,13 @@ export class StudioAudioRecorderSession {
     this.accumulatedMs += performance.now() - this.startTimestamp;
     this.isPaused = true;
     this.recorder.pause();
+    if (this.sessionId) {
+      persistAudioSessionMeta(this.sessionId, {
+        durationMs: Math.round(this.accumulatedMs),
+        mimeType: this.mimeType,
+        startedAt: this.startedAtWall,
+      });
+    }
   }
 
   resume(): void {
@@ -999,7 +1295,7 @@ export class StudioAudioRecorderSession {
   }
 
   async stop(): Promise<{ blob: Blob; mimeType: string; durationMs: number }> {
-    const durationMs = Math.max(250, Math.round(this.getElapsedMs()));
+    const trackedDurationMs = Math.max(250, Math.round(this.getElapsedMs()));
     const rec = this.recorder;
     if (rec && rec.state !== 'inactive') {
       await new Promise<void>((resolve) => {
@@ -1016,12 +1312,48 @@ export class StudioAudioRecorderSession {
         }
       });
     }
-    this.release();
-    const blob = new Blob(this.chunks, { type: this.mimeType });
-    if (blob.size === 0) {
-      throw new Error('No microphone audio data was recorded.');
+    this.releaseStreams();
+    await Promise.allSettled(Array.from(this.pendingChunkWrites));
+    this.pendingChunkWrites.clear();
+
+    const sid = this.sessionId;
+    try {
+      if (!sid) {
+        throw new Error('No audio recording session was started.');
+      }
+      const assembled = await assemblePlayableAudioChunks(sid, this.mimeType, trackedDurationMs);
+      if (!assembled) {
+        if (this.chunkWriteError) throw this.chunkWriteError;
+        throw new Error('No playable microphone audio data was recorded.');
+      }
+      const durationMs =
+        Math.abs(assembled.durationMs - trackedDurationMs) > 1500
+          ? trackedDurationMs
+          : assembled.durationMs;
+      await clearSessionChunks(sid, { force: true });
+      clearSessionModeTag(sid);
+      clearAudioSessionMetaTag(sid);
+      void requestPersistentStorageOnce();
+      return { blob: assembled.blob, mimeType: assembled.mimeType, durationMs };
+    } finally {
+      this.sessionLock?.release();
+      this.sessionLock = null;
     }
-    return { blob, mimeType: this.mimeType, durationMs };
+  }
+
+  async preserveForRecovery(): Promise<void> {
+    try {
+      if (this.recorder && this.recorder.state !== 'inactive') {
+        this.recorder.stop();
+      }
+    } catch {
+      // Ignore already stopped recorder
+    }
+    this.releaseStreams();
+    await Promise.allSettled(Array.from(this.pendingChunkWrites));
+    this.pendingChunkWrites.clear();
+    this.sessionLock?.release();
+    this.sessionLock = null;
   }
 
   discard(): void {
@@ -1032,11 +1364,23 @@ export class StudioAudioRecorderSession {
     } catch {
       // Ignore
     }
-    this.release();
-    this.chunks = [];
+    this.releaseStreams();
+    const sid = this.sessionId;
+    this.sessionId = '';
+    const pending = Array.from(this.pendingChunkWrites);
+    this.pendingChunkWrites.clear();
+    this.sessionLock?.release();
+    this.sessionLock = null;
+    if (sid) {
+      clearSessionModeTag(sid);
+      clearAudioSessionMetaTag(sid);
+      void Promise.allSettled(pending).then(() =>
+        clearSessionChunks(sid, { force: true }).catch(() => {})
+      );
+    }
   }
 
-  private release(): void {
+  private releaseStreams(): void {
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.recorder = null;

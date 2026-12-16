@@ -342,8 +342,10 @@ export interface SilenceRegion {
 
 export interface MediaMetadata {
   screenBlobId: string;
+  originalScreenBlobId?: string;
+  metadataRepairNote?: string;
   webcamBlobId?: string;
-  captureSource?: 'screen' | 'camera' | 'import';
+  captureSource?: 'screen' | 'camera' | 'import' | 'audio';
   width: number;
   height: number;
   durationMs: number;
@@ -566,6 +568,7 @@ export function clampWebcamSize(sizePercent: number): number {
 export function collectProjectBlobIds(project: Project): string[] {
   const ids = new Set<string>();
   if (project.media?.screenBlobId) ids.add(project.media.screenBlobId);
+  if (project.media?.originalScreenBlobId) ids.add(project.media.originalScreenBlobId);
   if (project.media?.webcamBlobId) ids.add(project.media.webcamBlobId);
   if (project.canvasStyle?.customImageId) ids.add(project.canvasStyle.customImageId);
   if (project.musicTrack?.blobId) ids.add(project.musicTrack.blobId);
