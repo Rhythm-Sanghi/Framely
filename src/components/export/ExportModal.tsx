@@ -43,7 +43,6 @@ import {
 import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
 import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
-import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
 import {
   clearCustomExportPresets,
   formatExportQualityLabel,
@@ -331,7 +330,9 @@ export function ExportModal() {
 
       const segCam =
         wv && !wv.error && targetProject.webcamConfig.enabled && targetProject.webcamConfig.bgMode !== 'original'
-          ? await processWebcamFrame(wv, targetProject.webcamConfig)
+          ? await import('../../engine/vision/cameraSegmenter').then(({ processWebcamFrame }) =>
+              processWebcamFrame(wv!, targetProject.webcamConfig)
+            )
           : null;
 
       const canvas = document.createElement('canvas');
@@ -471,6 +472,7 @@ export function ExportModal() {
     const controller = new AbortController();
     abortRef.current = controller;
     setIsExporting(true);
+    useProjectStore.getState().beginBusyOperation('export');
     setBatchQueue([]);
     const completed: CompletedDownload[] = [];
 
@@ -697,6 +699,7 @@ export function ExportModal() {
       }
     } finally {
       setIsExporting(false);
+      useProjectStore.getState().endBusyOperation('export');
       setProgress(null);
       setBatchStatus('');
       abortRef.current = null;

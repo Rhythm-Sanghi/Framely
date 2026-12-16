@@ -1,21 +1,26 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
 import { clearLookThumbnailCache } from '../../engine/compositor/lookThumbnailRenderer';
 import { disposeClickAudioContext } from '../../engine/audio/clickSoundSynthesizer';
 import { disposeTiltGL } from '../../engine/compositor/deviceFrameRenderer';
-import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
+import { disposeRenderFrameCaches } from '../../engine/compositor/renderFrame';
 import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
 import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
-import { QuickTourModal } from './QuickTourModal';
 import { ToolRail } from './ToolRail';
 import { Button } from '../ui';
 import type { InspectorTab } from '../../types/project';
-import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
-import { projectHasPrivacyOverlays } from '../../engine/storage/projectArchive';
+import { projectHasPrivacyOverlays } from '../../engine/storage/privacyArchiveHelpers';
 import { EditorToolbar } from './EditorToolbar';
+
+const QuickTourModal = lazy(() =>
+  import('./QuickTourModal').then((m) => ({ default: m.QuickTourModal }))
+);
+const ArchiveDisclosureDialog = lazy(() =>
+  import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
+);
 
 export function EditorWorkspace({
   timelineSlot,
@@ -41,6 +46,7 @@ export function EditorWorkspace({
   const discardRemoteDeletedProject = useProjectStore((s) => s.discardRemoteDeletedProject);
   const keepDemo = useProjectStore((s) => s.keepDemo);
   const applyLook = useProjectStore((s) => s.applyLook);
+  const isWalkthroughOpen = useProjectStore((s) => s.isWalkthroughOpen);
   const setActiveInspectorTab = useProjectStore((s) => s.setActiveInspectorTab);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
@@ -257,7 +263,10 @@ export function EditorWorkspace({
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flushNow);
       window.removeEventListener('beforeunload', onBeforeUnload);
-      disposeCameraSegmenter();
+      void import('../../engine/vision/cameraSegmenter')
+        .then((m) => m.disposeCameraSegmenter())
+        .catch(() => {});
+      disposeRenderFrameCaches();
       disposeTiltGL();
       disposeClickAudioContext();
       clearFilmstripCache();
@@ -326,10 +335,10 @@ export function EditorWorkspace({
                 return;
               }
               if (ok || isDemo) {
+                useProjectStore.getState().setProject(null);
                 setView('landing');
               } else {
-                setSyncConflictModalOpen(false);
-                setView('landing');
+                addToast('Could not save your latest changes locally (storage may be full). Export a .framely backup or free browser storage before closing.', 'error');
               }
             });
           }}
@@ -480,7 +489,11 @@ export function EditorWorkspace({
         </div>
       </footer>}
       {exportModalSlot}
-      <QuickTourModal />
+      {isWalkthroughOpen && (
+        <Suspense fallback={null}>
+          <QuickTourModal />
+        </Suspense>
+      )}
       {syncConflict && isSyncConflictModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -627,13 +640,17 @@ export function EditorWorkspace({
         </div>
       )}
 
-      <ArchiveDisclosureDialog
-        open={confirmUnredactedArchive}
-        projectTitle={project.title}
-        loading={isArchiving}
-        onCancel={() => setConfirmUnredactedArchive(false)}
-        onConfirm={() => void executeSaveArchive()}
-      />
+      {confirmUnredactedArchive && (
+        <Suspense fallback={null}>
+          <ArchiveDisclosureDialog
+            open={confirmUnredactedArchive}
+            projectTitle={project.title}
+            loading={isArchiving}
+            onCancel={() => setConfirmUnredactedArchive(false)}
+            onConfirm={() => void executeSaveArchive()}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -9,7 +9,6 @@ import type { ExportFps, ExportResolution, ExportSettings, Project } from '../..
 import { projectExpectsAudio, renderDeterministicExportAudio } from '../audio/audioProcessor';
 import { renderFrame } from '../compositor/renderFrame';
 import { getCanvasDimensions, mapTimelineToSource } from '../compositor/timelineMath';
-import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegmenter';
 import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
 import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport } from './audioCodecSupport';
@@ -287,6 +286,8 @@ export async function isWebCodecsSupported(
   return codec !== null;
 }
 
+const consecutiveSeekTimeouts = new WeakMap<HTMLVideoElement, number>();
+
 async function seekVideoTo(
   video: HTMLVideoElement,
   targetSec: number,
@@ -321,19 +322,24 @@ async function seekVideoTo(
     return clamped;
   }
 
+  const prevTimeouts = consecutiveSeekTimeouts.get(video) ?? 0;
+  const timeoutMs = prevTimeouts >= 2 ? 75 : 300;
+
   await new Promise<void>((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
+        consecutiveSeekTimeouts.set(video, prevTimeouts + 1);
         video.removeEventListener('seeked', finish);
         resolve();
       }
-    }, 300);
+    }, timeoutMs);
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      consecutiveSeekTimeouts.set(video, 0);
       video.removeEventListener('seeked', finish);
       resolve();
     };
@@ -398,8 +404,10 @@ export async function exportWithWebCodecs(
   try {
     mediaAssets = await loadExportMediaAssets(project, signal);
     const { videoMap, webcamVideo, customBgImg, brandLogoImg } = mediaAssets;
-    const primaryVideo = videoMap.get(project.media.screenBlobId);
-    if (!primaryVideo) throw new Error('Source screen recording not found in IndexedDB.');
+    const primaryVideo = videoMap.get(project.media.screenBlobId) ?? null;
+    if (!primaryVideo && project.media.captureSource !== 'audio') {
+      throw new Error('Source screen recording not found in IndexedDB.');
+    }
 
     // Prepare deterministic audio mix (voice enhance + voiceovers + ducked music)
     const targetSampleRate = 48000;
@@ -611,9 +619,10 @@ export async function exportWithWebCodecs(
                 lastSeekSecMap.set(vid, actualClamped);
               }
             };
-            const seeks: Promise<void>[] = [seekOne(activeScreenVideo)];
+            const seeks: Promise<void>[] = [];
+            if (activeScreenVideo) seeks.push(seekOne(activeScreenVideo));
             if (webcamVideo) seeks.push(seekOne(webcamVideo));
-            await Promise.all(seeks);
+            if (seeks.length > 0) await Promise.all(seeks);
             if (signal.aborted) {
               throw new DOMException('Export cancelled', 'AbortError');
             }
@@ -622,6 +631,7 @@ export async function exportWithWebCodecs(
           let segmentedWebcam: CanvasImageSource | null = null;
           if (webcamVideo && project.webcamConfig.enabled && project.webcamConfig.bgMode !== 'original') {
             usedSegmentation = true;
+            const { processWebcamFrame } = await import('../vision/cameraSegmenter');
             segmentedWebcam = await processWebcamFrame(webcamVideo, project.webcamConfig);
           }
 
@@ -877,7 +887,9 @@ export async function exportWithWebCodecs(
       await opfsRoot.removeEntry(opfsTempName).catch(() => {});
     }
     if (usedSegmentation) {
-      disposeCameraSegmenter();
+      await import('../vision/cameraSegmenter')
+        .then((m) => m.disposeCameraSegmenter())
+        .catch(() => {});
     }
     clock.dispose();
     await wakeLock.release();

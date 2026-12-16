@@ -71,6 +71,7 @@ import {
   subscribeDbUpgradeBlocked,
 } from '../db/database';
 import { subscribeDataSync } from '../db/recordingSessionLocks';
+import { requestPersistentStorageOnce } from '../engine/storage/storagePersistence';
 
 export type AppView = 'landing' | 'recording-setup' | 'recording' | 'editor';
 
@@ -120,6 +121,12 @@ interface UIAndPlaybackState {
   isSyncConflictModalOpen: boolean;
   lastSavedAt: number | null;
   isDemo: boolean;
+  activeOperations: {
+    export: number;
+    import: number;
+    ai: number;
+    recovery: number;
+  };
   toasts: ToastMessage[];
 }
 
@@ -183,6 +190,8 @@ interface ProjectActions {
   setIsCroppingSource: (active: boolean) => void;
   addToast: (message: string, type?: ToastMessage['type']) => void;
   removeToast: (id: string) => void;
+  beginBusyOperation: (kind: 'export' | 'import' | 'ai' | 'recovery') => void;
+  endBusyOperation: (kind: 'export' | 'import' | 'ai' | 'recovery') => void;
 
   // Clip timeline mutations
   splitClipAt: (timelineMs: number) => void;
@@ -528,6 +537,7 @@ export const useProjectStore = create<ProjectStore>()(
       isSyncConflictModalOpen: false,
       lastSavedAt: null,
       isDemo: false,
+      activeOperations: { export: 0, import: 0, ai: 0, recovery: 0 },
       toasts: [],
 
       setView: (view) => {
@@ -539,6 +549,7 @@ export const useProjectStore = create<ProjectStore>()(
       },
 
       setProject: (rawProject, options) => {
+        const prevProject = get().project;
         const wasDemo = get().isDemo;
         const isDemo = Boolean(rawProject && options?.demo);
         if (wasDemo && !isDemo) discardDemoMedia();
@@ -573,7 +584,9 @@ export const useProjectStore = create<ProjectStore>()(
           previewLookId: null,
           saveStatus: isDemo ? 'idle' : 'saved',
         });
-        if (wasDemo || isDemo) useProjectStore.temporal.getState().clear();
+        if (wasDemo || isDemo || !project || (prevProject && prevProject.id !== project.id)) {
+          useProjectStore.temporal.getState().clear();
+        }
       },
 
       keepDemo: async () => {
@@ -584,6 +597,7 @@ export const useProjectStore = create<ProjectStore>()(
           const savedTs = await keepDemoMediaAndProject(project);
           lastKnownDbUpdatedAt.set(project.id, savedTs);
           lastPersistedProject = project;
+          void requestPersistentStorageOnce();
           set({ isDemo: false, saveStatus: 'saved', lastSavedAt: Date.now(), syncConflict: null, isSyncConflictModalOpen: false });
           if (get().project !== project) schedulePersist(get().project);
           return true;
@@ -1175,6 +1189,22 @@ export const useProjectStore = create<ProjectStore>()(
 
       removeToast: (id) =>
         set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+      beginBusyOperation: (kind) =>
+        set((state) => ({
+          activeOperations: {
+            ...state.activeOperations,
+            [kind]: state.activeOperations[kind] + 1,
+          },
+        })),
+
+      endBusyOperation: (kind) =>
+        set((state) => ({
+          activeOperations: {
+            ...state.activeOperations,
+            [kind]: Math.max(0, state.activeOperations[kind] - 1),
+          },
+        })),
 
       splitClipAt: (timelineMs) =>
         set((state) => {

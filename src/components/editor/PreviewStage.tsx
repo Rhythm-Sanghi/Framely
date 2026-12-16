@@ -22,7 +22,6 @@ import {
 } from '../../engine/compositor/renderFrame';
 import { captureLookThumbnailSource } from '../../engine/compositor/lookThumbnailRenderer';
 import { applyLookRecipe, findLookRecipe } from '../../engine/presets/lookRecipes';
-import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
 import {
   getCanvasDimensions,
   mapTimelineToSource,
@@ -68,8 +67,8 @@ export function PreviewStage({
   const updateAnnotation = useProjectStore((s) => s.updateAnnotation);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
-  const extraVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const screenVideoRef = useRef<HTMLMediaElement | null>(null);
+  const extraVideosRef = useRef<Map<string, { video: HTMLVideoElement; url: string }>>(new Map());
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const segmentedWebcamRef = useRef<CanvasImageSource | null>(null);
   const isSegmentingRef = useRef(false);
@@ -85,10 +84,10 @@ export function PreviewStage({
     disconnect: () => void;
   } | null>(null);
   const seekStateRef = useRef(
-    new WeakMap<HTMLVideoElement, { inFlight: boolean; pendingSec: number | null }>()
+    new WeakMap<HTMLMediaElement, { inFlight: boolean; pendingSec: number | null }>()
   );
 
-  const requestCoalescedSeek = useCallback((video: HTMLVideoElement, targetSec: number) => {
+  const requestCoalescedSeek = useCallback((video: HTMLMediaElement, targetSec: number) => {
     const map = seekStateRef.current;
     let st = map.get(video);
     if (!st) {
@@ -164,24 +163,30 @@ export function PreviewStage({
       }
 
       screenUrl = URL.createObjectURL(screenRec.blob);
-      const sv = document.createElement('video');
+      const isAudioOnly =
+        project.media.captureSource === 'audio' || screenRec.mimeType.startsWith('audio/');
+      const sv: HTMLMediaElement = isAudioOnly
+        ? document.createElement('audio')
+        : Object.assign(document.createElement('video'), { playsInline: true });
       sv.src = screenUrl;
       sv.preload = 'auto';
-      sv.playsInline = true;
       sv.preservesPitch = true;
       const decodedOk = await new Promise<boolean>((resolve) => {
         sv.onloadeddata = () => resolve(true);
+        sv.oncanplay = () => resolve(true);
         sv.onerror = () => resolve(false);
       });
       if (cancelled) return;
       if (!decodedOk) {
         setMediaError(
-          'This browser cannot decode the project video codec. Open in desktop Chrome, Edge, or Brave.'
+          isAudioOnly
+            ? 'This browser cannot decode the recorded audio codec.'
+            : 'This browser cannot decode the project video codec. Open in desktop Chrome, Edge, or Brave.'
         );
         return;
       }
       screenVideoRef.current = sv;
-      onScreenVideoReady?.(sv);
+      onScreenVideoReady?.(sv instanceof HTMLVideoElement ? sv : null);
 
       if (project.media.webcamBlobId) {
         const camRec = await loadMediaBlob(project.media.webcamBlobId);
@@ -210,7 +215,7 @@ export function PreviewStage({
       const initMapping = latestProj ? mapTimelineToSource(latestProj.clips, startMs) : null;
       if (initMapping && initMapping.sourceTimeMs > 40) {
         const initSec = initMapping.sourceTimeMs / 1000;
-        const seekInit = (vid: HTMLVideoElement | null) =>
+        const seekInit = (vid: HTMLMediaElement | null) =>
           new Promise<void>((resolve) => {
             if (!vid) { resolve(); return; }
             const clamped = Math.max(0, Math.min(initSec, Number.isFinite(vid.duration) && vid.duration > 0.02 ? vid.duration - 0.02 : initSec));
@@ -239,7 +244,7 @@ export function PreviewStage({
             latestProj,
             startMs,
             {
-              screenVideo: sv,
+              screenVideo: sv instanceof HTMLVideoElement ? sv : null,
               webcamVideo: webcamVideoRef.current,
               segmentedWebcam: segmentedWebcamRef.current,
               customBgImage: customBgRef.current,
@@ -270,10 +275,11 @@ export function PreviewStage({
         webcamVideoRef.current.load();
         webcamVideoRef.current = null;
       }
-      extraVideosRef.current.forEach((v) => {
+      extraVideosRef.current.forEach(({ video: v, url }) => {
         v.pause();
         v.removeAttribute('src');
         v.load();
+        URL.revokeObjectURL(url);
       });
       extraVideosRef.current.clear();
       if (voiceGraphRef.current) {
@@ -352,7 +358,18 @@ export function PreviewStage({
           .filter((id): id is string => Boolean(id && id !== project.media.screenBlobId))
       )
     );
-    const createdUrls: string[] = [];
+    const neededSet = new Set(neededIds);
+    // Prune videos whose clips were deleted so decoder RAM & object URLs release immediately
+    for (const [existingId, entry] of extraVideosRef.current.entries()) {
+      if (!neededSet.has(existingId)) {
+        entry.video.pause();
+        entry.video.removeAttribute('src');
+        entry.video.load();
+        URL.revokeObjectURL(entry.url);
+        extraVideosRef.current.delete(existingId);
+      }
+    }
+
     let cancelled = false;
 
     void Promise.all(
@@ -361,7 +378,6 @@ export function PreviewStage({
         const rec = await loadMediaBlob(id);
         if (cancelled || !rec) return;
         const url = URL.createObjectURL(rec.blob);
-        createdUrls.push(url);
         const v = document.createElement('video');
         v.src = url;
         v.preload = 'auto';
@@ -371,16 +387,20 @@ export function PreviewStage({
           v.onloadeddata = () => r();
           v.onerror = () => r();
         });
-        if (!cancelled) {
-          extraVideosRef.current.set(id, v);
-          schedulePausedDrawRef.current?.();
+        if (cancelled) {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+          URL.revokeObjectURL(url);
+          return;
         }
+        extraVideosRef.current.set(id, { video: v, url });
+        schedulePausedDrawRef.current?.();
       })
     );
 
     return () => {
       cancelled = true;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, [project?.clips, project?.media.screenBlobId]);
 
@@ -634,11 +654,13 @@ export function PreviewStage({
         if (lastSegKeyRef.current !== segKey) {
           lastSegKeyRef.current = segKey;
           isSegmentingRef.current = true;
-          void processWebcamFrame(wv, latestProject.webcamConfig)
+          void import('../../engine/vision/cameraSegmenter')
+            .then(({ processWebcamFrame }) => processWebcamFrame(wv, latestProject.webcamConfig))
             .then((res) => {
               segmentedWebcamRef.current = res;
               schedulePausedDrawRef.current?.();
             })
+            .catch(() => {})
             .finally(() => {
               isSegmentingRef.current = false;
             });
@@ -649,20 +671,22 @@ export function PreviewStage({
       }
 
       const activeMapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
-      const activeScreenVid =
+      const activeScreenMedia =
         (activeMapping?.clip.sourceBlobId
-          ? extraVideosRef.current.get(activeMapping.clip.sourceBlobId)
+          ? extraVideosRef.current.get(activeMapping.clip.sourceBlobId)?.video
           : null) ?? sv;
+      const activeScreenVideoEl =
+        activeScreenMedia instanceof HTMLVideoElement ? activeScreenMedia : null;
 
       let pending = false;
       if (!isPlaying && activeMapping) {
         const sourceSec = activeMapping.sourceTimeMs / 1000;
-        const seek = (video: HTMLVideoElement | null) => {
+        const seek = (video: HTMLMediaElement | null) => {
           if (!video || video.error) return false;
           requestCoalescedSeek(video, sourceSec);
           return video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
         };
-        const waitingForScreen = seek(activeScreenVid);
+        const waitingForScreen = seek(activeScreenMedia);
         const waitingForWebcam = latestProject.webcamConfig.enabled && seek(wv);
         pending = waitingForScreen || waitingForWebcam;
       }
@@ -677,8 +701,8 @@ export function PreviewStage({
       }
 
       const state = useProjectStore.getState();
-      if (!isPlaying && state.activeInspectorTab === 'background') {
-        captureLookThumbnailSource(latestProject.media.screenBlobId, activeScreenVid, activeTimeMs);
+      if (!isPlaying && state.activeInspectorTab === 'background' && activeScreenVideoEl) {
+        captureLookThumbnailSource(latestProject.media.screenBlobId, activeScreenVideoEl, activeTimeMs);
       }
       const previewLookId = state.previewLookId;
       const previewRecipe = previewLookId ? findLookRecipe(previewLookId) : undefined;
@@ -690,7 +714,7 @@ export function PreviewStage({
         renderTarget,
         activeTimeMs,
         {
-          screenVideo: activeScreenVid,
+          screenVideo: activeScreenVideoEl,
           webcamVideo: webcamVideoRef.current,
           segmentedWebcam: segmentedWebcamRef.current,
           customBgImage: customBgRef.current,

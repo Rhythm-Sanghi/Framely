@@ -184,7 +184,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     }
   }, [selectedClipId, selectedZoomId, selectedLayoutId, selectedAnnotationId, activeInspectorTab, timelineZoom, tracksViewportW]);
 
-  // Extract lightweight 120x68 filmstrip thumbnails per unique sourceBlobId with progressive updates
+  // Extract lightweight 120x68 filmstrip thumbnails per unique sourceBlobId with batched updates
   const clipBlobKey = project
     ? Array.from(
         new Set(project.clips.map((c) => c.sourceBlobId ?? project.media.screenBlobId))
@@ -203,12 +203,23 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
         continue;
       }
       setFilmstripStatus((prev) => ({ ...prev, [blobId]: 'loading' }));
+      let lastCommittedCount = 0;
       void extractClipFilmstrip(blobId, project.media.durationMs, ac.signal, (frames, status) => {
         if (ac.signal.aborted) return;
-        if (frames.length > 0) {
+        const shouldUpdateFrames =
+          frames.length > 0 &&
+          (status === 'ready' ||
+            lastCommittedCount === 0 ||
+            frames.length - lastCommittedCount >= 4);
+        if (shouldUpdateFrames) {
+          lastCommittedCount = frames.length;
           setFilmstrips((prev) => ({ ...prev, [blobId]: frames }));
         }
-        setFilmstripStatus((prev) => ({ ...prev, [blobId]: status }));
+        if (status !== 'loading' || lastCommittedCount === frames.length) {
+          setFilmstripStatus((prev) =>
+            prev[blobId] === status ? prev : { ...prev, [blobId]: status }
+          );
+        }
       });
     }
 
@@ -217,7 +228,13 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     };
   }, [project?.id, clipBlobKey, project?.media.durationMs]);
 
-  // Decode audio once per media blob and immediately release full 48kHz stereo buffer; skip silent video tracks
+  const clipTimingKey = project
+    ? project.clips.map((c) => `${c.id}:${c.sourceStartMs}:${c.sourceEndMs}:${c.speed}`).join('|')
+    : '';
+  const clipTimingKeyRef = useRef(clipTimingKey);
+  clipTimingKeyRef.current = clipTimingKey;
+
+  // Decode audio once per media blob and immediately release full 48kHz stereo buffer; guard huge files from OOM
   useEffect(() => {
     if (!project) return;
     if (!project.media.hasAudio) {
@@ -229,10 +246,17 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
     void loadMediaBlob(project.media.screenBlobId).then(async (rec) => {
       if (cancelled || !rec) return;
+      const MAX_AUTO_WAVEFORM_BLOB_BYTES = 120 * 1024 * 1024;
+      if (!rec.mimeType.startsWith('audio/') && rec.blob.size > MAX_AUTO_WAVEFORM_BLOB_BYTES) {
+        audioSummaryRef.current = null;
+        setWaveformPeaks([]);
+        return;
+      }
       const decoded = await decodeAudioFromBlob(rec.blob);
       if (cancelled) return;
       audioSummaryRef.current = decoded ? downsampleToMono16k(decoded) : null;
-      const peaks = extractTimelineWaveform(audioSummaryRef.current, project.clips, 480);
+      const latestClips = useProjectStore.getState().project?.clips ?? project.clips;
+      const peaks = extractTimelineWaveform(audioSummaryRef.current, latestClips, 480);
       setWaveformPeaks(peaks);
     });
 
@@ -242,12 +266,12 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     };
   }, [project?.id, project?.media.screenBlobId, project?.media.hasAudio]);
 
-  // Recompute waveform peaks whenever clips change
+  // Recompute waveform peaks only when clip timing boundaries actually change and audio summary exists
   useEffect(() => {
-    if (!project) return;
+    if (!project || !audioSummaryRef.current) return;
     const peaks = extractTimelineWaveform(audioSummaryRef.current, project.clips, 480);
     setWaveformPeaks(peaks);
-  }, [project?.clips]);
+  }, [clipTimingKey]);
 
   // Mouse-centered Ctrl+Wheel / Trackpad pinch zoom + horizontal wheel scrolling
   useEffect(() => {
