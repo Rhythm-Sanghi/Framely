@@ -24,9 +24,12 @@ import {
   clampWebcamSize,
   createPlacementFromWebcam,
   DEFAULT_CAPTION_CONFIG,
+  DEFAULT_CUSTOM_ASPECT_RATIO,
   DEFAULT_LOWER_THIRD,
   DEFAULT_RETENTION_BAR,
+  DEFAULT_STAGE_TRANSFORM,
   DEFAULT_WEBCAM_CONFIG,
+  clampCustomAspectRatio,
   ensureProjectDefaults,
   MAX_PROJECT_SNAPSHOTS,
   type AnnotationSegment,
@@ -39,6 +42,7 @@ import {
   type Clip,
   type ClipTransition,
   type CompositionLayoutMode,
+  type CustomAspectRatio,
   type InspectorTab,
   type LayoutSegment,
   type LowerThirdConfig,
@@ -48,6 +52,9 @@ import {
   type ProjectSnapshot,
   type RetentionBarConfig,
   type SilenceRegion,
+  type StageTransformConfig,
+  type TrackId,
+  type TrackState,
   type TitleCardSegment,
   type TranscriptWord,
   type VoiceoverClip,
@@ -81,6 +88,23 @@ export interface ToastMessage {
   type: 'info' | 'success' | 'error';
 }
 
+export type CopiedPropertyKind = 'transform' | 'appearance' | 'crop' | 'audio' | 'clip' | 'all-style';
+
+export interface CopiedPropertiesPayload {
+  kind: CopiedPropertyKind;
+  label: string;
+  stageTransform?: StageTransformConfig;
+  sourceCrop?: CanvasStyle['sourceCrop'];
+  appearance?: Pick<
+    CanvasStyle,
+    'paddingPercent' | 'borderRadius' | 'shadowIntensity' | 'insetBorder' | 'tiltIntensity' | 'motionBlurEnabled'
+  >;
+  audio?: Pick<AudioConfig, 'volume' | 'fadeInMs' | 'fadeOutMs' | 'noiseReduction' | 'voiceEnhance' | 'autoLevel'>;
+  clip?: Pick<Clip, 'speed' | 'volume' | 'transition' | 'transitionDurationMs'>;
+}
+
+export type SelectivePasteField = 'transform' | 'appearance' | 'crop' | 'audio' | 'clip';
+
 interface EditableProjectState {
   project: Project | null;
 }
@@ -90,11 +114,15 @@ interface UIAndPlaybackState {
   currentTimeMs: number;
   isPlaying: boolean;
   selectedClipId: string | null;
+  selectedClipIds: string[];
+  selectedClipAnchorId: string | null;
   selectedZoomId: string | null;
   selectedLayoutId: string | null;
   selectedAnnotationId: string | null;
   selectedTitleCardId: string | null;
   selectedCanvasItem: 'webcam' | 'lower-third' | null;
+  shuttleSpeed: number;
+  copiedProperties: CopiedPropertiesPayload | null;
   activeInspectorTab: InspectorTab;
   timelineZoom: number; // pixels per second (20..240)
   detectedSilences: SilenceRegion[];
@@ -163,8 +191,11 @@ interface ProjectActions {
   // Playback & UI
   setCurrentTimeMs: (ms: number) => void;
   setIsPlaying: (playing: boolean) => void;
+  setShuttleSpeed: (rate: number) => void;
   togglePlay: () => void;
   setSelectedClipId: (id: string | null) => void;
+  selectClip: (id: string | null, mode?: 'replace' | 'toggle' | 'range') => void;
+  clearSelection: () => void;
   setSelectedZoomId: (id: string | null) => void;
   setSelectedLayoutId: (id: string | null) => void;
   setSelectedAnnotationId: (id: string | null) => void;
@@ -197,10 +228,19 @@ interface ProjectActions {
   splitClipAt: (timelineMs: number) => void;
   insertFreezeFrameAt: (timelineMs: number, durationMs?: number) => void;
   deleteClip: (clipId: string) => void;
-  trimClip: (clipId: string, sourceStartMs: number, sourceEndMs: number) => void;
+  deleteSelectedClips: (options?: { ripple?: boolean }) => void;
+  duplicateSelectedClips: () => void;
+  moveSelectedClips: (targetIndex: number) => void;
+  trimClip: (clipId: string, sourceStartMs: number, sourceEndMs: number, options?: { ripple?: boolean }) => void;
   setClipSpeed: (clipId: string, speed: PlaybackSpeed) => void;
   setClipVolume: (clipId: string, volume: number) => void;
-  setClipTransition: (clipId: string, transition: ClipTransition) => void;
+  setClipTransition: (clipId: string, transition: ClipTransition, durationMs?: number) => void;
+  updateTrackSetting: (trackId: TrackId, partial: Partial<TrackState>) => void;
+  setSnappingEnabled: (enabled: boolean) => void;
+  setProjectFps: (fps: 30 | 60) => void;
+  copyProperties: (kind: CopiedPropertyKind) => boolean;
+  pasteProperties: (fields?: SelectivePasteField[]) => boolean;
+  resetStageTransform: () => void;
   appendClip: (clip: Omit<Clip, 'id'>) => void;
   removeSilenceRegions: (silences: SilenceRegion[]) => void;
   removeTimelineRanges: (ranges: { startTimeMs: number; endTimeMs: number }[]) => void;
@@ -504,6 +544,42 @@ function cutRangesFromClips(
   return nextClips.length > 0 ? nextClips : clips;
 }
 
+export function isTrackLocked(project: Project | null, trackId: TrackId): boolean {
+  return Boolean(project?.trackSettings?.[trackId]?.locked);
+}
+
+export function clampCustomAspect(custom?: CustomAspectRatio): CustomAspectRatio {
+  return clampCustomAspectRatio(custom ?? DEFAULT_CUSTOM_ASPECT_RATIO);
+}
+
+function applyCutShiftsToProject(
+  project: Project,
+  nextClips: Clip[],
+  cutRanges: { startTimeMs: number; endTimeMs: number }[],
+  extra?: Partial<Project>
+): Project {
+  const newTotal = getEditedDurationMs(nextClips);
+  return {
+    ...project,
+    ...extra,
+    clips: nextClips,
+    zoomSegments: isTrackLocked(project, 'zoom')
+      ? project.zoomSegments
+      : shiftSegmentsForCuts(project.zoomSegments, cutRanges, newTotal, 250) ?? [],
+    layoutSegments: isTrackLocked(project, 'layout')
+      ? project.layoutSegments
+      : shiftSegmentsForCuts(project.layoutSegments, cutRanges, newTotal, 200),
+    annotations: isTrackLocked(project, 'overlays')
+      ? project.annotations
+      : shiftSegmentsForCuts(project.annotations, cutRanges, newTotal, 200),
+    titleCards: isTrackLocked(project, 'overlays')
+      ? project.titleCards
+      : shiftSegmentsForCuts(project.titleCards, cutRanges, newTotal, 200),
+    chapters: shiftChaptersForCuts(project.chapters, cutRanges, newTotal),
+    updatedAt: Date.now(),
+  };
+}
+
 export const useProjectStore = create<ProjectStore>()(
   temporal(
     (set, get) => ({
@@ -512,11 +588,15 @@ export const useProjectStore = create<ProjectStore>()(
       currentTimeMs: 0,
       isPlaying: false,
       selectedClipId: null,
+      selectedClipIds: [],
+      selectedClipAnchorId: null,
       selectedZoomId: null,
       selectedLayoutId: null,
       selectedAnnotationId: null,
       selectedTitleCardId: null,
       selectedCanvasItem: null,
+      shuttleSpeed: 1,
+      copiedProperties: null,
       activeInspectorTab: 'background',
       timelineZoom: 80,
       detectedSilences: [],
@@ -573,7 +653,10 @@ export const useProjectStore = create<ProjectStore>()(
           ...(isDemo ? { activeInspectorTab: 'background' as const } : {}),
           currentTimeMs: 0,
           isPlaying: false,
+          shuttleSpeed: 1,
           selectedClipId: project?.clips[0]?.id ?? null,
+          selectedClipIds: project?.clips[0]?.id ? [project.clips[0].id] : [],
+          selectedClipAnchorId: project?.clips[0]?.id ?? null,
           selectedZoomId: null,
           selectedLayoutId: null,
           selectedAnnotationId: null,
@@ -719,6 +802,8 @@ export const useProjectStore = create<ProjectStore>()(
           return {
             project: updated,
             selectedClipId: updated.clips[0]?.id ?? null,
+            selectedClipIds: updated.clips[0]?.id ? [updated.clips[0].id] : [],
+            selectedClipAnchorId: updated.clips[0]?.id ?? null,
             currentTimeMs: Math.min(state.currentTimeMs, newTotal),
             detectedSilences: [],
           };
@@ -749,9 +834,15 @@ export const useProjectStore = create<ProjectStore>()(
               ...(nextWebcam.aspectPlacements ?? {}),
               [prevAspect]: currentPlacement,
             };
+            const prevPlacement =
+              placements[nextAspect];
             const restoredPlacement: AspectCameraPlacement =
-              placements[nextAspect] ?? {
+              prevPlacement ?? {
                 ...currentPlacement,
+                sizePercent:
+                  nextAspect === '9:16' || nextAspect === '4:5'
+                    ? clampWebcamSize(Math.min(currentPlacement.sizePercent, 24))
+                    : currentPlacement.sizePercent,
               };
             placements[nextAspect] = restoredPlacement;
 
@@ -783,6 +874,18 @@ export const useProjectStore = create<ProjectStore>()(
           const nextCanvas: CanvasStyle = {
             ...prevCanvas,
             ...partial,
+            ...(partial.customAspectRatio
+              ? { customAspectRatio: clampCustomAspect(partial.customAspectRatio) }
+              : {}),
+            ...(partial.stageTransform
+              ? {
+                  stageTransform: {
+                    ...DEFAULT_STAGE_TRANSFORM,
+                    ...prevCanvas.stageTransform,
+                    ...partial.stageTransform,
+                  },
+                }
+              : {}),
             compositionLayout: nextCompositionLayout,
             compositionByAspect: nextCompByAspect,
           };
@@ -1108,9 +1211,70 @@ export const useProjectStore = create<ProjectStore>()(
         set({ currentTimeMs: clamped });
       },
 
-      setIsPlaying: (isPlaying) => set({ isPlaying }),
-      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying })),
-      setSelectedClipId: (selectedClipId) => set({ selectedClipId }),
+      setIsPlaying: (isPlaying) => set({ isPlaying, ...(isPlaying ? {} : { shuttleSpeed: 1 }) }),
+      setShuttleSpeed: (shuttleSpeed) => set({ shuttleSpeed }),
+      togglePlay: () => set((state) => ({ isPlaying: !state.isPlaying, shuttleSpeed: 1 })),
+      setSelectedClipId: (selectedClipId) =>
+        set({
+          selectedClipId,
+          selectedClipIds: selectedClipId ? [selectedClipId] : [],
+          selectedClipAnchorId: selectedClipId,
+        }),
+      selectClip: (clipId, mode = 'replace') =>
+        set((state) => {
+          if (!clipId || !state.project) {
+            return { selectedClipId: null, selectedClipIds: [], selectedClipAnchorId: null };
+          }
+          const clips = state.project.clips;
+          if (!clips.some((c) => c.id === clipId)) return state;
+          if (mode === 'replace') {
+            return {
+              selectedClipId: clipId,
+              selectedClipIds: [clipId],
+              selectedClipAnchorId: clipId,
+            };
+          }
+          if (mode === 'toggle') {
+            const exists = state.selectedClipIds.includes(clipId);
+            const nextIds = exists
+              ? state.selectedClipIds.filter((id) => id !== clipId)
+              : [...state.selectedClipIds, clipId];
+            return {
+              selectedClipIds: nextIds,
+              selectedClipId: nextIds.length > 0 ? nextIds[nextIds.length - 1] : null,
+              selectedClipAnchorId: clipId,
+            };
+          }
+          const anchorId = state.selectedClipAnchorId ?? state.selectedClipId ?? clipId;
+          const aIdx = clips.findIndex((c) => c.id === anchorId);
+          const bIdx = clips.findIndex((c) => c.id === clipId);
+          if (aIdx < 0 || bIdx < 0) {
+            return {
+              selectedClipId: clipId,
+              selectedClipIds: [clipId],
+              selectedClipAnchorId: clipId,
+            };
+          }
+          const lo = Math.min(aIdx, bIdx);
+          const hi = Math.max(aIdx, bIdx);
+          const rangeIds = clips.slice(lo, hi + 1).map((c) => c.id);
+          return {
+            selectedClipId: clipId,
+            selectedClipIds: rangeIds,
+            selectedClipAnchorId: anchorId,
+          };
+        }),
+      clearSelection: () =>
+        set({
+          selectedClipId: null,
+          selectedClipIds: [],
+          selectedClipAnchorId: null,
+          selectedZoomId: null,
+          selectedLayoutId: null,
+          selectedAnnotationId: null,
+          selectedTitleCardId: null,
+          selectedCanvasItem: null,
+        }),
       setSelectedZoomId: (selectedZoomId) =>
         set((state) => ({
           selectedZoomId,
@@ -1206,7 +1370,11 @@ export const useProjectStore = create<ProjectStore>()(
           },
         })),
 
-      splitClipAt: (timelineMs) =>
+      splitClipAt: (timelineMs) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to split clips.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project) return state;
           let cursor = 0;
@@ -1255,9 +1423,14 @@ export const useProjectStore = create<ProjectStore>()(
           };
           schedulePersist(updated);
           return { project: updated };
-        }),
+        });
+      },
 
-      insertFreezeFrameAt: (timelineMs, durationMs = 2000) =>
+      insertFreezeFrameAt: (timelineMs, durationMs = 2000) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to insert a freeze frame.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project || state.project.clips.length === 0) return state;
           const safeDur = Math.max(300, Math.round(durationMs));
@@ -1364,9 +1537,14 @@ export const useProjectStore = create<ProjectStore>()(
             project: updated,
             selectedClipId: freezeClipId ?? state.selectedClipId,
           };
-        }),
+        });
+      },
 
-      deleteClip: (clipId) =>
+      deleteClip: (clipId) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to delete clips.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project || state.project.clips.length <= 1) return state;
           const idx = state.project.clips.findIndex((c) => c.id === clipId);
@@ -1375,28 +1553,236 @@ export const useProjectStore = create<ProjectStore>()(
           const cutRanges = [{ startTimeMs: bounds.startMs, endTimeMs: bounds.endMs }];
           const nextClips = state.project.clips.filter((c) => c.id !== clipId);
           const newTotal = getEditedDurationMs(nextClips);
+          const updated = applyCutShiftsToProject(state.project, nextClips, cutRanges);
+          schedulePersist(updated);
+          const fallbackId = nextClips[Math.min(idx, nextClips.length - 1)]?.id ?? null;
+          return {
+            project: updated,
+            selectedClipId: fallbackId,
+            selectedClipIds: fallbackId ? [fallbackId] : [],
+            selectedClipAnchorId: fallbackId,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+          };
+        });
+      },
+
+      deleteSelectedClips: (options) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to delete clips.', 'info');
+          return;
+        }
+        const pre = get();
+        const preTargets =
+          pre.selectedClipIds.length > 0
+            ? pre.selectedClipIds
+            : pre.selectedClipId
+            ? [pre.selectedClipId]
+            : [];
+        if (pre.project && preTargets.length > 0) {
+          const targetSet = new Set(preTargets);
+          if (pre.project.clips.filter((c) => !targetSet.has(c.id)).length === 0) {
+            get().addToast('Keep at least one clip on the timeline.', 'info');
+            return;
+          }
+        }
+        set((state) => {
+          if (!state.project) return state;
+          const targets =
+            state.selectedClipIds.length > 0
+              ? state.selectedClipIds
+              : state.selectedClipId
+              ? [state.selectedClipId]
+              : [];
+          if (targets.length === 0) return state;
+          const targetSet = new Set(targets);
+          const nextClips = state.project.clips.filter((c) => !targetSet.has(c.id));
+          if (nextClips.length === 0 || nextClips.length === state.project.clips.length) return state;
+
+          const ripple = options?.ripple !== false;
+          const cutRanges: { startTimeMs: number; endTimeMs: number }[] = [];
+          if (ripple) {
+            state.project.clips.forEach((c, ci) => {
+              if (targetSet.has(c.id)) {
+                const b = getClipTimelineBounds(state.project!.clips, ci);
+                cutRanges.push({ startTimeMs: b.startMs, endTimeMs: b.endMs });
+              }
+            });
+          }
+
+          const newTotal = getEditedDurationMs(nextClips);
+          const lockZoom = isTrackLocked(state.project, 'zoom');
+          const lockLayout = isTrackLocked(state.project, 'layout');
+          const lockOverlays = isTrackLocked(state.project, 'overlays');
+
+          const clampSegments = <T extends { startTimeMs: number; endTimeMs: number }>(
+            segs: T[] | undefined,
+            minDur: number
+          ) =>
+            segs
+              ?.filter((s) => s.startTimeMs < newTotal - 80)
+              .map((s) => ({
+                ...s,
+                endTimeMs: Math.min(newTotal, Math.max(s.startTimeMs + minDur, s.endTimeMs)),
+              }));
+
           const updated: Project = {
             ...state.project,
             clips: nextClips,
-            zoomSegments:
-              shiftSegmentsForCuts(state.project.zoomSegments, cutRanges, newTotal, 250) ?? [],
-            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, cutRanges, newTotal, 200),
-            annotations: shiftSegmentsForCuts(state.project.annotations, cutRanges, newTotal, 200),
-            titleCards: shiftSegmentsForCuts(state.project.titleCards, cutRanges, newTotal, 200),
-            chapters: shiftChaptersForCuts(state.project.chapters, cutRanges, newTotal),
+            zoomSegments: lockZoom
+              ? state.project.zoomSegments
+              : ripple
+              ? shiftSegmentsForCuts(state.project.zoomSegments, cutRanges, newTotal, 250) ?? []
+              : clampSegments(state.project.zoomSegments, 250) ?? [],
+            layoutSegments: lockLayout
+              ? state.project.layoutSegments
+              : ripple
+              ? shiftSegmentsForCuts(state.project.layoutSegments, cutRanges, newTotal, 200)
+              : clampSegments(state.project.layoutSegments, 200),
+            annotations: lockOverlays
+              ? state.project.annotations
+              : ripple
+              ? shiftSegmentsForCuts(state.project.annotations, cutRanges, newTotal, 200)
+              : clampSegments(state.project.annotations, 200),
+            titleCards: lockOverlays
+              ? state.project.titleCards
+              : ripple
+              ? shiftSegmentsForCuts(state.project.titleCards, cutRanges, newTotal, 200)
+              : clampSegments(state.project.titleCards, 200),
+            chapters: ripple
+              ? shiftChaptersForCuts(state.project.chapters, cutRanges, newTotal)
+              : state.project.chapters?.filter((ch) => ch.timeMs <= newTotal),
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
+          const nextSel = nextClips[0]?.id ?? null;
           return {
             project: updated,
-            selectedClipId: nextClips[0]?.id ?? null,
+            selectedClipId: nextSel,
+            selectedClipIds: nextSel ? [nextSel] : [],
+            selectedClipAnchorId: nextSel,
             currentTimeMs: Math.min(state.currentTimeMs, newTotal),
           };
-        }),
+        });
+      },
 
-      trimClip: (clipId, sourceStartMs, sourceEndMs) =>
+      duplicateSelectedClips: () => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to duplicate clips.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project) return state;
+          const selSet = new Set(
+            state.selectedClipIds.length > 0
+              ? state.selectedClipIds
+              : state.selectedClipId
+              ? [state.selectedClipId]
+              : []
+          );
+          if (selSet.size === 0) return state;
+          let lastSelectedIdx = -1;
+          const clones: Clip[] = [];
+          let addedDurationMs = 0;
+          state.project.clips.forEach((c, idx) => {
+            if (selSet.has(c.id)) {
+              lastSelectedIdx = idx;
+              clones.push({ ...c, id: createId('clip') });
+              addedDurationMs += getClipDurationMs(c);
+            }
+          });
+          if (clones.length === 0 || lastSelectedIdx < 0) return state;
+
+          const insertPointMs = getClipTimelineBounds(state.project.clips, lastSelectedIdx).endMs;
+          const nextClips = [
+            ...state.project.clips.slice(0, lastSelectedIdx + 1),
+            ...clones,
+            ...state.project.clips.slice(lastSelectedIdx + 1),
+          ];
+
+          const shiftAfter = <T extends { startTimeMs: number; endTimeMs: number }>(
+            arr: T[] | undefined
+          ) =>
+            arr?.map((seg) =>
+              seg.startTimeMs >= insertPointMs
+                ? {
+                    ...seg,
+                    startTimeMs: seg.startTimeMs + addedDurationMs,
+                    endTimeMs: seg.endTimeMs + addedDurationMs,
+                  }
+                : seg
+            );
+
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            zoomSegments: isTrackLocked(state.project, 'zoom')
+              ? state.project.zoomSegments
+              : shiftAfter(state.project.zoomSegments) ?? [],
+            layoutSegments: isTrackLocked(state.project, 'layout')
+              ? state.project.layoutSegments
+              : shiftAfter(state.project.layoutSegments),
+            annotations: isTrackLocked(state.project, 'overlays')
+              ? state.project.annotations
+              : shiftAfter(state.project.annotations),
+            titleCards: isTrackLocked(state.project, 'overlays')
+              ? state.project.titleCards
+              : shiftAfter(state.project.titleCards),
+            chapters: state.project.chapters?.map((ch) =>
+              ch.timeMs >= insertPointMs ? { ...ch, timeMs: ch.timeMs + addedDurationMs } : ch
+            ),
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          const cloneIds = clones.map((c) => c.id);
+          return {
+            project: updated,
+            selectedClipId: cloneIds[0] ?? null,
+            selectedClipIds: cloneIds,
+            selectedClipAnchorId: cloneIds[0] ?? null,
+          };
+        });
+      },
+
+      moveSelectedClips: (targetIndex) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to reorder clips.', 'info');
+          return;
+        }
+        set((state) => {
+          if (!state.project) return state;
+          const clips = state.project.clips;
+          const selSet = new Set(
+            state.selectedClipIds.length > 0
+              ? state.selectedClipIds
+              : state.selectedClipId
+              ? [state.selectedClipId]
+              : []
+          );
+          if (selSet.size === 0 || clips.length < 2) return state;
+          const moving = clips.filter((c) => selSet.has(c.id));
+          const remaining = clips.filter((c) => !selSet.has(c.id));
+          const clampedIdx = Math.max(0, Math.min(remaining.length, targetIndex));
+          const nextClips = [
+            ...remaining.slice(0, clampedIdx),
+            ...moving,
+            ...remaining.slice(clampedIdx),
+          ];
+          const unchanged = nextClips.every((c, idx) => c.id === clips[idx].id);
+          if (unchanged) return state;
+          const updated: Project = {
+            ...state.project,
+            clips: nextClips,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        });
+      },
+
+      trimClip: (clipId, sourceStartMs, sourceEndMs, options) =>
+        set((state) => {
+          if (!state.project) return state;
+          if (isTrackLocked(state.project, 'video')) return state;
           const idx = state.project.clips.findIndex((c) => c.id === clipId);
           const oldBounds = idx >= 0 ? getClipTimelineBounds(state.project.clips, idx) : null;
           const nextClips = state.project.clips.map((c) => {
@@ -1407,31 +1793,74 @@ export const useProjectStore = create<ProjectStore>()(
             return { ...c, sourceStartMs: safeStart, sourceEndMs: safeEnd };
           });
           const newTotal = getEditedDurationMs(nextClips);
+          const ripple = options?.ripple !== false;
+          let nextZoom = state.project.zoomSegments;
+          let nextLayout = state.project.layoutSegments;
+          let nextAnns = state.project.annotations;
+          let nextCards = state.project.titleCards;
           let nextChapters = state.project.chapters;
+
           if (oldBounds && idx >= 0) {
             const newBounds = getClipTimelineBounds(nextClips, idx);
             const delta = newBounds.endMs - oldBounds.endMs;
-            if (Math.abs(delta) > 1 && nextChapters) {
-              nextChapters = nextChapters.map((ch) =>
-                ch.timeMs >= oldBounds.endMs
-                  ? { ...ch, timeMs: Math.max(0, Math.min(newTotal, Math.round(ch.timeMs + delta))) }
-                  : { ...ch, timeMs: Math.min(newTotal, ch.timeMs) }
-              );
+            if (ripple && Math.abs(delta) > 1) {
+              const shiftDownstream = <T extends { startTimeMs: number; endTimeMs: number }>(
+                segs: T[],
+                minDur: number
+              ) =>
+                segs
+                  .map((seg) => {
+                    if (seg.startTimeMs >= oldBounds.endMs - 5) {
+                      const s = Math.max(0, Math.round(seg.startTimeMs + delta));
+                      const e = Math.min(newTotal, Math.max(s + minDur, Math.round(seg.endTimeMs + delta)));
+                      return { ...seg, startTimeMs: s, endTimeMs: e };
+                    }
+                    return {
+                      ...seg,
+                      endTimeMs: Math.min(newTotal, Math.max(seg.startTimeMs + minDur, seg.endTimeMs)),
+                    };
+                  })
+                  .filter((seg) => seg.endTimeMs - seg.startTimeMs >= minDur && seg.startTimeMs < newTotal);
+
+              if (!isTrackLocked(state.project, 'zoom')) {
+                nextZoom = shiftDownstream(nextZoom, 250);
+              }
+              if (!isTrackLocked(state.project, 'layout') && nextLayout) {
+                nextLayout = shiftDownstream(nextLayout, 200);
+              }
+              if (!isTrackLocked(state.project, 'overlays')) {
+                if (nextAnns) nextAnns = shiftDownstream(nextAnns, 200);
+                if (nextCards) nextCards = shiftDownstream(nextCards, 200);
+              }
+              if (nextChapters) {
+                nextChapters = nextChapters.map((ch) =>
+                  ch.timeMs >= oldBounds.endMs - 5
+                    ? { ...ch, timeMs: Math.max(0, Math.min(newTotal, Math.round(ch.timeMs + delta))) }
+                    : { ...ch, timeMs: Math.min(newTotal, ch.timeMs) }
+                );
+              }
             }
           }
           const updated: Project = {
             ...state.project,
             clips: nextClips,
+            zoomSegments: nextZoom,
+            layoutSegments: nextLayout,
+            annotations: nextAnns,
+            titleCards: nextCards,
             chapters: nextChapters,
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
-          return { project: updated };
+          return {
+            project: updated,
+            currentTimeMs: Math.min(state.currentTimeMs, newTotal),
+          };
         }),
 
       setClipSpeed: (clipId, speed) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'video')) return state;
           const nextClips = state.project.clips.map((c) =>
             c.id === clipId ? { ...c, speed } : c
           );
@@ -1442,7 +1871,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       setClipVolume: (clipId, volume) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'audio')) return state;
           const safeVol = Math.max(0, Math.min(1.5, volume));
           const nextClips = state.project.clips.map((c) =>
             c.id === clipId ? { ...c, volume: safeVol } : c
@@ -1452,18 +1881,218 @@ export const useProjectStore = create<ProjectStore>()(
           return { project: updated };
         }),
 
-      setClipTransition: (clipId, transition) =>
+      setClipTransition: (clipId, transition, durationMs) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'video')) return state;
+          const safeDur =
+            typeof durationMs === 'number'
+              ? Math.max(120, Math.min(2000, Math.round(durationMs)))
+              : undefined;
           const nextClips = state.project.clips.map((c) =>
-            c.id === clipId ? { ...c, transition } : c
+            c.id === clipId
+              ? {
+                  ...c,
+                  transition,
+                  ...(safeDur !== undefined ? { transitionDurationMs: safeDur } : {}),
+                }
+              : c
           );
           const updated: Project = { ...state.project, clips: nextClips, updatedAt: Date.now() };
           schedulePersist(updated);
           return { project: updated };
         }),
 
-      appendClip: (clip) =>
+      updateTrackSetting: (trackId, partial) =>
+        set((state) => {
+          if (!state.project) return state;
+          const prev = state.project.trackSettings ?? {};
+          const nextTrack = {
+            ...prev[trackId],
+            ...partial,
+          };
+          const updated: Project = {
+            ...state.project,
+            trackSettings: {
+              ...prev,
+              [trackId]: nextTrack,
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setSnappingEnabled: (enabled) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            snappingEnabled: enabled,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      setProjectFps: (fps) =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            fps,
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      resetStageTransform: () =>
+        set((state) => {
+          if (!state.project) return state;
+          const updated: Project = {
+            ...state.project,
+            canvasStyle: {
+              ...state.project.canvasStyle,
+              stageTransform: { ...DEFAULT_STAGE_TRANSFORM },
+            },
+            updatedAt: Date.now(),
+          };
+          schedulePersist(updated);
+          return { project: updated };
+        }),
+
+      copyProperties: (kind) => {
+        const state = get();
+        const proj = state.project;
+        if (!proj) return false;
+        const selClip =
+          proj.clips.find((c) => c.id === state.selectedClipId) ?? proj.clips[0];
+        const cs = proj.canvasStyle;
+        const ac = proj.audioConfig;
+        const payload: CopiedPropertiesPayload = {
+          kind,
+          label:
+            kind === 'transform'
+              ? 'Stage Transform'
+              : kind === 'appearance'
+              ? 'Frame Appearance'
+              : kind === 'crop'
+              ? 'Source Crop'
+              : kind === 'audio'
+              ? 'Audio Settings'
+              : kind === 'clip'
+              ? 'Clip Settings'
+              : 'Stage Style & Audio',
+        };
+        if (kind === 'transform' || kind === 'all-style') {
+          payload.stageTransform = {
+            ...DEFAULT_STAGE_TRANSFORM,
+            ...cs.stageTransform,
+          };
+        }
+        if (kind === 'appearance' || kind === 'all-style') {
+          payload.appearance = {
+            paddingPercent: cs.paddingPercent,
+            borderRadius: cs.borderRadius,
+            shadowIntensity: cs.shadowIntensity,
+            insetBorder: cs.insetBorder,
+            tiltIntensity: cs.tiltIntensity,
+            motionBlurEnabled: cs.motionBlurEnabled,
+          };
+        }
+        if (kind === 'crop' || kind === 'all-style') {
+          payload.sourceCrop = cs.sourceCrop ? { ...cs.sourceCrop } : { top: 0, right: 0, bottom: 0, left: 0 };
+        }
+        if (kind === 'audio' || kind === 'all-style') {
+          payload.audio = {
+            volume: ac.volume,
+            fadeInMs: ac.fadeInMs,
+            fadeOutMs: ac.fadeOutMs,
+            noiseReduction: ac.noiseReduction,
+            voiceEnhance: ac.voiceEnhance,
+            autoLevel: ac.autoLevel,
+          };
+        }
+        if ((kind === 'clip' || kind === 'all-style') && selClip) {
+          payload.clip = {
+            speed: selClip.speed,
+            volume: selClip.volume ?? 1,
+            transition: selClip.transition ?? 'cut',
+            transitionDurationMs: selClip.transitionDurationMs ?? 350,
+          };
+        }
+        set({ copiedProperties: payload });
+        state.addToast(`Copied ${payload.label}.`, 'info');
+        return true;
+      },
+
+      pasteProperties: (fields) => {
+        const state = get();
+        const proj = state.project;
+        const cp = state.copiedProperties;
+        if (!proj || !cp) return false;
+        const allowField = (f: SelectivePasteField) => !fields || fields.includes(f);
+        let nextCanvas = { ...proj.canvasStyle };
+        let nextAudio = { ...proj.audioConfig };
+        let nextClips = proj.clips;
+
+        if (allowField('transform') && cp.stageTransform) {
+          nextCanvas = { ...nextCanvas, stageTransform: { ...cp.stageTransform } };
+        }
+        if (allowField('appearance') && cp.appearance) {
+          nextCanvas = { ...nextCanvas, ...cp.appearance };
+        }
+        if (allowField('crop') && cp.sourceCrop) {
+          nextCanvas = { ...nextCanvas, sourceCrop: { ...cp.sourceCrop } };
+        }
+        if (allowField('audio') && cp.audio && !isTrackLocked(proj, 'audio')) {
+          nextAudio = { ...nextAudio, ...cp.audio };
+        }
+        if (allowField('clip') && cp.clip && !isTrackLocked(proj, 'video')) {
+          const targetSet = new Set(
+            state.selectedClipIds.length > 0
+              ? state.selectedClipIds
+              : state.selectedClipId
+              ? [state.selectedClipId]
+              : []
+          );
+          if (targetSet.size > 0) {
+            nextClips = proj.clips.map((c) => {
+              if (!targetSet.has(c.id)) return c;
+              const isFirst = proj.clips[0]?.id === c.id;
+              return {
+                ...c,
+                ...(c.isFreeze ? {} : { speed: cp.clip!.speed }),
+                volume: cp.clip!.volume,
+                ...(isFirst && cp.clip!.transition !== 'fade-from-black'
+                  ? {}
+                  : {
+                      transition: cp.clip!.transition,
+                      transitionDurationMs: cp.clip!.transitionDurationMs,
+                    }),
+              };
+            });
+          }
+        }
+
+        const updated: Project = {
+          ...proj,
+          canvasStyle: nextCanvas,
+          audioConfig: nextAudio,
+          clips: nextClips,
+          updatedAt: Date.now(),
+        };
+        schedulePersist(updated);
+        set({ project: updated });
+        state.addToast(`Pasted ${cp.label}.`, 'success');
+        return true;
+      },
+
+      appendClip: (clip) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to append clips.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project) return state;
           const newClip: Clip = { ...clip, id: createId('clip') };
@@ -1473,57 +2102,59 @@ export const useProjectStore = create<ProjectStore>()(
             updatedAt: Date.now(),
           };
           schedulePersist(updated);
-          return { project: updated, selectedClipId: newClip.id };
-        }),
+          return {
+            project: updated,
+            selectedClipId: newClip.id,
+            selectedClipIds: [newClip.id],
+            selectedClipAnchorId: newClip.id,
+          };
+        });
+      },
 
-      removeSilenceRegions: (silences) =>
+      removeSilenceRegions: (silences) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to remove silences.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project || silences.length === 0) return state;
           const nextClips = cutRangesFromClips(state.project.clips, silences);
           const newTotal = getEditedDurationMs(nextClips);
-          const updated: Project = {
-            ...state.project,
-            clips: nextClips,
-            zoomSegments:
-              shiftSegmentsForCuts(state.project.zoomSegments, silences, newTotal, 250) ?? [],
-            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, silences, newTotal, 200),
-            annotations: shiftSegmentsForCuts(state.project.annotations, silences, newTotal, 200),
-            titleCards: shiftSegmentsForCuts(state.project.titleCards, silences, newTotal, 200),
-            chapters: shiftChaptersForCuts(state.project.chapters, silences, newTotal),
-            updatedAt: Date.now(),
-          };
+          const updated = applyCutShiftsToProject(state.project, nextClips, silences);
           schedulePersist(updated);
+          const firstId = nextClips[0]?.id ?? null;
           return {
             project: updated,
             detectedSilences: [],
             currentTimeMs: Math.min(state.currentTimeMs, newTotal),
-            selectedClipId: nextClips[0]?.id ?? null,
+            selectedClipId: firstId,
+            selectedClipIds: firstId ? [firstId] : [],
+            selectedClipAnchorId: firstId,
           };
-        }),
+        });
+      },
 
-      removeTimelineRanges: (ranges) =>
+      removeTimelineRanges: (ranges) => {
+        if (isTrackLocked(get().project, 'video')) {
+          get().addToast('Video track is locked. Unlock it to cut timeline ranges.', 'info');
+          return;
+        }
         set((state) => {
           if (!state.project || ranges.length === 0) return state;
           const nextClips = cutRangesFromClips(state.project.clips, ranges);
           const newTotal = getEditedDurationMs(nextClips);
-          const updated: Project = {
-            ...state.project,
-            clips: nextClips,
-            zoomSegments:
-              shiftSegmentsForCuts(state.project.zoomSegments, ranges, newTotal, 250) ?? [],
-            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, ranges, newTotal, 200),
-            annotations: shiftSegmentsForCuts(state.project.annotations, ranges, newTotal, 200),
-            titleCards: shiftSegmentsForCuts(state.project.titleCards, ranges, newTotal, 200),
-            chapters: shiftChaptersForCuts(state.project.chapters, ranges, newTotal),
-            updatedAt: Date.now(),
-          };
+          const updated = applyCutShiftsToProject(state.project, nextClips, ranges);
           schedulePersist(updated);
+          const firstId = nextClips[0]?.id ?? null;
           return {
             project: updated,
             currentTimeMs: Math.min(state.currentTimeMs, newTotal),
-            selectedClipId: nextClips[0]?.id ?? null,
+            selectedClipId: firstId,
+            selectedClipIds: firstId ? [firstId] : [],
+            selectedClipAnchorId: firstId,
           };
-        }),
+        });
+      },
 
       resetActiveComposition: () =>
         set((state) => {
@@ -1629,6 +2260,10 @@ export const useProjectStore = create<ProjectStore>()(
         }),
 
       addZoomSegment: (segment) => {
+        if (isTrackLocked(get().project, 'zoom')) {
+          get().addToast('Zoom track is locked. Unlock it to add zoom regions.', 'info');
+          return '';
+        }
         const id = createId('zoom');
         set((state) => {
           if (!state.project) return state;
@@ -1655,7 +2290,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       updateZoomSegment: (id, partial) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'zoom')) return state;
           const total = getEditedDurationMs(state.project.clips);
           const nextZooms = state.project.zoomSegments
             .map((z) => {
@@ -1685,7 +2320,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       deleteZoomSegment: (id) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'zoom')) return state;
           const updated: Project = {
             ...state.project,
             zoomSegments: state.project.zoomSegments.filter((z) => z.id !== id),
@@ -1763,19 +2398,9 @@ export const useProjectStore = create<ProjectStore>()(
           );
           const nextClips = cutRangesFromClips(state.project.clips, ranges);
           const newTotal = getEditedDurationMs(nextClips);
-
-          const updated: Project = {
-            ...state.project,
+          const updated = applyCutShiftsToProject(state.project, nextClips, ranges, {
             transcript: nextTranscript,
-            clips: nextClips,
-            zoomSegments:
-              shiftSegmentsForCuts(state.project.zoomSegments, ranges, newTotal, 250) ?? [],
-            layoutSegments: shiftSegmentsForCuts(state.project.layoutSegments, ranges, newTotal, 200),
-            annotations: shiftSegmentsForCuts(state.project.annotations, ranges, newTotal, 200),
-            titleCards: shiftSegmentsForCuts(state.project.titleCards, ranges, newTotal, 200),
-            chapters: shiftChaptersForCuts(state.project.chapters, ranges, newTotal),
-            updatedAt: Date.now(),
-          };
+          });
           schedulePersist(updated);
           return {
             project: updated,
@@ -1784,6 +2409,10 @@ export const useProjectStore = create<ProjectStore>()(
         }),
 
       addLayoutSegment: (segment) => {
+        if (isTrackLocked(get().project, 'layout')) {
+          get().addToast('Layout track is locked. Unlock it to edit layouts.', 'info');
+          return '';
+        }
         const id = createId('layout');
         set((state) => {
           if (!state.project) return state;
@@ -1806,7 +2435,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       updateLayoutSegment: (id, partial) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'layout')) return state;
           const total = getEditedDurationMs(state.project.clips);
           const next = (state.project.layoutSegments ?? [])
             .map((l) => {
@@ -1828,7 +2457,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       deleteLayoutSegment: (id) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'layout')) return state;
           const updated: Project = {
             ...state.project,
             layoutSegments: (state.project.layoutSegments ?? []).filter((l) => l.id !== id),
@@ -1842,6 +2471,10 @@ export const useProjectStore = create<ProjectStore>()(
         }),
 
       addAnnotation: (ann) => {
+        if (isTrackLocked(get().project, 'overlays')) {
+          get().addToast('Overlays track is locked. Unlock it to edit overlays.', 'info');
+          return '';
+        }
         const id = createId('ann');
         set((state) => {
           if (!state.project) return state;
@@ -1886,7 +2519,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       updateAnnotation: (id, partial) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'overlays')) return state;
           const total = getEditedDurationMs(state.project.clips);
           const next = (state.project.annotations ?? []).map((a) => {
             if (a.id !== id) return a;
@@ -1906,7 +2539,7 @@ export const useProjectStore = create<ProjectStore>()(
 
       deleteAnnotation: (id) =>
         set((state) => {
-          if (!state.project) return state;
+          if (!state.project || isTrackLocked(state.project, 'overlays')) return state;
           const updated: Project = {
             ...state.project,
             annotations: (state.project.annotations ?? []).filter((a) => a.id !== id),
