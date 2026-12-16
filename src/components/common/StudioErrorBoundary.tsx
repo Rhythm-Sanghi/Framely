@@ -5,7 +5,7 @@ import { buildGitHubIssueUrl } from '../../config/support';
 import {
   projectHasPrivacyOverlays,
   UNREDACTED_ARCHIVE_WARNING,
-} from '../../engine/storage/projectArchive';
+} from '../../engine/storage/privacyArchiveHelpers';
 import { useProjectStore } from '../../store/useProjectStore';
 
 interface StudioErrorBoundaryProps {

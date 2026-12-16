@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, VolumeX } from 'lucide-react';
-import { Button } from '../ui';
+import { Button } from '../ui/Button';
 
 type Version = 'raw' | 'finished';
 const versions = ['finished', 'raw'] as const;

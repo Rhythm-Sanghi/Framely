@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Download, Link2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
-import { Button } from '../ui';
+import { Button } from '../ui/Button';
 
 export const SHOWCASE_MEDIA = '/media/showcase';
 export const SHOWCASE_ARCHIVE = SHOWCASE_MEDIA + '/release-polished.framely';

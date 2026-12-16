@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import {
   ChevronLeft,
   X,
@@ -37,12 +37,25 @@ import {
 } from '../ui';
 import { AdvancedSection, SliderField, ToggleField } from './InspectorControls';
 import { EDITOR_TOOLS } from './ToolRail';
-import { CursorTab } from './tabs/CursorTab';
-import { CameraLayoutTab } from './tabs/CameraLayoutTab';
-import { OverlaysTab } from './tabs/OverlaysTab';
-import { AudioTab } from './tabs/AudioTab';
-import { BrandTab } from './tabs/BrandTab';
-import { TranscriptPanel } from './TranscriptPanel';
+
+const CursorTab = lazy(() =>
+  import('./tabs/CursorTab').then((m) => ({ default: m.CursorTab }))
+);
+const CameraLayoutTab = lazy(() =>
+  import('./tabs/CameraLayoutTab').then((m) => ({ default: m.CameraLayoutTab }))
+);
+const OverlaysTab = lazy(() =>
+  import('./tabs/OverlaysTab').then((m) => ({ default: m.OverlaysTab }))
+);
+const AudioTab = lazy(() =>
+  import('./tabs/AudioTab').then((m) => ({ default: m.AudioTab }))
+);
+const BrandTab = lazy(() =>
+  import('./tabs/BrandTab').then((m) => ({ default: m.BrandTab }))
+);
+const TranscriptPanel = lazy(() =>
+  import('./TranscriptPanel').then((m) => ({ default: m.TranscriptPanel }))
+);
 
 const SOLID_COLOR_PRESETS = ['#0C0C0E', '#18181D', '#242429', '#596FC9', '#F7F7F5'];
 
@@ -807,17 +820,19 @@ export function InspectorSidebar({
           </div>
         )}
 
-        {activeTab === 'cursor' && <CursorTab />}
+        <Suspense fallback={<div className="p-4 text-xs text-[var(--text-muted)]">Loading panel...</div>}>
+          {activeTab === 'cursor' && <CursorTab />}
 
-        {activeTab === 'captions' && <TranscriptPanel />}
+          {activeTab === 'captions' && <TranscriptPanel />}
 
-        {activeTab === 'overlays' && <OverlaysTab />}
+          {activeTab === 'overlays' && <OverlaysTab />}
 
-        {activeTab === 'camera' && <CameraLayoutTab />}
+          {activeTab === 'camera' && <CameraLayoutTab />}
 
-        {activeTab === 'audio' && <AudioTab />}
+          {activeTab === 'audio' && <AudioTab />}
 
-        {activeTab === 'brand' && <BrandTab />}
+          {activeTab === 'brand' && <BrandTab />}
+        </Suspense>
       </div>
     </aside>
   );
