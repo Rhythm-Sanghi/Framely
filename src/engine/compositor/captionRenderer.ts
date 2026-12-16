@@ -60,6 +60,43 @@ function buildCaptionGroups(
   return groups;
 }
 
+export function clampCaptionCenterY({
+  centerY,
+  pillH,
+  canvasWidth,
+  canvasHeight,
+  scaleUnit,
+  config,
+}: {
+  centerY: number;
+  pillH: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  scaleUnit: number;
+  config: Pick<CaptionConfig, 'verticalPosition' | 'safeAreaAware'>;
+}): number {
+  let clamped = Math.max(
+    pillH / 2 + 12 * scaleUnit,
+    Math.min(canvasHeight - pillH / 2 - 12 * scaleUnit, centerY)
+  );
+  const isVertical = canvasHeight > canvasWidth;
+  const useSafePortraitClamp =
+    isVertical &&
+    (config.safeAreaAware === true ||
+      (config.safeAreaAware === undefined && config.verticalPosition === 85));
+  if (useSafePortraitClamp) {
+    const isTallPortrait = canvasHeight / Math.max(1, canvasWidth) >= 1.45;
+    const topSafe = (isTallPortrait ? canvasHeight * 0.13 : canvasHeight * 0.08) + 8 * scaleUnit;
+    const botSafe = (isTallPortrait ? canvasHeight * 0.20 : canvasHeight * 0.10) + 8 * scaleUnit;
+    const minY = topSafe + pillH / 2;
+    const maxY = canvasHeight - botSafe - pillH / 2;
+    if (maxY >= minY) {
+      clamped = Math.max(minY, Math.min(maxY, clamped));
+    }
+  }
+  return clamped;
+}
+
 export function drawCaptions(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   canvasWidth: number,
@@ -180,7 +217,14 @@ export function drawCaptions(
       }
     }
   }
-  centerY = Math.max(pillH / 2 + 12 * scaleUnit, Math.min(canvasHeight - pillH / 2 - 12 * scaleUnit, centerY));
+  centerY = clampCaptionCenterY({
+    centerY,
+    pillH,
+    canvasWidth,
+    canvasHeight,
+    scaleUnit,
+    config,
+  });
 
   // Background pill for Apple Minimal, Subtitle Classic, and Editorial Clean (contrast protection)
   if (

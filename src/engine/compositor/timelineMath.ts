@@ -6,6 +6,7 @@ import {
   type CustomAspectRatio,
   type ExportResolution,
   type Project,
+  type VoiceoverClip,
 } from '../../types/project';
 
 export interface TimelineSourceMapping {
@@ -210,4 +211,19 @@ export function shiftSegmentsForCuts<T extends { startTimeMs: number; endTimeMs:
     }
   }
   return out;
+}
+
+export function shiftVoiceoversForCuts(
+  voiceovers: VoiceoverClip[] | undefined,
+  ranges: { startTimeMs: number; endTimeMs: number }[],
+  newTotalMs: number
+): VoiceoverClip[] | undefined {
+  if (!voiceovers) return undefined;
+  return voiceovers
+    .map((v) => ({
+      ...v,
+      startTimeMs: Math.max(0, Math.min(newTotalMs - 100, shiftTimelinePointForCuts(v.startTimeMs, ranges, newTotalMs))),
+    }))
+    .filter((v) => v.startTimeMs < newTotalMs)
+    .sort((a, b) => a.startTimeMs - b.startTimeMs);
 }

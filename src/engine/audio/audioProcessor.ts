@@ -66,20 +66,23 @@ export function computeClipTransitionAudioGain(
   let gain = 1;
 
   const trans = clip.transition ?? 'cut';
-  const transDur = Math.max(120, Math.min(2000, clip.transitionDurationMs ?? 350));
+  const rawTransDur = Math.max(120, Math.min(2000, clip.transitionDurationMs ?? 350));
+  const transDur = Math.min(clipDurationMs * 0.55, rawTransDur);
+  const headWindow = trans === 'fade-black' ? transDur * 0.5 : transDur;
   const allowIncoming = trans === 'fade-from-black' || (clipIndex > 0 && trans !== 'cut' && trans !== 'zoom-blur');
-  if (allowIncoming && timeWithinClipMs < transDur) {
-    const p = Math.max(0, Math.min(1, timeWithinClipMs / transDur));
+  if (allowIncoming && timeWithinClipMs < headWindow) {
+    const p = Math.max(0, Math.min(1, timeWithinClipMs / Math.max(1, headWindow)));
     gain *= Math.sin((p * Math.PI) / 2);
   }
 
   const nextClip = clips[clipIndex + 1];
   if (nextClip && (nextClip.transition === 'fade-black' || nextClip.transition === 'crossfade')) {
-    const nextDur = Math.max(120, Math.min(2000, nextClip.transitionDurationMs ?? 350));
+    const rawNextDur = Math.max(120, Math.min(2000, nextClip.transitionDurationMs ?? 350));
+    const nextDur = Math.min(clipDurationMs * 0.45, rawNextDur);
     const tailWindow = nextClip.transition === 'fade-black' ? nextDur * 0.5 : nextDur;
     const toEnd = clipDurationMs - timeWithinClipMs;
     if (toEnd < tailWindow) {
-      const p = Math.max(0, Math.min(1, toEnd / tailWindow));
+      const p = Math.max(0, Math.min(1, toEnd / Math.max(1, tailWindow)));
       gain *= Math.sin((p * Math.PI) / 2);
     }
   }
@@ -670,7 +673,7 @@ export async function renderDeterministicExportAudio(
       }
     }
 
-    // Normalize toward -14 LUFS approx (~0.2 RMS) if autoLevel is enabled
+    // Peak-normalize toward ~0.89 (-1 dBFS headroom) if autoLevel is enabled
     if (project.audioConfig.autoLevel) {
       let peak = 0;
       for (let i = 0; i < totalSamples; i++) {

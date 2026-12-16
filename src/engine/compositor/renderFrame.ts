@@ -284,7 +284,7 @@ function drawZoomedScreen(
     const drawY = videoY + videoHeight / 2 - clampedY * drawH;
 
     ctx.save();
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha *= alpha;
     ctx.drawImage(video, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
     ctx.restore();
   };
@@ -434,16 +434,16 @@ function drawSafeAreaGuides(
   ctx.strokeRect(sideInset, topInset, safeW, safeH);
   ctx.setLineDash([]);
   const label = isTallPortrait
-    ? '9:16 Social Safe Zone (Preview Guide — not exported)'
+    ? '9:16 Safe Zone'
     : isFourFive
-    ? '4:5 Portrait Safe Zone (Preview Guide)'
-    : 'Title Safe Zone (Preview Guide)';
-  ctx.font = `600 ${Math.round(11 * s)}px Inter, sans-serif`;
+    ? '4:5 Safe Zone'
+    : 'Safe Zone';
+  ctx.font = `600 ${Math.round(10 * s)}px Inter, sans-serif`;
   const textW = ctx.measureText(label).width;
   const pillX = sideInset + 6 * s;
-  const pillY = Math.max(4 * s, topInset - 20 * s);
-  ctx.fillStyle = 'rgba(12, 12, 14, 0.78)';
-  ctx.fillRect(pillX - 4 * s, pillY - 2 * s, textW + 8 * s, 16 * s);
+  const pillY = Math.max(4 * s, topInset - 18 * s);
+  ctx.fillStyle = 'rgba(12, 12, 14, 0.72)';
+  ctx.fillRect(pillX - 4 * s, pillY - 2 * s, textW + 8 * s, 14 * s);
   ctx.fillStyle = '#E4E4E7';
   ctx.textBaseline = 'top';
   ctx.fillText(label, pillX, pillY);
@@ -638,14 +638,18 @@ export function renderFrame(
 
       if (mapping) {
         const bounds = getClipTimelineBounds(project.clips, mapping.clipIndex);
+        const clipDurMs = Math.max(120, bounds.endMs - bounds.startMs);
         const clipTrans = mapping.clip.transition ?? 'cut';
-        const transDur = Math.max(120, Math.min(2000, mapping.clip.transitionDurationMs ?? 350));
+        const rawTransDur = Math.max(120, Math.min(2000, mapping.clip.transitionDurationMs ?? 350));
+        // Clamp effective transition duration on short clips so head & tail never collide
+        const transDur = Math.min(rawTransDur, Math.max(80, clipDurMs * 0.55));
         const sinceCut = timelineMs - bounds.startMs;
+        const headWindow = clipTrans === 'fade-black' ? transDur * 0.5 : transDur;
 
-        // Incoming cut transition (fade-from-black works on clip 0 as well; crossfade/fade-black/zoom-blur on cuts)
+        // Incoming cut transition (fade-from-black works on clip 0 as well; frame-dissolve/fade-black/zoom-blur on cuts)
         const allowIncoming = clipTrans === 'fade-from-black' || (mapping.clipIndex > 0 && clipTrans !== 'cut');
-        if (allowIncoming && sinceCut >= 0 && sinceCut < transDur) {
-          const p = Math.max(0, Math.min(1, sinceCut / transDur));
+        if (allowIncoming && sinceCut >= 0 && sinceCut < headWindow) {
+          const p = Math.max(0, Math.min(1, sinceCut / headWindow));
           const eased = p * p * (3 - 2 * p);
           if (clipTrans === 'crossfade') {
             transitionAlpha = eased;
@@ -659,11 +663,11 @@ export function renderFrame(
           }
         }
 
-        // Outgoing tail fade-out into black when next clip uses fade-black
+        // Symmetric outgoing tail fade-out into black when next clip uses fade-black
         const nextClip = project.clips[mapping.clipIndex + 1];
         if (nextClip?.transition === 'fade-black') {
           const nextDur = Math.max(120, Math.min(2000, nextClip.transitionDurationMs ?? 350));
-          const tailWindow = nextDur * 0.5;
+          const tailWindow = Math.min(nextDur * 0.5, clipDurMs * 0.45);
           const toCut = bounds.endMs - timelineMs;
           if (toCut >= 0 && toCut < tailWindow) {
             fadeBlackBgAlpha = 1;

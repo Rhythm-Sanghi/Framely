@@ -15,8 +15,27 @@ import { isQuotaExceededError, StorageQuotaError } from '../engine/storage/stora
 export interface MediaBlobRecord {
   id: string;
   blob: Blob;
+  dataBuffer?: ArrayBuffer;
   mimeType: string;
   createdAt: number;
+}
+
+function isBlobSerializationError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = String((err as { message?: string }).message ?? err);
+  return /preparing Blob|Blob\/File data|DataCloneError/i.test(msg);
+}
+
+function normalizeLoadedMediaRecord(rec: MediaBlobRecord | undefined): MediaBlobRecord | undefined {
+  if (!rec) return undefined;
+  if (rec.blob instanceof Blob) return rec;
+  if (rec.dataBuffer) {
+    return {
+      ...rec,
+      blob: new Blob([rec.dataBuffer], { type: rec.mimeType || 'application/octet-stream' }),
+    };
+  }
+  return rec;
 }
 
 export interface RecordingChunkRecord {
@@ -87,15 +106,32 @@ export async function keepDemoMediaAndProject(project: Project): Promise<number>
   if (!records) throw new Error('The demo is no longer open.');
 
   let savedTs = project.updatedAt;
-  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    savedTs = await putProject(project);
-    // Include any media the user added while the first writes were in flight.
-    let savedCount = 0;
-    while (savedCount !== records.size) {
-      savedCount = records.size;
-      await db.mediaBlobs.bulkPut([...records.values()]);
-    }
-  });
+  try {
+    await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+      savedTs = await putProject(project);
+      // Include any media the user added while the first writes were in flight.
+      let savedCount = 0;
+      while (savedCount !== records.size) {
+        savedCount = records.size;
+        await db.mediaBlobs.bulkPut([...records.values()]);
+      }
+    });
+  } catch (err) {
+    if (!isBlobSerializationError(err)) throw err;
+    const serialized = await Promise.all(
+      [...records.values()].map(async (r) => ({
+        id: r.id,
+        blob: undefined as unknown as Blob,
+        dataBuffer: await r.blob.arrayBuffer(),
+        mimeType: r.mimeType,
+        createdAt: r.createdAt,
+      }))
+    );
+    await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+      savedTs = await putProject(project);
+      await db.mediaBlobs.bulkPut(serialized);
+    });
+  }
   if (demoMedia === records) demoMedia = null;
   notifyDataSync('projects-changed');
   return savedTs;
@@ -293,7 +329,7 @@ export async function countSharedMediaReferences(project: Project): Promise<{
     } else {
       exclusiveBlobCount += 1;
       const rec = await db.mediaBlobs.get(id);
-      if (rec) exclusiveBytes += rec.blob.size;
+      if (rec) exclusiveBytes += rec.blob?.size ?? rec.dataBuffer?.byteLength ?? 0;
     }
   }
   return { exclusiveBlobCount, sharedBlobCount, exclusiveBytes };
@@ -522,10 +558,10 @@ export async function getProjectStorageBreakdown(): Promise<StorageBreakdownRepo
     db.projects.orderBy('updatedAt').reverse().toArray(),
     db.brandPresets.toArray(),
     db.mediaBlobs.each((b) => {
-      blobSizeById.set(b.id, b.blob.size);
+      blobSizeById.set(b.id, b.blob?.size ?? b.dataBuffer?.byteLength ?? 0);
     }),
     db.recordingChunks.each((c) => {
-      chunkBytes += c.blob.size;
+      chunkBytes += c.blob?.size ?? 0;
     }),
   ]);
 
@@ -585,12 +621,31 @@ export async function saveMediaBlob(id: string, blob: Blob, mimeType: string): P
     await db.mediaBlobs.put(record);
   } catch (err) {
     if (isQuotaExceededError(err)) throw new StorageQuotaError();
+    if (isBlobSerializationError(err)) {
+      const dataBuffer = await blob.arrayBuffer();
+      try {
+        await db.mediaBlobs.put({
+          id,
+          blob: undefined as unknown as Blob,
+          dataBuffer,
+          mimeType,
+          createdAt: record.createdAt,
+        });
+      } catch (fallbackErr) {
+        if (isQuotaExceededError(fallbackErr)) throw new StorageQuotaError();
+        throw fallbackErr;
+      }
+      return;
+    }
     throw err;
   }
 }
 
 export async function loadMediaBlob(id: string): Promise<MediaBlobRecord | undefined> {
-  return demoMedia?.get(id) ?? db.mediaBlobs.get(id);
+  const mem = demoMedia?.get(id);
+  if (mem) return mem;
+  const stored = await db.mediaBlobs.get(id);
+  return normalizeLoadedMediaRecord(stored);
 }
 
 export async function deleteMediaBlob(id: string): Promise<void> {

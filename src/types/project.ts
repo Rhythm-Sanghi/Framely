@@ -313,6 +313,7 @@ export interface CaptionConfig {
   fontFamily?: CaptionFontFamily;
   fontSize: number; // 18 - 54
   verticalPosition: number; // 10 - 90 (% from top)
+  safeAreaAware?: boolean;
   maxWordsPerLine: number; // 2 - 8
   textColor: string;
   highlightColor: string;
@@ -573,6 +574,7 @@ export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
   fontFamily: 'sans',
   fontSize: 28,
   verticalPosition: 85,
+  safeAreaAware: true,
   maxWordsPerLine: 5,
   textColor: '#ffffff',
   highlightColor: '#596FC9',
@@ -723,6 +725,10 @@ export function ensureProjectDefaults(project: Project): Project {
     captionConfig: {
       ...DEFAULT_CAPTION_CONFIG,
       ...project.captionConfig,
+      safeAreaAware:
+        project.captionConfig?.safeAreaAware ??
+        (project.captionConfig?.verticalPosition === undefined ||
+          project.captionConfig.verticalPosition === DEFAULT_CAPTION_CONFIG.verticalPosition),
     },
     transcript: project.transcript ?? [],
     layoutSegments: project.layoutSegments ?? [],
