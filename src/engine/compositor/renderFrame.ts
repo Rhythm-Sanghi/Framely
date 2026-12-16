@@ -133,6 +133,8 @@ function getCachedGroundedShadowLayer(
 
 export interface RenderMediaSources {
   screenVideo: CanvasImageSource | null;
+  /** Outgoing frame captured before a clip boundary for genuine cross-dissolve transitions */
+  outgoingScreenVideo?: CanvasImageSource | null;
   webcamVideo?: CanvasImageSource | null;
   segmentedWebcam?: CanvasImageSource | null;
   customBgImage?: CanvasImageSource | null;
@@ -140,6 +142,7 @@ export interface RenderMediaSources {
 }
 
 export interface RenderFrameOptions {
+  /** Preview-only overlay showing social safe-area margins (never rendered in exports) */
   showSafeAreaGuides?: boolean;
 }
 
@@ -201,25 +204,33 @@ export function computeScreenFrameRect(
       ? Math.max(22, Math.round(canvasHeight * 0.032))
       : 0;
 
-  let videoW = availW;
-  let videoH = videoW / srcAspect;
+  const st = project.canvasStyle.stageTransform;
+  const stageScale = Math.max(0.25, Math.min(2.5, st?.scale ?? 1));
+  const stageOffsetX = st?.offsetX ?? 0;
+  const stageOffsetY = st?.offsetY ?? 0;
 
-  if (videoH + chromeHeight > availH) {
-    videoH = Math.max(10, availH - chromeHeight);
-    videoW = videoH * srcAspect;
+  let baseVideoW = availW;
+  let baseVideoH = baseVideoW / srcAspect;
+
+  if (baseVideoH + chromeHeight > availH) {
+    baseVideoH = Math.max(10, availH - chromeHeight);
+    baseVideoW = baseVideoH * srcAspect;
   }
 
-  const totalH = videoH + chromeHeight;
-  const x = rx + (rw - videoW) / 2;
-  const y = ry + (rh - totalH) / 2;
+  const videoW = baseVideoW * stageScale;
+  const videoH = baseVideoH * stageScale;
+  const scaledChromeH = chromeHeight * stageScale;
+  const totalH = videoH + scaledChromeH;
+  const x = rx + (rw - videoW) / 2 + stageOffsetX * rw;
+  const y = ry + (rh - totalH) / 2 + stageOffsetY * rh;
 
   return {
     x,
     y,
     width: videoW,
     height: totalH,
-    chromeHeight,
-    videoY: y + chromeHeight,
+    chromeHeight: scaledChromeH,
+    videoY: y + scaledChromeH,
     videoHeight: videoH,
   };
 }
@@ -315,8 +326,16 @@ function drawWebcamInBox(
 ) {
   const cx = x + boxW / 2;
   const cy = y + boxH / 2;
+  const camAlpha = Math.max(0.05, Math.min(1, config.opacity ?? 1));
+  const camRotRad = ((config.rotationDeg ?? 0) * Math.PI) / 180;
 
   ctx.save();
+  ctx.globalAlpha *= camAlpha;
+  if (Math.abs(camRotRad) > 0.0005) {
+    ctx.translate(cx, cy);
+    ctx.rotate(camRotRad);
+    ctx.translate(-cx, -cy);
+  }
   if (config.shadowEnabled && !skipChromeForCutout) {
     ctx.shadowColor = isLightSurfaceBg ? 'rgba(18, 20, 26, 0.24)' : 'rgba(0, 0, 0, 0.44)';
     ctx.shadowBlur = Math.max(10, canvasHeight * 0.022);
@@ -377,30 +396,57 @@ function drawSafeAreaGuides(
   canvasHeight: number,
   aspectRatio: AspectRatio
 ): void {
-  const isVert = canvasHeight > canvasWidth || aspectRatio === '9:16';
-  const topInset = isVert ? canvasHeight * 0.12 : canvasHeight * 0.05;
-  const bottomInset = isVert ? canvasHeight * 0.18 : canvasHeight * 0.08;
-  const sideInset = isVert ? canvasWidth * 0.08 : canvasWidth * 0.05;
+  const isTallPortrait =
+    aspectRatio === '9:16' || canvasHeight / Math.max(1, canvasWidth) >= 1.45;
+  const isFourFive = aspectRatio === '4:5';
+  const topInset = isTallPortrait ? canvasHeight * 0.13 : isFourFive ? canvasHeight * 0.08 : canvasHeight * 0.05;
+  const bottomInset = isTallPortrait ? canvasHeight * 0.20 : isFourFive ? canvasHeight * 0.10 : canvasHeight * 0.08;
+  const sideInset = isTallPortrait ? canvasWidth * 0.07 : canvasWidth * 0.05;
   const s = canvasHeight / 720;
+  const safeW = Math.max(10, canvasWidth - sideInset * 2);
+  const safeH = Math.max(10, canvasHeight - topInset - bottomInset);
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(143, 162, 242, 0.55)';
-  ctx.lineWidth = Math.max(1, s);
+  // Shade outer social UI risk perimeter subtly
+  ctx.fillStyle = 'rgba(9, 9, 11, 0.22)';
+  ctx.fillRect(0, 0, canvasWidth, topInset);
+  ctx.fillRect(0, topInset + safeH, canvasWidth, Math.max(0, canvasHeight - (topInset + safeH)));
+  ctx.fillRect(0, topInset, sideInset, safeH);
+  ctx.fillRect(sideInset + safeW, topInset, Math.max(0, canvasWidth - (sideInset + safeW)), safeH);
+
+  if (isTallPortrait) {
+    // Right-side Reels/Shorts/TikTok action pill zone
+    const barW = canvasWidth * 0.13;
+    const barH = canvasHeight * 0.34;
+    const barX = canvasWidth - sideInset * 0.45 - barW;
+    const barY = canvasHeight - bottomInset - barH - canvasHeight * 0.02;
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.11)';
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
+    ctx.lineWidth = Math.max(1, s);
+    ctx.setLineDash([4 * s, 4 * s]);
+    ctx.fillRect(barX, barY, barW, barH);
+    ctx.strokeRect(barX, barY, barW, barH);
+  }
+
+  ctx.strokeStyle = 'rgba(139, 92, 246, 0.78)';
+  ctx.lineWidth = Math.max(1.25, s);
   ctx.setLineDash([6 * s, 5 * s]);
-  ctx.strokeRect(
-    sideInset,
-    topInset,
-    canvasWidth - sideInset * 2,
-    canvasHeight - topInset - bottomInset
-  );
+  ctx.strokeRect(sideInset, topInset, safeW, safeH);
   ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(143, 162, 242, 0.78)';
+  const label = isTallPortrait
+    ? '9:16 Social Safe Zone (Preview Guide — not exported)'
+    : isFourFive
+    ? '4:5 Portrait Safe Zone (Preview Guide)'
+    : 'Title Safe Zone (Preview Guide)';
   ctx.font = `600 ${Math.round(11 * s)}px Inter, sans-serif`;
-  ctx.fillText(
-    isVert ? '9:16 UI Safe Zone (Preview Guide)' : 'Title Safe Zone (Preview Guide)',
-    sideInset + 6 * s,
-    topInset - 6 * s
-  );
+  const textW = ctx.measureText(label).width;
+  const pillX = sideInset + 6 * s;
+  const pillY = Math.max(4 * s, topInset - 20 * s);
+  ctx.fillStyle = 'rgba(12, 12, 14, 0.78)';
+  ctx.fillRect(pillX - 4 * s, pillY - 2 * s, textW + 8 * s, 16 * s);
+  ctx.fillStyle = '#E4E4E7';
+  ctx.textBaseline = 'top';
+  ctx.fillText(label, pillX, pillY);
   ctx.restore();
 }
 
@@ -428,7 +474,10 @@ export function renderFrame(
   drawBackground(ctx, canvasWidth, canvasHeight, canvasStyle, sources.customBgImage, timelineMs);
 
   // 2. Solve Spring Camera, Scene Layout & Source Time
-  const rawCamera = solveCameraTransform(zoomSegments, timelineMs, canvasStyle.springPhysics);
+  const zoomHidden = Boolean(project.trackSettings?.zoom?.hidden);
+  const videoHidden = Boolean(project.trackSettings?.video?.hidden);
+  const overlaysHidden = Boolean(project.trackSettings?.overlays?.hidden);
+  const rawCamera = solveCameraTransform(zoomHidden ? [] : zoomSegments, timelineMs, canvasStyle.springPhysics);
   const mapping = mapTimelineToSource(project.clips, timelineMs);
   const sourceTimeMs = mapping ? mapping.sourceTimeMs : timelineMs;
 
@@ -509,7 +558,10 @@ export function renderFrame(
 
   const scaledRadius =
     effectiveMode === 'full-bleed' ? 0 : canvasStyle.borderRadius * (canvasHeight / 720);
-  const screenAlpha = Math.max(0, 1 - focusMix);
+  const st = canvasStyle.stageTransform;
+  const stageOpacity = Math.max(0.05, Math.min(1, st?.opacity ?? 1));
+  const stageRotRad = ((st?.rotationDeg ?? 0) * Math.PI) / 180;
+  const screenAlpha = videoHidden ? 0 : Math.max(0, 1 - focusMix) * stageOpacity;
 
   if (screenAlpha > 0.02) {
     const use3DTilt = (canvasStyle.tiltIntensity ?? 0) > 0.01 && effectiveMode !== 'full-bleed';
@@ -523,6 +575,13 @@ export function renderFrame(
 
     targetCtx.save();
     targetCtx.globalAlpha = screenAlpha;
+    if (Math.abs(stageRotRad) > 0.0005) {
+      const fcx = frameRect.x + frameRect.width / 2;
+      const fcy = frameRect.y + frameRect.height / 2;
+      targetCtx.translate(fcx, fcy);
+      targetCtx.rotate(stageRotRad);
+      targetCtx.translate(-fcx, -fcy);
+    }
 
     // 4. Calibrated 3-Tier Grounded Elevation Shadow
     if (canvasStyle.shadowIntensity > 0 && effectiveMode !== 'full-bleed') {
@@ -574,16 +633,65 @@ export function renderFrame(
 
       let transitionAlpha = 1;
       let extraZoomBlur = false;
-      if (mapping && mapping.clipIndex > 0 && mapping.clip.transition && mapping.clip.transition !== 'cut') {
+      let crossfadeOutgoing = false;
+      let fadeBlackBgAlpha = 0;
+
+      if (mapping) {
         const bounds = getClipTimelineBounds(project.clips, mapping.clipIndex);
+        const clipTrans = mapping.clip.transition ?? 'cut';
+        const transDur = Math.max(120, Math.min(2000, mapping.clip.transitionDurationMs ?? 350));
         const sinceCut = timelineMs - bounds.startMs;
-        if (sinceCut >= 0 && sinceCut < 350) {
-          transitionAlpha = Math.max(0.15, sinceCut / 350);
-          extraZoomBlur = mapping.clip.transition === 'zoom-blur';
+
+        // Incoming cut transition (fade-from-black works on clip 0 as well; crossfade/fade-black/zoom-blur on cuts)
+        const allowIncoming = clipTrans === 'fade-from-black' || (mapping.clipIndex > 0 && clipTrans !== 'cut');
+        if (allowIncoming && sinceCut >= 0 && sinceCut < transDur) {
+          const p = Math.max(0, Math.min(1, sinceCut / transDur));
+          const eased = p * p * (3 - 2 * p);
+          if (clipTrans === 'crossfade') {
+            transitionAlpha = eased;
+            crossfadeOutgoing = true;
+          } else if (clipTrans === 'fade-black' || clipTrans === 'fade-from-black') {
+            fadeBlackBgAlpha = 1;
+            transitionAlpha = eased;
+          } else if (clipTrans === 'zoom-blur') {
+            transitionAlpha = Math.max(0.2, eased);
+            extraZoomBlur = true;
+          }
+        }
+
+        // Outgoing tail fade-out into black when next clip uses fade-black
+        const nextClip = project.clips[mapping.clipIndex + 1];
+        if (nextClip?.transition === 'fade-black') {
+          const nextDur = Math.max(120, Math.min(2000, nextClip.transitionDurationMs ?? 350));
+          const tailWindow = nextDur * 0.5;
+          const toCut = bounds.endMs - timelineMs;
+          if (toCut >= 0 && toCut < tailWindow) {
+            fadeBlackBgAlpha = 1;
+            transitionAlpha = Math.min(transitionAlpha, Math.max(0, toCut / tailWindow));
+          }
         }
       }
 
-      targetCtx.globalAlpha *= transitionAlpha;
+      if (fadeBlackBgAlpha > 0) {
+        targetCtx.fillStyle = '#09090B';
+        targetCtx.fillRect(frameRect.x, frameRect.videoY, frameRect.width, frameRect.videoHeight);
+      }
+
+      if (crossfadeOutgoing && sources.outgoingScreenVideo) {
+        targetCtx.save();
+        targetCtx.globalAlpha = screenAlpha;
+        drawZoomedScreen(
+          targetCtx,
+          sources.outgoingScreenVideo,
+          frameRect,
+          camera,
+          false,
+          canvasStyle.sourceCrop
+        );
+        targetCtx.restore();
+      }
+
+      targetCtx.globalAlpha = screenAlpha * transitionAlpha;
       drawZoomedScreen(
         targetCtx,
         sources.screenVideo,
@@ -592,16 +700,18 @@ export function renderFrame(
         canvasStyle.motionBlurEnabled || extraZoomBlur,
         canvasStyle.sourceCrop
       );
-      drawAnnotations(
-        targetCtx,
-        sources.screenVideo,
-        frameRect,
-        camera,
-        timelineMs,
-        project.annotations,
-        canvasHeight,
-        canvasStyle.sourceCrop
-      );
+      if (!overlaysHidden) {
+        drawAnnotations(
+          targetCtx,
+          sources.screenVideo,
+          frameRect,
+          camera,
+          timelineMs,
+          project.annotations,
+          canvasHeight,
+          canvasStyle.sourceCrop
+        );
+      }
       drawSyntheticCursor(
         targetCtx,
         frameRect,
@@ -784,25 +894,27 @@ export function renderFrame(
   );
 
   // 9. Burned-In AI Captions (avoids overlapping active camera box!)
-  drawCaptions(
-    ctx,
-    canvasWidth,
-    canvasHeight,
-    sourceTimeMs,
-    project.transcript,
-    project.captionConfig,
-    renderedCameraBox
-  );
+  if (!overlaysHidden) {
+    drawCaptions(
+      ctx,
+      canvasWidth,
+      canvasHeight,
+      sourceTimeMs,
+      project.transcript,
+      project.captionConfig,
+      renderedCameraBox
+    );
 
-  // 10. Animated Title Cards (Intro / Chapter / Outro)
-  drawTitleCard(
-    ctx,
-    canvasWidth,
-    canvasHeight,
-    timelineMs,
-    project.titleCards,
-    sources.brandLogoImage
-  );
+    // 10. Animated Title Cards (Intro / Chapter / Outro)
+    drawTitleCard(
+      ctx,
+      canvasWidth,
+      canvasHeight,
+      timelineMs,
+      project.titleCards,
+      sources.brandLogoImage
+    );
+  }
 
   // 11. Brand Watermark Corner Logo
   if (project.brandWatermark?.enabled && sources.brandLogoImage) {

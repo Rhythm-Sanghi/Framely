@@ -30,7 +30,8 @@ export async function exportWithWebmFallback(
     project.canvasStyle.aspectRatio,
     project.media.width,
     project.media.height,
-    settings.resolution
+    settings.resolution,
+    project.canvasStyle.customAspectRatio
   );
   const fps = settings.fps;
   const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
@@ -172,6 +173,8 @@ export async function exportWithWebmFallback(
     const playbackStartWallMs = performance.now();
     const frameIntervalMs = Math.max(8, Math.round(1000 / fps));
     let activeClipVideo: HTMLVideoElement = primaryVideo;
+    let prevClipIndex = 0;
+    let outgoingSnapshotCanvas: HTMLCanvasElement | null = null;
 
     while (true) {
       if (signal.aborted) {
@@ -189,6 +192,22 @@ export async function exportWithWebmFallback(
       const nextScreenVideo =
         (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
         primaryVideo;
+
+      if (mapping && mapping.clipIndex !== prevClipIndex) {
+        if (mapping.clip.transition === 'crossfade') {
+          const sw = activeClipVideo.videoWidth || project.media.width || 1280;
+          const sh = activeClipVideo.videoHeight || project.media.height || 720;
+          if (!outgoingSnapshotCanvas) {
+            outgoingSnapshotCanvas = document.createElement('canvas');
+          }
+          outgoingSnapshotCanvas.width = sw;
+          outgoingSnapshotCanvas.height = sh;
+          outgoingSnapshotCanvas.getContext('2d')?.drawImage(activeClipVideo, 0, 0, sw, sh);
+        } else {
+          outgoingSnapshotCanvas = null;
+        }
+        prevClipIndex = mapping.clipIndex;
+      }
 
       if (nextScreenVideo !== activeClipVideo) {
         activeClipVideo.pause();
@@ -240,6 +259,7 @@ export async function exportWithWebmFallback(
         clampedTimelineMs,
         {
           screenVideo: activeClipVideo,
+          outgoingScreenVideo: outgoingSnapshotCanvas,
           webcamVideo,
           segmentedWebcam,
           customBgImage: customBgImg,

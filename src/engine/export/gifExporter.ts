@@ -43,7 +43,8 @@ export async function exportAnimatedGif(
     project.canvasStyle.aspectRatio,
     project.media.width,
     project.media.height,
-    '720p'
+    '720p',
+    project.canvasStyle.customAspectRatio
   );
   const aspect = baseDims.width / Math.max(1, baseDims.height);
   const width = settings.width;

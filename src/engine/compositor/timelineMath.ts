@@ -1,4 +1,12 @@
-import type { AspectRatio, ChapterMarker, Clip, ExportResolution } from '../../types/project';
+import {
+  clampCustomAspectRatio,
+  type AspectRatio,
+  type ChapterMarker,
+  type Clip,
+  type CustomAspectRatio,
+  type ExportResolution,
+  type Project,
+} from '../../types/project';
 
 export interface TimelineSourceMapping {
   clip: Clip;
@@ -70,7 +78,8 @@ export function getCanvasDimensions(
   aspectRatio: AspectRatio,
   sourceWidth: number,
   sourceHeight: number,
-  resolution: ExportResolution = '1080p'
+  resolution: ExportResolution = '1080p',
+  customAspectRatio?: CustomAspectRatio
 ): { width: number; height: number } {
   const baseHeight = resolution === '4k' ? 2160 : resolution === '1080p' ? 1080 : 720;
 
@@ -84,8 +93,20 @@ export function getCanvasDimensions(
       return { width: even(baseHeight), height: even((baseHeight * 16) / 9) };
     case '1:1':
       return { width: even(baseHeight), height: even(baseHeight) };
+    case '4:5':
+      return { width: even(baseHeight), height: even((baseHeight * 5) / 4) };
     case '4:3':
       return { width: even((baseHeight * 4) / 3), height: even(baseHeight) };
+    case 'custom': {
+      const custom = clampCustomAspectRatio(customAspectRatio);
+      if (resolution === '1080p') {
+        return { width: custom.width, height: custom.height };
+      }
+      const scale = resolution === '4k' ? 2 : 720 / 1080;
+      const w = Math.max(320, Math.min(3840, even(custom.width * scale)));
+      const h = Math.max(320, Math.min(3840, even(custom.height * scale)));
+      return { width: w, height: h };
+    }
     case 'auto': {
       const ratio = sourceWidth > 0 && sourceHeight > 0 ? sourceWidth / sourceHeight : 16 / 9;
       if (ratio >= 1) {
@@ -94,6 +115,35 @@ export function getCanvasDimensions(
       return { width: even(baseHeight), height: even(baseHeight / ratio) };
     }
   }
+}
+
+/**
+ * Returns sorted unique timeline edit boundary timestamps (clip cuts, chapters,
+ * zoom/layout/overlay segment edges, and start/end) for boundary jumping and snapping.
+ */
+export function getEditBoundariesMs(project: Project): number[] {
+  const pts = new Set<number>([0]);
+  let cursor = 0;
+  for (let i = 0; i < project.clips.length; i++) {
+    cursor += getClipDurationMs(project.clips[i]);
+    pts.add(Math.round(cursor));
+  }
+  for (const ch of project.chapters ?? []) pts.add(Math.round(ch.timeMs));
+  for (const z of project.zoomSegments ?? []) {
+    pts.add(Math.round(z.startTimeMs));
+    pts.add(Math.round(z.endTimeMs));
+  }
+  for (const l of project.layoutSegments ?? []) {
+    pts.add(Math.round(l.startTimeMs));
+    pts.add(Math.round(l.endTimeMs));
+  }
+  for (const a of project.annotations ?? []) {
+    pts.add(Math.round(a.startTimeMs));
+    pts.add(Math.round(a.endTimeMs));
+  }
+  return Array.from(pts)
+    .filter((t) => Number.isFinite(t) && t >= 0 && t <= Math.round(cursor))
+    .sort((a, b) => a - b);
 }
 
 function mergeCutRanges(ranges: { startTimeMs: number; endTimeMs: number }[]) {

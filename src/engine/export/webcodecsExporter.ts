@@ -360,7 +360,8 @@ export async function exportWithWebCodecs(
     project.canvasStyle.aspectRatio,
     project.media.width,
     project.media.height,
-    settings.resolution
+    settings.resolution,
+    project.canvasStyle.customAspectRatio
   );
   const width = Math.max(2, Math.floor(rawDims.width / 2) * 2);
   const height = Math.max(2, Math.floor(rawDims.height / 2) * 2);
@@ -587,6 +588,28 @@ export async function exportWithWebCodecs(
         const frameDurationUs = Math.round(1_000_000 / fps);
         const lastSeekSecMap = new WeakMap<HTMLVideoElement, number>();
         const minSeekDeltaSec = Math.min(0.008, 0.45 / fps);
+        let prevClipIndex = 0;
+        let lastScreenVideoRef: HTMLVideoElement | null = primaryVideo;
+        let outgoingSnapshotCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+        const captureOutgoingSnapshot = (srcVideo: HTMLVideoElement | null) => {
+          if (!srcVideo) return;
+          const sw = srcVideo.videoWidth || project.media.width || 1280;
+          const sh = srcVideo.videoHeight || project.media.height || 720;
+          if (!outgoingSnapshotCanvas) {
+            outgoingSnapshotCanvas =
+              typeof OffscreenCanvas !== 'undefined'
+                ? new OffscreenCanvas(sw, sh)
+                : Object.assign(document.createElement('canvas'), { width: sw, height: sh });
+          } else if (outgoingSnapshotCanvas.width !== sw || outgoingSnapshotCanvas.height !== sh) {
+            outgoingSnapshotCanvas.width = sw;
+            outgoingSnapshotCanvas.height = sh;
+          }
+          const sctx = outgoingSnapshotCanvas.getContext('2d') as
+            | CanvasRenderingContext2D
+            | OffscreenCanvasRenderingContext2D
+            | null;
+          sctx?.drawImage(srcVideo, 0, 0, sw, sh);
+        };
 
         for (let i = 0; i < totalFrames; i++) {
           if (signal.aborted) {
@@ -600,6 +623,16 @@ export async function exportWithWebCodecs(
           const activeScreenVideo =
             (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
             primaryVideo;
+
+          if (mapping && mapping.clipIndex !== prevClipIndex) {
+            if (mapping.clip.transition === 'crossfade') {
+              captureOutgoingSnapshot(lastScreenVideoRef);
+            } else {
+              outgoingSnapshotCanvas = null;
+            }
+            prevClipIndex = mapping.clipIndex;
+          }
+          lastScreenVideoRef = activeScreenVideo;
 
           const opaqueTitleCoversFrame = (project.titleCards ?? []).some(
             (tc) => timelineMs >= tc.startTimeMs + 250 && timelineMs <= tc.endTimeMs - 250
@@ -641,6 +674,7 @@ export async function exportWithWebCodecs(
             timelineMs,
             {
               screenVideo: activeScreenVideo,
+              outgoingScreenVideo: outgoingSnapshotCanvas,
               webcamVideo,
               segmentedWebcam,
               customBgImage: customBgImg,

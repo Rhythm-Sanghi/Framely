@@ -3,6 +3,7 @@ import { getClipDurationMs } from '../compositor/timelineMath';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type {
   AudioConfig,
+  Clip,
   MusicTrackConfig,
   Project,
   SynthMusicPreset,
@@ -32,6 +33,81 @@ export function computeEnvelopeGain(
   }
   const clipGain = Math.max(0, Math.min(2, clipVolume));
   return fadeEnv * clipGain;
+}
+
+/**
+ * Resolves track-level mute/solo semantics identically for live preview and offline export.
+ */
+export function resolveAudioTrackState(project: Project): {
+  speechAudible: boolean;
+  musicAndSfxAudible: boolean;
+} {
+  const track = project.trackSettings?.audio;
+  const trackMuted = Boolean(track?.muted);
+  const trackSolo = Boolean(track?.solo);
+  return {
+    speechAudible: !project.audioConfig.muted && !trackMuted,
+    musicAndSfxAudible: !trackMuted && !trackSolo,
+  };
+}
+
+/**
+ * Computes sample-consistent audio envelope multiplier across clip boundaries for
+ * crossfade, fade-black, and fade-from-black transitions.
+ */
+export function computeClipTransitionAudioGain(
+  clips: Clip[],
+  clipIndex: number,
+  timeWithinClipMs: number,
+  clipDurationMs: number
+): number {
+  const clip = clips[clipIndex];
+  if (!clip || clipDurationMs <= 0) return 1;
+  let gain = 1;
+
+  const trans = clip.transition ?? 'cut';
+  const transDur = Math.max(120, Math.min(2000, clip.transitionDurationMs ?? 350));
+  const allowIncoming = trans === 'fade-from-black' || (clipIndex > 0 && trans !== 'cut' && trans !== 'zoom-blur');
+  if (allowIncoming && timeWithinClipMs < transDur) {
+    const p = Math.max(0, Math.min(1, timeWithinClipMs / transDur));
+    gain *= Math.sin((p * Math.PI) / 2);
+  }
+
+  const nextClip = clips[clipIndex + 1];
+  if (nextClip && (nextClip.transition === 'fade-black' || nextClip.transition === 'crossfade')) {
+    const nextDur = Math.max(120, Math.min(2000, nextClip.transitionDurationMs ?? 350));
+    const tailWindow = nextClip.transition === 'fade-black' ? nextDur * 0.5 : nextDur;
+    const toEnd = clipDurationMs - timeWithinClipMs;
+    if (toEnd < tailWindow) {
+      const p = Math.max(0, Math.min(1, toEnd / tailWindow));
+      gain *= Math.sin((p * Math.PI) / 2);
+    }
+  }
+
+  return Math.max(0, Math.min(1, gain));
+}
+
+/**
+ * Measures peak amplitude in linear and dBFS after applying user gain scaling.
+ */
+export function measureWaveformPeakDb(
+  peaks: readonly number[],
+  gainMultiplier = 1
+): { peakLinear: number; peakDb: number; isClipping: boolean } {
+  let maxAbs = 0;
+  for (let i = 0; i < peaks.length; i++) {
+    const scaled = Math.abs(peaks[i]) * Math.max(0, gainMultiplier);
+    if (scaled > maxAbs) maxAbs = scaled;
+  }
+  if (maxAbs <= 1e-6) {
+    return { peakLinear: 0, peakDb: -96, isClipping: false };
+  }
+  const peakDb = 20 * Math.log10(maxAbs);
+  return {
+    peakLinear: maxAbs,
+    peakDb: Math.round(peakDb * 10) / 10,
+    isClipping: maxAbs >= 0.99,
+  };
 }
 
 /**
@@ -385,13 +461,16 @@ function stretchStereoClipWSOLAInto(
  * music bed, or click SFX that expects an audio track on export.
  */
 export function projectExpectsAudio(project: Project): boolean {
-  const hasPrimaryAudio = Boolean(project.media.hasAudio) && !project.audioConfig.muted;
-  const hasVoiceover = (project.voiceoverClips?.length ?? 0) > 0;
+  const { speechAudible, musicAndSfxAudible } = resolveAudioTrackState(project);
+  const hasPrimaryAudio = Boolean(project.media.hasAudio) && speechAudible;
+  const hasVoiceover = (project.voiceoverClips?.length ?? 0) > 0 && speechAudible;
   const hasMusic =
+    musicAndSfxAudible &&
     Boolean(project.musicTrack?.enabled) &&
     (project.musicTrack?.sourceType === 'upload' ||
       (project.musicTrack?.synthPreset ?? 'none') !== 'none');
   const hasClickSfx =
+    musicAndSfxAudible &&
     Boolean(project.cursorConfig?.clickSoundEnabled) &&
     (project.telemetry?.cursorEvents?.some((ev) => ev.type === 'click' || ev.type === 'mousedown') ??
       false);
@@ -432,7 +511,9 @@ export async function renderDeterministicExportAudio(
     return norm;
   };
 
-  if (!project.audioConfig.muted) {
+  const { speechAudible, musicAndSfxAudible } = resolveAudioTrackState(project);
+
+  if (speechAudible) {
     let outOffset = 0;
     for (let ci = 0; ci < project.clips.length; ci++) {
       const clip = project.clips[ci];
@@ -482,10 +563,19 @@ export async function renderDeterministicExportAudio(
         const transitionFade = speedTransition ? Math.round(0.015 * targetRate) : fadeSamples;
         applyMicroFadeInPlace(speechLeft, speechRight, outOffset, clipOutSamples, transitionFade);
         const clipVol = Math.max(0, Math.min(2, clip.volume ?? 1));
-        if (Math.abs(clipVol - 1) > 1e-4) {
+        const hasTransEnv =
+          (clip.transition && clip.transition !== 'cut' && clip.transition !== 'zoom-blur') ||
+          nextClip?.transition === 'fade-black' ||
+          nextClip?.transition === 'crossfade';
+        if (Math.abs(clipVol - 1) > 1e-4 || hasTransEnv) {
           for (let sIdx = 0; sIdx < clipOutSamples; sIdx++) {
-            targetL[sIdx] *= clipVol;
-            targetR[sIdx] *= clipVol;
+            const tInClipMs = (sIdx / targetRate) * 1000;
+            const envGain = hasTransEnv
+              ? computeClipTransitionAudioGain(project.clips, ci, tInClipMs, clipOutMs)
+              : 1;
+            const totalGain = clipVol * envGain;
+            targetL[sIdx] *= totalGain;
+            targetR[sIdx] *= totalGain;
           }
         }
       }
@@ -495,30 +585,32 @@ export async function renderDeterministicExportAudio(
   decodedCache.clear();
 
   // 2. Mix Voiceover clips with symmetric 8ms micro-fades
-  for (const vo of project.voiceoverClips ?? []) {
-    const rec = await loadMediaBlob(vo.blobId);
-    if (!rec) continue;
-    const raw = await decodeAudioFromBlob(rec.blob);
-    if (!raw || raw.length === 0) continue;
-    const buf = await to48kStereo(raw);
-    hasAnyAudio = true;
-    const srcL = buf.getChannelData(0);
-    const srcR = buf.numberOfChannels > 1 ? buf.getChannelData(1) : srcL;
-    const startIdx = Math.max(0, Math.floor((vo.startTimeMs / 1000) * targetRate));
-    const voLen = Math.min(srcL.length, Math.max(0, totalSamples - startIdx));
-    if (voLen > 0) {
-      const rampLen = Math.min(fadeSamples, Math.floor(voLen / 2));
-      for (let i = 0; i < voLen; i++) {
-        let env = 1;
-        if (rampLen > 1) {
-          if (i < rampLen) env = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
-          else if (i >= voLen - rampLen) {
-            const distFromEnd = voLen - 1 - i;
-            env = 0.5 * (1 - Math.cos((Math.PI * distFromEnd) / rampLen));
+  if (speechAudible) {
+    for (const vo of project.voiceoverClips ?? []) {
+      const rec = await loadMediaBlob(vo.blobId);
+      if (!rec) continue;
+      const raw = await decodeAudioFromBlob(rec.blob);
+      if (!raw || raw.length === 0) continue;
+      const buf = await to48kStereo(raw);
+      hasAnyAudio = true;
+      const srcL = buf.getChannelData(0);
+      const srcR = buf.numberOfChannels > 1 ? buf.getChannelData(1) : srcL;
+      const startIdx = Math.max(0, Math.floor((vo.startTimeMs / 1000) * targetRate));
+      const voLen = Math.min(srcL.length, Math.max(0, totalSamples - startIdx));
+      if (voLen > 0) {
+        const rampLen = Math.min(fadeSamples, Math.floor(voLen / 2));
+        for (let i = 0; i < voLen; i++) {
+          let env = 1;
+          if (rampLen > 1) {
+            if (i < rampLen) env = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
+            else if (i >= voLen - rampLen) {
+              const distFromEnd = voLen - 1 - i;
+              env = 0.5 * (1 - Math.cos((Math.PI * distFromEnd) / rampLen));
+            }
           }
+          speechLeft[startIdx + i] += srcL[i] * vo.volume * env;
+          speechRight[startIdx + i] += srcR[i] * vo.volume * env;
         }
-        speechLeft[startIdx + i] += srcL[i] * vo.volume * env;
-        speechRight[startIdx + i] += srcR[i] * vo.volume * env;
       }
     }
   }
@@ -597,7 +689,7 @@ export async function renderDeterministicExportAudio(
 
   // 4. Background Music + Auto-Ducking (-14dB)
   const musicCfg: MusicTrackConfig | undefined = project.musicTrack;
-  if (musicCfg?.enabled) {
+  if (musicCfg?.enabled && musicAndSfxAudible) {
     let musicBuf: AudioBuffer | null = null;
     if (musicCfg.sourceType === 'upload' && musicCfg.blobId) {
       const rec = await loadMediaBlob(musicCfg.blobId);
@@ -634,7 +726,7 @@ export async function renderDeterministicExportAudio(
   if (!hasAnyAudio && !project.cursorConfig?.clickSoundEnabled) return null;
 
   // 5. Mix Tactile Click SFX at exact telemetry click timestamps
-  if (project.cursorConfig?.clickSoundEnabled && project.telemetry?.cursorEvents.length) {
+  if (musicAndSfxAudible && project.cursorConfig?.clickSoundEnabled && project.telemetry?.cursorEvents.length) {
     const clickStyle = project.cursorConfig.clickSoundStyle ?? 'macos-trackpad';
     const clickVol = Math.max(0, Math.min(1, project.cursorConfig.clickSoundVolume ?? 0.45));
     const clickPcm = synthesizeClickSamples(clickStyle, targetRate);

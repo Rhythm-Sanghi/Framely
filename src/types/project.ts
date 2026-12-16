@@ -6,11 +6,24 @@ import {
   type TelemetryTrack,
 } from './telemetry';
 
-export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | 'auto';
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5' | '4:3' | 'custom' | 'auto';
+
+export interface CustomAspectRatio {
+  width: number; // 320..3840 even px
+  height: number; // 320..3840 even px
+}
 
 export type BackgroundType = 'gradient' | 'solid' | 'image';
 
-export type SpringPreset = 'snappy' | 'smooth' | 'bouncy' | 'custom';
+export type SpringPreset =
+  | 'snappy'
+  | 'smooth'
+  | 'bouncy'
+  | 'custom'
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out';
 
 export type WebcamCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'custom';
 
@@ -61,7 +74,25 @@ export type AnnotationType =
   | 'box'
   | 'text';
 
-export type ClipTransition = 'cut' | 'crossfade' | 'zoom-blur';
+export type ClipTransition = 'cut' | 'crossfade' | 'fade-black' | 'fade-from-black' | 'zoom-blur';
+
+export type TrackId = 'video' | 'audio' | 'zoom' | 'layout' | 'overlays';
+
+export interface TrackState {
+  locked?: boolean;
+  hidden?: boolean;
+  muted?: boolean;
+  solo?: boolean;
+}
+
+export interface StageTransformConfig {
+  scale: number; // 0.25..2.0
+  offsetX: number; // normalized -0.5..0.5 of canvas width
+  offsetY: number; // normalized -0.5..0.5 of canvas height
+  rotationDeg: number; // -180..180
+  opacity: number; // 0..1
+  aspectLock: boolean;
+}
 
 export type PlaybackSpeed = 0.5 | 1 | 1.25 | 1.5 | 2;
 
@@ -164,6 +195,9 @@ export interface CanvasStyle {
   // Creative Composition additions
   compositionLayout?: CompositionLayoutMode;
   compositionByAspect?: Partial<Record<AspectRatio, CompositionLayoutMode>>;
+  // Phase 3 Custom Dimensions & Canvas Stage Transform
+  customAspectRatio?: CustomAspectRatio;
+  stageTransform?: StageTransformConfig;
 }
 
 export interface WebcamConfig {
@@ -185,8 +219,10 @@ export interface WebcamConfig {
   bgMode: WebcamBgMode;
   bgBlurStrength: number; // 4 - 24px
   bgBackdropColor: string;
-  // Non-destructive per-aspect-ratio overrides
+  // Non-destructive per-aspect-ratio overrides & transform
   aspectPlacements?: Partial<Record<AspectRatio, AspectCameraPlacement>>;
+  opacity?: number; // 0..1
+  rotationDeg?: number; // -180..180
 }
 
 export interface AudioConfig {
@@ -210,6 +246,7 @@ export interface Clip {
   speed: PlaybackSpeed;
   volume?: number; // Optional per-clip multiplier 0..1.5
   transition?: ClipTransition;
+  transitionDurationMs?: number; // 200..1200ms
   isFreeze?: boolean;
   freezeDurationMs?: number;
 }
@@ -222,6 +259,7 @@ export interface ZoomSegment {
   targetX: number; // normalized 0..1 relative to source video
   targetY: number; // normalized 0..1 relative to source video
   preset: SpringPreset;
+  transitionDurationMs?: number; // 200..1500ms for easing curves
 }
 
 export interface LayoutSegment {
@@ -407,6 +445,10 @@ export interface Project {
   chapters?: ChapterMarker[];
   lowerThird?: LowerThirdConfig;
   snapshots?: ProjectSnapshot[];
+  // Phase 3 Timeline Precision & Track Settings
+  fps?: 30 | 60;
+  snappingEnabled?: boolean;
+  trackSettings?: Partial<Record<TrackId, TrackState>>;
 }
 
 export interface BrandPreset {
@@ -429,10 +471,38 @@ export interface ExportSettings {
   allowSilentFallback?: boolean;
 }
 
+export const DEFAULT_STAGE_TRANSFORM: StageTransformConfig = {
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  rotationDeg: 0,
+  opacity: 1,
+  aspectLock: true,
+};
+
+export function clampCustomAspectRatio(
+  raw?: Partial<CustomAspectRatio>
+): CustomAspectRatio {
+  const clampEven = (n: unknown, fallback: number) => {
+    const val = typeof n === 'number' && Number.isFinite(n) ? n : fallback;
+    const bounded = Math.max(320, Math.min(3840, val));
+    return Math.max(320, Math.floor(bounded / 2) * 2);
+  };
+  return {
+    width: clampEven(raw?.width, 1080),
+    height: clampEven(raw?.height, 1350),
+  };
+}
+
 export const DEFAULT_SPRING_PHYSICS: CustomSpringPhysics = {
   tension: 240,
   friction: 30,
   mass: 1.0,
+};
+
+export const DEFAULT_CUSTOM_ASPECT_RATIO: CustomAspectRatio = {
+  width: 1280,
+  height: 720,
 };
 
 export const DEFAULT_CANVAS_STYLE: CanvasStyle = {
@@ -461,6 +531,7 @@ export const DEFAULT_CANVAS_STYLE: CanvasStyle = {
   animationSpeed: 1.0,
   compositionLayout: 'floating',
   compositionByAspect: {},
+  stageTransform: { ...DEFAULT_STAGE_TRANSFORM },
 };
 
 export const DEFAULT_WEBCAM_CONFIG: WebcamConfig = {
@@ -599,11 +670,27 @@ export function ensureProjectDefaults(project: Project): Project {
     compositionByAspect: {
       ...(project.canvasStyle?.compositionByAspect ?? {}),
     },
+    ...(project.canvasStyle?.customAspectRatio
+      ? { customAspectRatio: clampCustomAspectRatio(project.canvasStyle.customAspectRatio) }
+      : {}),
+    stageTransform: {
+      ...DEFAULT_STAGE_TRANSFORM,
+      ...project.canvasStyle?.stageTransform,
+    },
   };
 
   const mergedWebcam: WebcamConfig = {
     ...DEFAULT_WEBCAM_CONFIG,
     ...project.webcamConfig,
+    opacity:
+      typeof project.webcamConfig?.opacity === 'number' && Number.isFinite(project.webcamConfig.opacity)
+        ? Math.max(0, Math.min(1, project.webcamConfig.opacity))
+        : 1,
+    rotationDeg:
+      typeof project.webcamConfig?.rotationDeg === 'number' &&
+      Number.isFinite(project.webcamConfig.rotationDeg)
+        ? Math.max(-180, Math.min(180, project.webcamConfig.rotationDeg))
+        : 0,
     sizePercent: clampWebcamSize(project.webcamConfig?.sizePercent ?? DEFAULT_WEBCAM_CONFIG.sizePercent),
     aspectPlacements: {
       ...(project.webcamConfig?.aspectPlacements ?? {}),
@@ -662,5 +749,8 @@ export function ensureProjectDefaults(project: Project): Project {
     snapshots: Array.isArray(project.snapshots)
       ? project.snapshots.slice(0, MAX_PROJECT_SNAPSHOTS)
       : [],
+    fps: project.fps === 60 ? 60 : 30,
+    snappingEnabled: project.snappingEnabled ?? true,
+    trackSettings: project.trackSettings ? { ...project.trackSettings } : {},
   };
 }
