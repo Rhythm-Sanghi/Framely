@@ -5,7 +5,7 @@ export interface AiModelCacheSummary {
   whisperCached: boolean;
 }
 
-const AI_CACHE_NAME_RE = /transformers|whisper|mediapipe|tesseract|onnx/i;
+const AI_CACHE_NAME_RE = /transformers|whisper|mediapipe|vision|tesseract|onnx/i;
 const AI_URL_RE = /(huggingface\.co|cdn\.jsdelivr\.net|storage\.googleapis\.com)/i;
 
 /**

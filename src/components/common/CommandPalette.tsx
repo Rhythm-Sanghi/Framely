@@ -23,7 +23,11 @@ import {
 } from 'lucide-react';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { LOOK_RECIPES } from '../../engine/presets/lookRecipes';
-import { exportFramelyArchive } from '../../engine/storage/projectArchive';
+import {
+  exportFramelyArchive,
+  projectHasPrivacyOverlays,
+} from '../../engine/storage/projectArchive';
+import { ArchiveDisclosureDialog } from './ArchiveDisclosureDialog';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import type { InspectorTab } from '../../types/project';
 
@@ -77,6 +81,8 @@ export function CommandPalette() {
   const project = useProjectStore((s) => s.project);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [pendingArchiveConfirm, setPendingArchiveConfirm] = useState(false);
+  const [isExportingArchive, setIsExportingArchive] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -271,6 +277,10 @@ export function CommandPalette() {
         run: async () => {
           const st = useProjectStore.getState();
           if (!st.project) return;
+          if (projectHasPrivacyOverlays(st.project)) {
+            setPendingArchiveConfirm(true);
+            return;
+          }
           const { blob, filename } = await exportFramelyArchive(st.project);
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
@@ -412,7 +422,38 @@ export function CommandPalette() {
     setActiveIndex(0);
   }, [query]);
 
-  if (!isOpen || !project) return null;
+  const executeArchiveConfirm = async () => {
+    const st = useProjectStore.getState();
+    if (!st.project) return;
+    setIsExportingArchive(true);
+    try {
+      const { blob, filename } = await exportFramelyArchive(st.project);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      st.addToast(`Exported portable archive ${filename}`, 'success');
+    } finally {
+      setIsExportingArchive(false);
+      setPendingArchiveConfirm(false);
+    }
+  };
+
+  if ((!isOpen && !pendingArchiveConfirm) || !project) return null;
+
+  if (!isOpen && pendingArchiveConfirm) {
+    return (
+      <ArchiveDisclosureDialog
+        open
+        projectTitle={project.title}
+        loading={isExportingArchive}
+        onCancel={() => setPendingArchiveConfirm(false)}
+        onConfirm={() => void executeArchiveConfirm()}
+      />
+    );
+  }
 
   const executeItem = (item: PaletteItem) => {
     setOpen(false);

@@ -494,6 +494,7 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
     await page.goto('/');
     await page.getByRole('button', { name: /Start recording|Record camera/i }).first().click();
     await page.getByTestId('capture-mode-camera').click();
+    await page.getByTestId('enable-mic-test-btn').click();
     await expect(page.getByTestId('mic-loopback-test-btn')).toBeEnabled({ timeout: 10_000 });
 
     // Trigger Mic Check and confirm zero blobs persisted for loopback

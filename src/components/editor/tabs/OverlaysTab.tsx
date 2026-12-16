@@ -15,7 +15,11 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../../db/database';
-import { scanFrameForSensitiveText } from '../../../engine/analysis/privacyScanner';
+import {
+  proposeSensitiveTextMasks,
+  type PrivacyRedactionType,
+  type SensitiveOcrProposal,
+} from '../../../engine/analysis/privacyScanner';
 import { formatYouTubeChapters } from '../../../engine/compositor/retentionRenderer';
 import { mapTimelineToSource } from '../../../engine/compositor/timelineMath';
 import { useProjectStore } from '../../../store/useProjectStore';
@@ -66,6 +70,9 @@ export function OverlaysTab() {
 
   const [section, setSection] = useState<'annotations' | 'retention'>('annotations');
   const [isScanning, setIsScanning] = useState(false);
+  const [scanMaskStyle, setScanMaskStyle] = useState<PrivacyRedactionType>('privacy-solid');
+  const [ocrProposals, setOcrProposals] = useState<SensitiveOcrProposal[]>([]);
+  const [selectedProposalIds, setSelectedProposalIds] = useState<Set<string>>(() => new Set());
 
   if (!project) return null;
 
@@ -126,12 +133,18 @@ export function OverlaysTab() {
           });
         }
 
-        const proposals = await scanFrameForSensitiveText(video, nowMs);
+        const proposals = await proposeSensitiveTextMasks(video, nowMs, scanMaskStyle);
         if (proposals.length === 0) {
+          setOcrProposals([]);
+          setSelectedProposalIds(new Set());
           addToast('No emails, API keys, or tokens detected in this frame.', 'info');
         } else {
-          proposals.forEach((p) => addAnnotation(p));
-          addToast(`Auto-placed ${proposals.length} privacy redaction box(es).`, 'success');
+          setOcrProposals(proposals);
+          setSelectedProposalIds(new Set(proposals.map((p) => p.id)));
+          addToast(
+            `Found ${proposals.length} candidate region(s) — review and confirm below.`,
+            'info'
+          );
         }
       } finally {
         video.removeAttribute('src');
@@ -148,6 +161,26 @@ export function OverlaysTab() {
     } finally {
       setIsScanning(false);
     }
+  };
+
+  const handleApplyOcrProposals = () => {
+    const picked = ocrProposals.filter((p) => selectedProposalIds.has(p.id));
+    if (picked.length === 0) {
+      addToast('Select at least one detected region or click Dismiss.', 'info');
+      return;
+    }
+    for (const p of picked) {
+      addAnnotation({
+        ...p.segment,
+        type: scanMaskStyle,
+        color: scanMaskStyle === 'privacy-solid' ? '#09090b' : '#596FC9',
+        blurStrength:
+          scanMaskStyle === 'privacy-blur' ? 16 : scanMaskStyle === 'privacy-mosaic' ? 12 : undefined,
+      });
+    }
+    setOcrProposals([]);
+    setSelectedProposalIds(new Set());
+    addToast(`Applied ${picked.length} privacy mask(s); adjust position or timing anytime.`, 'success');
   };
 
   const handleCopyTimestamps = () => {
@@ -213,9 +246,91 @@ export function OverlaysTab() {
                 );
               })}
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-              Solid Mask provides irreversible opaque concealment. Blur, Mosaic, and Auto-Scan OCR suggestions should always be checked before sharing.
-            </p>
+            <div className="mt-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <label htmlFor="ocr-mask-style" className="text-[var(--text-secondary)]">
+                  Auto-Scan Style
+                </label>
+                <select
+                  id="ocr-mask-style"
+                  value={scanMaskStyle}
+                  onChange={(e) => setScanMaskStyle(e.target.value as PrivacyRedactionType)}
+                  className="h-7 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-primary)]"
+                >
+                  <option value="privacy-solid">Solid Mask (Opaque)</option>
+                  <option value="privacy-blur">Privacy Blur</option>
+                  <option value="privacy-mosaic">Mosaic Box</option>
+                </select>
+              </div>
+
+              {ocrProposals.length > 0 && (
+                <div
+                  data-testid="ocr-review-panel"
+                  className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/45 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      Review Detected ({ocrProposals.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOcrProposals([]);
+                        setSelectedProposalIds(new Set());
+                      }}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {ocrProposals.map((p) => {
+                      const checked = selectedProposalIds.has(p.id);
+                      return (
+                        <label
+                          key={p.id}
+                          className="flex items-center gap-2 text-[11px] text-[var(--text-primary)] cursor-pointer py-0.5"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedProposalIds((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(p.id);
+                                else next.delete(p.id);
+                                return next;
+                              });
+                            }}
+                          />
+                          <span className="px-1 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] text-[var(--text-accent)] shrink-0">
+                            {p.reason}
+                          </span>
+                          <span className="font-mono truncate text-[var(--text-secondary)]">
+                            {p.matchedText}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    data-testid="apply-ocr-proposals-btn"
+                    onClick={handleApplyOcrProposals}
+                    className="w-full"
+                  >
+                    Apply {selectedProposalIds.size} Selected Mask(s)
+                  </Button>
+                </div>
+              )}
+
+              <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                Solid Mask applies opaque concealment in exported video. Auto-Scan assists detection
+                and may miss sensitive text — review frames carefully. Editable .framely archives
+                always retain original unredacted media.
+              </p>
+            </div>
           </InspectorSection>
 
           <InspectorSection title="Selected Overlay">

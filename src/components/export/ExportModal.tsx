@@ -26,6 +26,7 @@ import {
 } from '../../engine/export/gifExporter';
 import {
   estimateExportBytes,
+  estimateExportSizeRange,
   exportWithWebCodecs,
   isWebCodecsSupported,
   type ExportProgress,
@@ -45,6 +46,7 @@ import { exportWithWebmFallback } from '../../engine/export/webmFallback';
 import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
 import {
   clearCustomExportPresets,
+  formatExportQualityLabel,
   loadCustomExportPresets,
   persistCustomExportPresets,
   PUBLISHING_EXPORT_PRESETS,
@@ -597,7 +599,7 @@ export function ExportModal() {
         const estBytes = estimateExportBytes(
           getEditedDurationMs(project.clips),
           { resolution, fps, quality },
-          project.media.hasAudio && !project.audioConfig.muted
+          projectExpectsAudio(project)
         );
         const shouldStream = !useWebm && (streamToDisk || estBytes > 150 * 1024 * 1024);
         let directWritableStream: FileSystemWritableFileStream | null = null;
@@ -1013,7 +1015,7 @@ export function ExportModal() {
                               { id: 'draft', label: 'Draft' },
                               { id: 'standard', label: 'Standard' },
                               { id: 'high', label: 'High' },
-                              { id: 'lossless', label: 'Lossless' },
+                              { id: 'lossless', label: 'Maximum' },
                             ] as const
                           ).map((q) => (
                             <button
@@ -1036,22 +1038,41 @@ export function ExportModal() {
                             </button>
                           ))}
                         </div>
+                        {quality === 'lossless' && (
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Highest available bitrate. Larger files with reduced compression artifacts.
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                      <div className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
-                        <span>Estimated output size (approximate)</span>
-                        <span className="font-mono tabular-nums text-[var(--text-primary)]">
-                          ~
-                          {formatBytes(
-                            estimateExportBytes(
-                              getEditedDurationMs(project.clips),
-                              { resolution, fps, quality },
-                              project.media.hasAudio && !project.audioConfig.muted
-                            )
-                          )}
-                        </span>
-                      </div>
+                      {(() => {
+                        const effectiveContainer = format === 'webm' ? 'webm' : 'mp4';
+                        const expectsAudio = projectExpectsAudio(project);
+                        const range = estimateExportSizeRange(
+                          getEditedDurationMs(project.clips),
+                          { resolution, fps, quality },
+                          expectsAudio,
+                          effectiveContainer
+                        );
+                        return (
+                          <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-0.5 text-xs text-[var(--text-secondary)]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span>Approximate size range ({effectiveContainer.toUpperCase()} VBR)</span>
+                              <span
+                                data-testid="export-size-estimate"
+                                className="font-mono tabular-nums text-[var(--text-primary)]"
+                              >
+                                ~{formatBytes(range.lowBytes)} – {formatBytes(range.highBytes)}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-[var(--text-muted)]">
+                              Depends on scene motion and encoder rate control ·{' '}
+                              {expectsAudio ? 'Includes audio mix' : 'Video only'}.
+                            </p>
+                          </div>
+                        );
+                      })()}
 
                     {format === 'mp4' && (
                       <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
@@ -1063,7 +1084,7 @@ export function ExportModal() {
                             estimateExportBytes(
                               getEditedDurationMs(project.clips),
                               { resolution, fps, quality },
-                              project.media.hasAudio && !project.audioConfig.muted
+                              projectExpectsAudio(project)
                             ) >
                               150 * 1024 * 1024
                           }
@@ -1373,7 +1394,7 @@ export function ExportModal() {
                                   {cp.name}
                                 </div>
                                 <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                                  {cp.aspectRatio} · {cp.format.toUpperCase()} · {cp.format === 'gif' ? `${cp.gifWidth ?? 720}px ${cp.gifFps ?? 15}fps` : `${cp.resolution.toUpperCase()} ${cp.fps}fps`} ({cp.quality})
+                                  {cp.aspectRatio} · {cp.format.toUpperCase()} · {cp.format === 'gif' ? `${cp.gifWidth ?? 720}px ${cp.gifFps ?? 15}fps` : `${cp.resolution.toUpperCase()} ${cp.fps}fps`} ({formatExportQualityLabel(cp.quality)})
                                   {mp4Unsupported ? ' — MP4 WebCodecs unsupported in this browser' : ''}
                                 </div>
                               </button>

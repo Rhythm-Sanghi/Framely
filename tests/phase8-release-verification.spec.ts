@@ -484,7 +484,8 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
   test('4. Genuine >150 MB OPFS streaming export, repeated SHA-256 download parity, and temp-file cleanup', async ({
     page,
   }, testInfo) => {
-    test.setTimeout(540_000);
+    // Empirically measured CPU software OpenH264 + Playwright tracing encodes 1,680 4K60 noisy frames at ~2.8-3.5 fps (~8-11 min).
+    test.setTimeout(900_000);
     const guards = attachRuntimeGuards(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
@@ -546,10 +547,10 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.getByRole('button', { name: 'Export Video' }).click();
     await page.getByRole('button', { name: '4k' }).click();
     await page.getByRole('button', { name: '60 fps' }).click();
-    await page.getByRole('button', { name: 'Lossless' }).click();
+    await page.getByRole('button', { name: 'Maximum' }).click();
 
     const [dl1] = await Promise.all([
-      page.waitForEvent('download', { timeout: 420_000 }),
+      page.waitForEvent('download', { timeout: 840_000 }),
       page.getByRole('button', { name: 'Export MP4 Video' }).click(),
     ]);
     await expect(page.getByText('Export Complete')).toBeVisible({ timeout: 60_000 });

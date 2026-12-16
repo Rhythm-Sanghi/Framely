@@ -20,7 +20,7 @@ Record your screen, camera, or microphone, polish edits in Studio with zooms, on
 - **Captions, Audio Cleanup & Privacy Redaction:**
   - **Caption Editing & On-Device Transcription:** Edit captions inline offline or import/export `.SRT`/`.VTT` files; optionally generate timed speech captions locally via on-device **Whisper** (`@huggingface/transformers`, WebGPU with WASM fallback).
   - **Audio Cleanup:** Local 85 Hz Voice Enhance high-pass filter, Noise Reduction, Auto-Level normalization, master/clip volume, fade-in/out ramps, reviewable silence/pause detection & cut, voiceover recording, click SFX (when clicks are tracked), and ducked background music.
-  - **Overlays & Privacy Redaction:** **Solid Mask** concealment in rendered video/frame exports (note: source recordings and portable `.framely` archives retain original unredacted footage), visual Privacy Blur and Mosaic overlays (not guaranteed irreversible redaction), Spotlight Dimmer, arrows, shapes, text callouts, timeline-aligned chapters & recording bookmarks (`M`), lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for review.
+  - **Overlays & Privacy Redaction:** **Solid Mask** concealment in rendered video/frame exports (note: source recordings and portable `.framely` archives retain original unredacted footage), visual Privacy Blur and Mosaic overlays (not guaranteed irreversible redaction), Spotlight Dimmer, arrows, shapes, text callouts, timeline-aligned chapters & recording bookmarks (`M`), lower-thirds, and optional on-device **Optical Character Recognition (OCR)** via `tesseract.js` to flag visible sensitive text for review before proposing opaque Solid Masks by default.
 - **Local Export, Organization & Storage Architecture:**
   - Non-realtime WebCodecs H.264 + AAC/Opus `.mp4` export (`mp4-muxer`) with custom saved export presets, multi-aspect batch pack (`16:9`, `9:16`, `1:1`), automatic Origin Private File System (OPFS) streaming and Web Locks protection for exports over 150 MB, plus File System Access **Stream to Disk** where supported.
   - Local Project Library supporting search, sort, pins, safe shared-media duplication, lightweight edit snapshots, reusable Styles, and safe deletion confirmation alongside `.framely` portable archives.
@@ -31,10 +31,10 @@ Record your screen, camera, or microphone, polish edits in Studio with zooms, on
 
 ## Optional Cursor Tracking Companions
 
-Browsers sandbox pointer coordinates to the active web page for security. Two optional local companions are included for recordings that need tracked pointer coordinates across tabs or native desktop apps (restricted strictly to allowed Framely/localhost origins):
+Browsers sandbox pointer coordinates to the active web page for security. Two optional local companions are included for recordings that need tracked pointer coordinates across tabs or native desktop apps (restricted strictly to `https://framely.works` and explicit local development loopback origins, with cursor-only tracking by default and opt-in allowlisted shortcut telemetry):
 
-1. **Chrome Extension (`extension/`):** Unpacked extension capturing cursor movement, clicks, and keyboard shortcuts across browser tabs (`public/downloads/cursor-companion-extension.zip` via `chrome://extensions`).
-2. **Desktop Cursor Bridge (`desktop-bridge/framely_bridge.py`):** Opt-in local Python WebSocket utility binding strictly to `ws://127.0.0.1:48123` for OS-wide native app cursor and shortcut events (`public/downloads/framely-desktop-bridge.zip`).
+1. **Chrome Extension (`extension/`):** Unpacked MV3 extension using `activeTab` and optional recording-scoped host permissions to capture cursor movement, clicks, and opt-in allowlisted shortcuts during active sessions (`public/downloads/cursor-companion-extension.zip` via `chrome://extensions`).
+2. **Desktop Cursor Bridge (`desktop-bridge/framely_bridge.py`):** Opt-in local Python WebSocket utility binding strictly to `ws://127.0.0.1:48123` with explicit one-time pairing codes and short-lived leases for OS-wide native app cursor events (`public/downloads/framely-desktop-bridge.zip`).
 
 ---
 

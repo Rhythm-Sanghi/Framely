@@ -2,6 +2,10 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, Archive, Copy, Check, ExternalLink, RotateCcw } from 'lucide-react';
 import { APP_LABEL } from '../../config/appVersion';
 import { buildGitHubIssueUrl } from '../../config/support';
+import {
+  projectHasPrivacyOverlays,
+  UNREDACTED_ARCHIVE_WARNING,
+} from '../../engine/storage/projectArchive';
 import { useProjectStore } from '../../store/useProjectStore';
 
 interface StudioErrorBoundaryProps {
@@ -143,6 +147,12 @@ export class StudioErrorBoundary extends Component<
               </pre>
             )}
           </div>
+
+          {hasProject && projectHasPrivacyOverlays(useProjectStore.getState().project) && (
+            <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 text-xs text-[var(--status-warning-text)]">
+              {UNREDACTED_ARCHIVE_WARNING}
+            </div>
+          )}
 
           {this.state.backupMessage && (
             <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--status-success)]/12 border border-[var(--status-success)]/35 text-xs text-[var(--status-success-text)]">

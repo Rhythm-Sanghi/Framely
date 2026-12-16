@@ -377,12 +377,15 @@
             <ul>
               <li>
                 <strong>Chrome Cursor Companion (<code>extension/</code>):</strong> Load unpacked in
-                Chrome/Edge/Brave to record cursor moves, clicks, and shortcuts across browser tabs.
+                Chrome/Edge/Brave to capture 60Hz cursor moves and optional allowlisted shortcuts
+                via explicit <code>activeTab</code> or opt-in Cross-Tab permission, with zero idle
+                background access.
               </li>
               <li>
                 <strong>Desktop Cursor Bridge (<code>desktop-bridge/</code>):</strong> Local Python
-                server listening only on <code>ws://127.0.0.1:48123</code> for OS-wide pointer and
-                shortcut telemetry across native desktop applications.
+                server listening only on <code>ws://127.0.0.1:48123</code> requiring a short-lived
+                terminal Pairing Code; cursor-only by default, with opt-in <code>AltGr</code>-safe
+                shortcut capture.
               </li>
             </ul>
           </section>

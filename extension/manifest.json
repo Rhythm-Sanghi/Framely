@@ -1,25 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Framely — Cursor Companion",
-  "version": "2.1.0",
-  "description": "Captures 60Hz cursor telemetry, clicks, cursor icons, and keyboard shortcuts across any tab for Framely — 100% locally with zero servers.",
+  "version": "2.1.1",
+  "description": "Captures 60Hz cursor telemetry and optional allowlisted shortcuts during authorized recordings in Framely — zero idle access.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "permissions": ["activeTab", "scripting", "storage", "tabs"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["<all_urls>"],
   "externally_connectable": {
     "matches": [
-      "https://framely.works/*",
-      "https://www.framely.works/*",
-      "https://framely.pages.dev/*",
-      "https://*.framely.pages.dev/*",
-      "https://framely-studio.workers.dev/*",
-      "https://*.framely-studio.workers.dev/*",
-      "http://localhost/*",
-      "http://127.0.0.1/*"
+      "https://framely.works/*"
     ]
   },
   "background": {
@@ -27,8 +20,8 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "matches": ["https://framely.works/*"],
+      "js": ["studioBridge.js"],
       "run_at": "document_idle",
       "all_frames": false
     }

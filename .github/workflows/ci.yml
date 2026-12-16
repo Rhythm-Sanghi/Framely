@@ -2,10 +2,14 @@ name: Framely CI
 
 on:
   push:
-    branches: [main, 'refine/**', 'improve/**']
+    branches: [main, 'refine/**', 'improve/**', 'hotfix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
 
 permissions:
   contents: read
@@ -16,10 +20,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -27,10 +31,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run dependency vulnerability audit
+        run: npm audit --audit-level=moderate
+
       - name: Run lint checks
         run: npm run lint
 
-      - name: Run pure-logic unit tests
+      - name: Run all discovered unit tests
         run: npm run test:unit
 
       - name: Typecheck
@@ -45,14 +52,47 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run full Playwright E2E suite (Chromium)
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npm run test:e2e -- --project=chromium
+      - name: Run core Playwright E2E suite (Chromium)
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npm run test:e2e -- --project=chromium --grep-invert "4\. Genuine >150 MB OPFS streaming export"
 
       - name: Upload Playwright trace artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-test-results
+          path: test-results/
+          retention-days: 7
+
+  release-opfs-stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Production build
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run mandatory >150 MB 4K OPFS release stress verification
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npx playwright test tests/opfs-large-export.spec.ts tests/phase8-release-verification.spec.ts -g "OPFS streaming export|4\. Genuine >150 MB OPFS streaming export" --project=chromium
+
+      - name: Upload OPFS stress trace artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-opfs-stress-results
           path: test-results/
           retention-days: 7
 
@@ -61,10 +101,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

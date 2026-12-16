@@ -10,7 +10,7 @@ Framely is a free, open-source, local-first screen, camera, and voice recorder p
 
 ## 2. Prepare Your Recording Setup
 
-1. Verify your camera preview and watch the **live microphone level meter** (peak warnings help catch clipping before recording starts), and optionally run a **2.5s Mic Check** loopback test before starting.
+1. Click **Enable Camera Preview** (or **Enable Camera**) only when you want to verify framing, and click **Test Microphone** to watch the **live microphone level meter** or run a **2.5s Mic Check** loopback test before starting. Opening setup leaves cameras and microphones inactive.
 2. Choose a countdown preference (**Off**, **3s**, or **5s**) — you can cancel cleanly mid-countdown if needed.
 3. Optionally toggle the draggable **Teleprompter** and adjust scroll speed, and drop **Bookmarks (`M`)** during recording to create initial chapter markers in Studio.
 4. Click **Start Recording** and complete any browser share prompt. Recording chunks save continuously to local IndexedDB so interrupted sessions can be recovered on reload.

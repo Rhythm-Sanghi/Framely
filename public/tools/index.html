@@ -161,12 +161,15 @@
           <ul>
             <li>
               <strong>Chrome Extension (<code>cursor-companion-extension.zip</code>):</strong>
-              Captures pointer, click, and keyboard shortcuts across desktop Chrome/Edge/Brave tabs.
+              Captures pointer movement and clicks on demand via <code>activeTab</code> or an explicit
+              opt-in cross-tab grant across desktop Chrome/Edge/Brave tabs (cursor-only by default;
+              allowlisted shortcut overlays require explicit opt-in and suppress sensitive fields/AltGr).
             </li>
             <li>
               <strong>Local Desktop Bridge (<code>framely-desktop-bridge.zip</code>):</strong>
-              Runs locally in Python over <code>ws://127.0.0.1:48123</code> for OS-wide native app
-              cursor capture (requires Python on Windows/macOS/Linux; Chromium desktop workflow).
+              Runs locally in Python over <code>ws://127.0.0.1:48123</code> with explicit one-time
+              pairing codes and cursor-only capture by default for OS-wide native app pointer events
+              (requires Python on Windows/macOS/Linux; Chromium desktop workflow).
             </li>
           </ul>
         </section>

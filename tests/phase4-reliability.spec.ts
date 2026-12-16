@@ -41,6 +41,7 @@ test.describe('Phase 4: Camera-only export, offline resilience & React playback 
       await page.getByRole('button', { name: /Start recording/i }).click();
       await page.getByTestId('capture-mode-camera').click();
       await page.getByTestId('countdown-opt-0').click();
+      await page.getByTestId('enable-camera-preview-btn').click();
       await expect(page.getByTestId('negotiated-capture-badge')).toBeVisible({ timeout: 10_000 });
 
       await page.getByTestId('recording-start-btn').click();

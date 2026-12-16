@@ -19,4 +19,5 @@ If you discover a security or privacy issue in Framely (such as XSS, `.framely` 
 
 - Browser storage (`IndexedDB`, `OPFS`, `localStorage`, and `Cache` API) relies on the user's browser origin sandbox and OS account security; Framely does not implement custom client-side encryption keys over local IndexedDB/OPFS files.
 - Source recordings imported or stored in `.framely` project archives preserve original pixels; **Privacy Solid Mask**, Blur, and Mosaic overlays apply during rendered video/frame exports.
-- Optional AI helpers (**Whisper**, **MediaPipe**, **Tesseract OCR**) download public model weights directly from third-party CDNs only when explicitly invoked by the user and remain local afterward.
+- Optional AI helpers (**Whisper**, **MediaPipe**, **Tesseract OCR**) use self-hosted WASM/worker runtimes on `framely.works`; only open model weights/language data are fetched on demand when explicitly invoked by the user and remain cached locally afterward.
+- Companion extensions (`extension/`) and the desktop bridge (`desktop-bridge/framely_bridge.py`) strictly trust `https://framely.works` (plus explicit `--dev` / popup-approved local dev loopback ports), require short-lived session pairing for native cursor capture, default to cursor-only mode without raw keyboard capture, and inject telemetry scripts only during authorized recordings.

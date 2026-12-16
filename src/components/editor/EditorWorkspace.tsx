@@ -13,6 +13,8 @@ import { QuickTourModal } from './QuickTourModal';
 import { ToolRail } from './ToolRail';
 import { Button } from '../ui';
 import type { InspectorTab } from '../../types/project';
+import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
+import { projectHasPrivacyOverlays } from '../../engine/storage/projectArchive';
 import { EditorToolbar } from './EditorToolbar';
 
 export function EditorWorkspace({
@@ -49,6 +51,7 @@ export function EditorWorkspace({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
+  const [confirmUnredactedArchive, setConfirmUnredactedArchive] = useState(false);
   const [isReturning, setIsReturning] = useState(false);
   const [isResolvingConflict, setIsResolvingConflict] = useState(false);
   const [confirmOverwriteConflict, setConfirmOverwriteConflict] = useState(false);
@@ -277,7 +280,7 @@ export function EditorWorkspace({
     }
   };
 
-  const handleSaveArchive = async () => {
+  const executeSaveArchive = async () => {
     setIsArchiving(true);
     try {
       const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
@@ -293,7 +296,16 @@ export function EditorWorkspace({
       addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
     } finally {
       setIsArchiving(false);
+      setConfirmUnredactedArchive(false);
     }
+  };
+
+  const handleSaveArchive = async () => {
+    if (projectHasPrivacyOverlays(project)) {
+      setConfirmUnredactedArchive(true);
+      return;
+    }
+    await executeSaveArchive();
   };
 
   const output = getCanvasDimensions(project.canvasStyle.aspectRatio, project.media.width, project.media.height, '1080p');
@@ -614,6 +626,14 @@ export function EditorWorkspace({
           </div>
         </div>
       )}
+
+      <ArchiveDisclosureDialog
+        open={confirmUnredactedArchive}
+        projectTitle={project.title}
+        loading={isArchiving}
+        onCancel={() => setConfirmUnredactedArchive(false)}
+        onConfirm={() => void executeSaveArchive()}
+      />
     </div>
   );
 }

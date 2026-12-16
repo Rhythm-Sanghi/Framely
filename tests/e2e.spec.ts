@@ -2606,10 +2606,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByTestId('preview-error-overlay')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('preview-error-overlay')).toContainText(/could not be found/i);
 
-    // 5. Desktop bridge origin allowlist rejects generic *.pages.dev wildcard bypass
+    // 5. Desktop bridge origin allowlist trusts strictly https://framely.works and rejects third-party/obsolete domains
     const bridgePy = await fs.readFile(path.resolve('desktop-bridge', 'framely_bridge.py'), 'utf8');
     expect(bridgePy).not.toContain('host.endswith(".pages.dev")');
-    expect(bridgePy).toContain('.framely.pages.dev');
+    expect(bridgePy).not.toContain('framely.pages.dev');
+    expect(bridgePy).not.toContain('framely-studio.workers.dev');
+    expect(bridgePy).toContain('https://framely.works');
 
     // 6. Real public GitHub repository URL wired in footer & unsupported MKV codec surfaces actionable message
     await page.goto('/');

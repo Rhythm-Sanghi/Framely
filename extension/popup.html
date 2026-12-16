@@ -5,7 +5,7 @@
     <title>Framely Cursor Companion</title>
     <style>
       body {
-        width: 280px;
+        width: 300px;
         margin: 0;
         padding: 14px;
         background: #0c0c0e;
@@ -26,7 +26,7 @@
       .sub {
         font-size: 11px;
         color: #a8a8b3;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
         line-height: 1.45;
       }
       .stats {
@@ -35,9 +35,32 @@
         border-radius: 10px;
         padding: 10px;
         font-size: 11px;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
         display: flex;
         justify-content: space-between;
+      }
+      .opt {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 11px;
+        color: #d4d4d8;
+        background: #16161a;
+        border: 1px solid #242429;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-bottom: 8px;
+        cursor: pointer;
+        line-height: 1.35;
+      }
+      .opt input {
+        margin-top: 2px;
+      }
+      .hint {
+        font-size: 10px;
+        color: #8e8e9e;
+        margin-bottom: 10px;
+        line-height: 1.4;
       }
       button {
         width: 100%;
@@ -74,17 +97,32 @@
           <path d="M 194 136 L 594.69 136 L 236 888 L 194 888 Z M 667.81 136 L 758.39 136 C 804.36 136 830 161.64 830 207.61 L 830 287.66 A 4 4 0 0 1 826 291.66 L 621.56 291.66 L 621.56 429.28 L 775.12 429.28 A 4 4 0 0 1 779.12 433.28 L 779.12 567.41 A 4 4 0 0 1 775.12 571.41 L 621.56 571.41 L 621.56 888 L 309.12 888 Z" fill="#FFFFFF" />
         </g>
       </svg>
-      <div class="title">Framely Cursor Companion</div>
+      <div class="title">Framely Cursor Companion v2.1.1</div>
     </div>
     <div class="sub">
-      Captures 60Hz cursor moves, clicks &amp; shortcuts locally. Auto-syncs with Framely.
+      Runs <strong>only during recording</strong> on authorized tabs. Idle tabs receive zero telemetry scripts.
     </div>
     <div class="stats">
       <span id="statusText">Idle</span>
       <span id="countsText">0 moves • 0 keys</span>
     </div>
-    <button id="toggleBtn" class="primary">Start Telemetry Capture</button>
-    <button id="downloadBtn" class="secondary">Download .telemetry.json</button>
+
+    <label class="opt">
+      <input type="checkbox" id="kbdOptIn" />
+      <span><strong>Capture shortcut overlays</strong> (off by default; inputs, passwords &amp; AltGr are always excluded)</span>
+    </label>
+
+    <label class="opt">
+      <input type="checkbox" id="devOptIn" />
+      <span><strong>Allow local dev loopback</strong> (localhost:5173 / 4173)</span>
+    </label>
+
+    <button id="toggleBtn" class="primary">Start Telemetry on This Tab</button>
+    <button id="crossTabBtn" class="secondary">Enable Cross-Tab Tracking Permission</button>
+    <div class="hint" id="permHint">
+      <strong>activeTab</strong> authorizes only the active tab you start from. Switching tabs mid-recording requires enabling optional Cross-Tab permission.
+    </div>
+    <button id="downloadBtn" class="secondary">Download Last .telemetry.json</button>
     <script src="popup.js"></script>
   </body>
 </html>

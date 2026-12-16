@@ -169,6 +169,26 @@ export function getBitrateForSettings(settings: ExportSettings): number {
   return base;
 }
 
+export function getWebmBitrateForSettings(settings: ExportSettings): number {
+  if (settings.quality === 'draft') {
+    return 2_200_000;
+  }
+  let base: number;
+  if (settings.resolution === '4k') {
+    base = settings.fps >= 60 ? 28_000_000 : 18_000_000;
+  } else if (settings.resolution === '1080p') {
+    base = settings.fps >= 60 ? 12_000_000 : 9_000_000;
+  } else {
+    base = settings.fps >= 60 ? 6_000_000 : 4_500_000;
+  }
+
+  if (settings.quality === 'lossless') return Math.round(base * 1.45);
+  if (settings.quality === 'standard' || settings.quality === 'medium') {
+    return Math.round(base * 0.68);
+  }
+  return base;
+}
+
 export function estimateExportBytes(
   durationMs: number,
   settings: ExportSettings,
@@ -176,6 +196,48 @@ export function estimateExportBytes(
 ): number {
   const totalBps = getBitrateForSettings(settings) + (hasAudio ? 192_000 : 0);
   return Math.max(1024, Math.round((totalBps / 8) * Math.max(0.25, durationMs / 1000)));
+}
+
+export interface ExportSizeEstimateRange {
+  lowBytes: number;
+  highBytes: number;
+  targetBps: number;
+  hasAudio: boolean;
+  container: 'mp4' | 'webm';
+}
+
+/**
+ * Estimates an honest approximate file-size range reflecting browser VBR behavior:
+ * clean static UI recordings compress to ~20-30% of target bitrate, while high-motion
+ * or noisy scenes approach target bitrate + muxed audio budget.
+ */
+export function estimateExportSizeRange(
+  durationMs: number,
+  settings: ExportSettings,
+  hasAudio = true,
+  container: 'mp4' | 'webm' = 'mp4'
+): ExportSizeEstimateRange {
+  const durationSec = Math.max(0.25, durationMs / 1000);
+  const videoBps =
+    container === 'webm' ? getWebmBitrateForSettings(settings) : getBitrateForSettings(settings);
+  const audioBps = hasAudio ? (container === 'webm' ? 128_000 : 192_000) : 0;
+  const lowFactor = container === 'webm' ? 0.22 : 0.2;
+  const highFactor = container === 'webm' ? 0.88 : 0.98;
+  const lowBytes = Math.max(
+    1024,
+    Math.round(((videoBps * lowFactor + audioBps) / 8) * durationSec)
+  );
+  const highBytes = Math.max(
+    lowBytes,
+    Math.round(((videoBps * highFactor + audioBps) / 8) * durationSec)
+  );
+  return {
+    lowBytes,
+    highBytes,
+    targetBps: videoBps + audioBps,
+    hasAudio,
+    container,
+  };
 }
 
 export async function findSupportedH264Codec(

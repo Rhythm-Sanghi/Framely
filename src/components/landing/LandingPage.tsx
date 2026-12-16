@@ -41,6 +41,8 @@ import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStor
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import { HeroProof } from './HeroProof';
 import type { ProductInfoTab } from './ProductInfoModal';
+import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
+import { projectHasPrivacyOverlays } from '../../engine/storage/projectArchive';
 
 const ProjectLibrary = lazy(() =>
   import('./ProjectLibrary').then((m) => ({ default: m.ProjectLibrary }))
@@ -275,8 +277,11 @@ export function LandingPage() {
     await refreshProjectsAndStorage();
   };
 
-  const handleExportProjectArchive = async (e: React.MouseEvent, project: Project) => {
-    e.stopPropagation();
+  const [pendingArchiveProject, setPendingArchiveProject] = useState<Project | null>(null);
+  const [isExportingArchive, setIsExportingArchive] = useState(false);
+
+  const performArchiveDownload = async (project: Project) => {
+    setIsExportingArchive(true);
     try {
       const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
       const { blob, filename } = await exportFramelyArchive(project);
@@ -289,7 +294,19 @@ export function LandingPage() {
       addToast(`Exported portable archive ${filename}`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
+    } finally {
+      setIsExportingArchive(false);
+      setPendingArchiveProject(null);
     }
+  };
+
+  const handleExportProjectArchive = async (e: React.MouseEvent, project: Project) => {
+    e.stopPropagation();
+    if (projectHasPrivacyOverlays(project)) {
+      setPendingArchiveProject(project);
+      return;
+    }
+    await performArchiveDownload(project);
   };
 
   const handleCleanupOrphans = async () => {
@@ -776,7 +793,7 @@ export function LandingPage() {
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <dt className="text-[14px] font-medium text-[var(--text-primary)]">Permissions on demand</dt>
                 <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
-                  Screen, camera, and microphone prompts appear only when you initiate recording.
+                  Screen, camera, and microphone prompts appear only when you explicitly enable a device preview/test or start recording.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -982,6 +999,15 @@ export function LandingPage() {
           />
         </Suspense>
       )}
+      <ArchiveDisclosureDialog
+        open={Boolean(pendingArchiveProject)}
+        projectTitle={pendingArchiveProject?.title}
+        loading={isExportingArchive}
+        onCancel={() => setPendingArchiveProject(null)}
+        onConfirm={() => {
+          if (pendingArchiveProject) void performArchiveDownload(pendingArchiveProject);
+        }}
+      />
     </div>
   );
 }
