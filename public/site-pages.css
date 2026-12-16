@@ -278,6 +278,7 @@ summary:focus-visible {
 }
 
 .content-flow > section {
+  min-width: 0;
   padding-top: 2rem;
   padding-bottom: 2rem;
   border-top: 1px solid var(--border-subtle);
@@ -331,9 +332,11 @@ code {
   color: var(--text-primary);
   padding: 0.12rem 0.36rem;
   border-radius: 4px;
+  overflow-wrap: anywhere;
 }
 
 .table-wrap {
+  max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;

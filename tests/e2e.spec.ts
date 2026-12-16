@@ -49,7 +49,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
     const recordAction = page.getByRole('button', { name: 'Start recording', exact: true });
-    if (await page.evaluate(() => typeof navigator.mediaDevices?.getDisplayMedia === 'function')) {
+    if (
+      await page.evaluate(
+        () =>
+          typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
+          typeof MediaRecorder !== 'undefined' &&
+          window.isSecureContext
+      )
+    ) {
       await expect(recordAction).toBeVisible();
     } else {
       await expect(recordAction).toHaveCount(0);

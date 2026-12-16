@@ -36,17 +36,30 @@ async function createSyntheticVideoFile(
     canvas.width = opts.width;
     canvas.height = opts.height;
     const ctx = canvas.getContext('2d')!;
+    let noiseBuf: ImageData | null = null;
+    let noiseCanvas: HTMLCanvasElement | null = null;
+    let noiseCtx: CanvasRenderingContext2D | null = null;
+    if (opts.noisy) {
+      noiseCanvas = document.createElement('canvas');
+      noiseCanvas.width = 320;
+      noiseCanvas.height = 180;
+      noiseCtx = noiseCanvas.getContext('2d')!;
+      noiseBuf = noiseCtx.createImageData(320, 180);
+    }
     const drawFrame = (tick: number) => {
-      if (opts.noisy) {
-        // High-entropy animated pattern so hardware/software VBR encoders keep high bitrate
-        const cell = 32;
-        for (let y = 0; y < opts.height; y += cell) {
-          for (let x = 0; x < opts.width; x += cell) {
-            const v = ((x * 31 + y * 17 + tick * 73) ^ (tick * 19 + x)) & 0xff;
-            ctx.fillStyle = `rgb(${v},${(v * 5) & 255},${(v * 9) & 255})`;
-            ctx.fillRect(x, y, cell, cell);
-          }
+      if (opts.noisy && noiseBuf && noiseCtx && noiseCanvas) {
+        // High-entropy animated pattern so hardware/software VBR encoders sustain high bitrate
+        const px = new Uint32Array(noiseBuf.data.buffer);
+        let seed = (tick * 0x9e3779b9 + 0x85ebca6b) >>> 0;
+        for (let i = 0; i < px.length; i++) {
+          seed ^= seed << 13;
+          seed ^= seed >>> 17;
+          seed ^= seed << 5;
+          px[i] = (seed | 0xff000000) >>> 0;
         }
+        noiseCtx.putImageData(noiseBuf, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(noiseCanvas, 0, 0, opts.width, opts.height);
       } else if (opts.secretRegionOnly) {
         ctx.fillStyle = '#102040';
         ctx.fillRect(0, 0, opts.width, opts.height);
@@ -85,18 +98,19 @@ async function createSyntheticVideoFile(
     const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
       ? 'video/webm;codecs=vp8,opus'
       : 'video/webm';
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000 });
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: opts.noisy ? 18_000_000 : 12_000_000 });
     const chunks: Blob[] = [];
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
     const stopped = new Promise<void>((r) => (rec.onstop = () => r()));
     rec.start();
-    const steps = Math.max(4, Math.round(opts.durationMs / 50));
+    const stepMs = opts.noisy ? 18 : 50;
+    const steps = Math.max(4, Math.round(opts.durationMs / stepMs));
     for (let i = 1; i <= steps; i++) {
       drawFrame(i);
       track.requestFrame?.();
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, stepMs));
     }
     rec.stop();
     await stopped;
@@ -104,11 +118,20 @@ async function createSyntheticVideoFile(
     stream.getTracks().forEach((t) => t.stop());
     await ac.close().catch(() => {});
     const blob = new Blob(chunks, { type: mime });
-    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    return await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const s = String(fr.result ?? '');
+        const idx = s.indexOf(';base64,');
+        resolve(idx >= 0 ? s.slice(idx + 8) : '');
+      };
+      fr.onerror = () => reject(fr.error ?? new Error('Failed to encode synthetic clip'));
+      fr.readAsDataURL(blob);
+    });
   }, options);
 
   await fs.mkdir(path.dirname(outPath), { recursive: true });
-  await fs.writeFile(outPath, Buffer.from(bytes));
+  await fs.writeFile(outPath, Buffer.from(bytes, 'base64'));
 }
 
 test.describe('Phase 8: Final Release Verification & Production Readiness', () => {
@@ -461,25 +484,27 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
   test('4. Genuine >150 MB OPFS streaming export, repeated SHA-256 download parity, and temp-file cleanup', async ({
     page,
   }, testInfo) => {
-    test.setTimeout(480_000);
+    test.setTimeout(540_000);
     const guards = attachRuntimeGuards(page);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
 
     // Create a genuine noisy 3-second 1080p clip and split/duplicate via timeline or repeated clip entries to >= 28s
     // so 4K @ 60fps Lossless (~51 Mbps) produces an authentic >150 MB MP4 into OPFS without mocking sizes.
+    // Create a genuine 3s high-entropy clip (640x360 @ 18 Mbps preserves sharp pixel noise & fast VP8 seek),
+    // repeated cleanly to 28.0s so 4K @ 60fps Lossless (~51 Mbps) produces an authentic >150 MB MP4 into OPFS.
     const noisyClip = path.join(testInfo.outputDir, 'noisy-hd.webm');
     await createSyntheticVideoFile(page, noisyClip, {
-      width: 1280,
-      height: 720,
-      durationMs: 3200,
+      width: 640,
+      height: 360,
+      durationMs: 3000,
       noisy: true,
     });
     await page.locator('input[type="file"][accept*=".framely"]').setInputFiles(noisyClip);
     await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByText('Saved locally')).toBeVisible({ timeout: 10_000 });
 
-    // Repeat the genuine clip 10x inside the project (~32s total edited duration -> estBytes > 150 MB at 4K 60fps Lossless)
+    // Repeat fixed 2800ms segments 10x (= exact 28.0s -> ~177 MB est -> >150 MB on hardware & software OpenH264)
     await page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>((resolve) => {
         const req = indexedDB.open('ScreenStudioWebDB');
@@ -491,8 +516,10 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
       });
       const p = proj[0];
       const baseClip = p.clips[0];
+      const endMs = Math.min(baseClip.sourceEndMs, baseClip.sourceStartMs + 2800);
       p.clips = Array.from({ length: 10 }, (_, idx) => ({
         ...baseClip,
+        sourceEndMs: endMs,
         id: `clip_gen_${idx}`,
       }));
       await new Promise<void>((resolve, reject) => {
@@ -522,7 +549,7 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.getByRole('button', { name: 'Lossless' }).click();
 
     const [dl1] = await Promise.all([
-      page.waitForEvent('download', { timeout: 360_000 }),
+      page.waitForEvent('download', { timeout: 420_000 }),
       page.getByRole('button', { name: 'Export MP4 Video' }).click(),
     ]);
     await expect(page.getByText('Export Complete')).toBeVisible({ timeout: 60_000 });

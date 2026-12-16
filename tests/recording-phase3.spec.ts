@@ -216,10 +216,11 @@ test.describe('Phase 3: Chromium camera-only, voiceover, countdown, teleprompter
       await expect(flipBtn).toBeVisible();
       await flipBtn.click();
       await expect(flipBtn).toContainText(/Rear/i);
-      const facing = await page.evaluate(
-        () => (window as unknown as { __lastFacingMode?: unknown }).__lastFacingMode
-      );
-      expect(facing).toBe('environment');
+      await expect
+        .poll(() =>
+          page.evaluate(() => (window as unknown as { __lastFacingMode?: unknown }).__lastFacingMode)
+        )
+        .toBe('environment');
 
       // Select 3s countdown -> verify persisted -> cancel mid-countdown releases capture streams
       await page.getByTestId('countdown-opt-3').click();
