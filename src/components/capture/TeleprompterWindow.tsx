@@ -300,7 +300,7 @@ export function TeleprompterWindow({ open, onClose }: TeleprompterProps) {
               type="button"
               onClick={() => void handleOpenDocPip()}
               className="min-h-8 px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)]/20 hover:bg-[var(--action-primary)]/30 border border-[var(--action-primary)]/35 text-[11px] text-[var(--text-accent)] inline-flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-              title="Pop out separate always-on-top Document PiP window"
+              title="Pop out separate always-on-top mini window (hidden when sharing another app window; visible if recording your entire display)"
             >
               <PictureInPicture2 className="w-3 h-3" />
               <span className="hidden min-[380px]:inline">PiP</span>
