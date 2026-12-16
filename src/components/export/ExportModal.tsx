@@ -17,6 +17,7 @@ import {
   ListChecks,
   Share2,
 } from 'lucide-react';
+import { loadMediaBlob } from '../../db/database';
 import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
 import { getClipTimelineBounds } from '../../engine/compositor/timelineMath';
 import { exportAudioOnly, type AudioOnlyFormat } from '../../engine/export/audioOnlyExporter';
@@ -209,13 +210,25 @@ export function ExportModal() {
   const [historyEntries, setHistoryEntries] = useState<ExportHistoryEntry[]>(() =>
     loadExportHistory()
   );
+  const [aspectPreviewUrl, setAspectPreviewUrl] = useState<string | null>(null);
+  const [isGeneratingAspectPreview, setIsGeneratingAspectPreview] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const resultsRef = useRef<CompletedDownload[]>([]);
   resultsRef.current = results;
+  const aspectPreviewUrlRef = useRef<string | null>(null);
+  aspectPreviewUrlRef.current = aspectPreviewUrl;
+  const lastProjectIdRef = useRef<string>('');
 
   const projectId = project?.id ?? '';
   const projectTitle = project?.title ?? '';
+
+  useEffect(() => {
+    if (lastProjectIdRef.current && projectId && lastProjectIdRef.current !== projectId) {
+      setQueueJobs([]);
+    }
+    if (projectId) lastProjectIdRef.current = projectId;
+  }, [projectId]);
 
   useEffect(() => {
     if (isOpen && project) {
@@ -238,6 +251,10 @@ export function ExportModal() {
         disposeDownloads(prev);
         return [];
       });
+      if (aspectPreviewUrlRef.current) {
+        URL.revokeObjectURL(aspectPreviewUrlRef.current);
+        setAspectPreviewUrl(null);
+      }
       setProgress(null);
       setExportError(null);
       setPendingFallback(null);
@@ -273,6 +290,7 @@ export function ExportModal() {
   useEffect(() => {
     return () => {
       disposeDownloads(resultsRef.current);
+      if (aspectPreviewUrlRef.current) URL.revokeObjectURL(aspectPreviewUrlRef.current);
     };
   }, []);
 
@@ -1102,6 +1120,18 @@ export function ExportModal() {
         setBatchStatus(`Queue ${i + 1} of ${queueJobs.length} · ${job.label}`);
 
         try {
+          // Verify referenced source media still exists in IndexedDB before starting queued job
+          if (job.kind === 'mp4' || job.kind === 'webm' || job.kind === 'gif' || job.kind === 'audio') {
+            const snap = job.projectSnapshot;
+            if (snap.media.screenBlobId) {
+              const primaryRec = await loadMediaBlob(snap.media.screenBlobId);
+              if (!primaryRec) {
+                throw new Error(
+                  `Source media for "${snap.title}" is missing from local storage (project or media may have been deleted).`
+                );
+              }
+            }
+          }
           let out: CompletedDownload;
           if ((job.kind === 'mp4' || job.kind === 'webm') && job.videoSettings) {
             out = await runVideoExport(
@@ -2053,7 +2083,41 @@ export function ExportModal() {
                     renamingPresetId={renamingPresetId}
                     renameDraft={renameDraft}
                     webCodecsReady={webCodecsReady}
+                    aspectPreviewUrl={aspectPreviewUrl}
+                    isGeneratingAspectPreview={isGeneratingAspectPreview}
+                    onGenerateAspectPreview={async (aspect) => {
+                      if (isGeneratingAspectPreview) return;
+                      setIsGeneratingAspectPreview(true);
+                      const ac = new AbortController();
+                      try {
+                        const res = await exportCompositeImageFrame(
+                          project,
+                          {
+                            format: 'png',
+                            timelineMs: currentTimeMs,
+                            resolution: '720p',
+                            aspectRatioOverride: aspect,
+                            includeCaptions,
+                          },
+                          ac.signal
+                        );
+                        const nextUrl = URL.createObjectURL(res.blob);
+                        if (aspectPreviewUrlRef.current) URL.revokeObjectURL(aspectPreviewUrlRef.current);
+                        setAspectPreviewUrl(nextUrl);
+                      } catch (err) {
+                        addToast(
+                          err instanceof Error ? err.message : 'Unable to preview output aspect.',
+                          'error'
+                        );
+                      } finally {
+                        setIsGeneratingAspectPreview(false);
+                      }
+                    }}
                     onSelectBuiltInPreset={(presetId) => {
+                      if (aspectPreviewUrlRef.current) {
+                        URL.revokeObjectURL(aspectPreviewUrlRef.current);
+                        setAspectPreviewUrl(null);
+                      }
                       const preset = PUBLISHING_EXPORT_PRESETS.find((p) => p.id === presetId);
                       if (!preset) return;
                       setSelectedExportPresetId(preset.id);

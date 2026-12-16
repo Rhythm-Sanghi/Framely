@@ -287,15 +287,21 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.keyboard.press('s');
     await expect(page.getByText('Clip 3', { exact: true })).toBeVisible();
 
-    // Set Clip 2 to 1.5x speed (WSOLA time-stretching + 8ms micro-fades)
+    // Set Clip 2 to 1.5x speed (responsive More menu below 1320px, inline control at >= 1320px)
     await page.getByText('Clip 2', { exact: true }).click();
+    await page.getByTestId('timeline-more-btn').click();
+    await page.getByRole('menuitem', { name: /Clip speed 1\.5/i }).click();
+
+    // Verify inline speed selector reflects 1.5x at wider desktop layout (>= 1320px toolbar threshold)
+    await page.setViewportSize({ width: 1440, height: 900 });
     const speedSelect = page.getByTitle('Playback speed for selected clip');
-    await speedSelect.selectOption('1.5');
+    await expect(speedSelect).toBeVisible();
     await expect(speedSelect).toHaveValue('1.5');
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     // Delete Clip 3 slice cleanly
     await page.getByText('Clip 3', { exact: true }).click();
-    await page.getByTitle('Delete selected item (Backspace)').click();
+    await page.getByTestId('delete-selected-btn').click();
     await expect(page.getByText('Clip 3', { exact: true })).toBeHidden();
 
     // Export 720p 30fps Standard video (verifying WSOLA audio + cut fades + audio-aware VBR size estimate)

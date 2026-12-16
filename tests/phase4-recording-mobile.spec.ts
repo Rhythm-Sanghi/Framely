@@ -1,8 +1,13 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { chromium, expect, test, type Page } from '@playwright/test';
 
-const SCREENSHOT_DIR = 'C:\\Users\\Test\\Documents\\Framely\\handoff-v2.2.0\\screenshots-phase4';
+const SCREENSHOT_DIR = path.resolve(
+  process.env.FRAMELY_HANDOFF_DIR
+    ? path.join(process.env.FRAMELY_HANDOFF_DIR, 'screenshots-phase4')
+    : path.join(os.tmpdir(), 'framely-playwright-evidence', 'screenshots-phase4')
+);
 
 const CHROMIUM_FAKE_MEDIA_ARGS = [
   '--use-fake-ui-for-media-stream',

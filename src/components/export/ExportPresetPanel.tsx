@@ -1,4 +1,4 @@
-import { Plus, RotateCcw, Edit3, Copy, Trash2 } from 'lucide-react';
+import { Plus, RotateCcw, Edit3, Copy, Trash2, Eye } from 'lucide-react';
 import type { AspectRatio, ExportFps, ExportResolution, Project } from '../../types/project';
 import {
   clearCustomExportPresets,
@@ -28,6 +28,9 @@ interface ExportPresetPanelProps {
   renamingPresetId: string | null;
   renameDraft: string;
   webCodecsReady: boolean | null;
+  aspectPreviewUrl: string | null;
+  isGeneratingAspectPreview: boolean;
+  onGenerateAspectPreview: (aspect: AspectRatio) => void;
   onSelectBuiltInPreset: (presetId: string) => void;
   onSelectCustomPreset: (preset: CustomExportPreset) => void;
   onApplyOverrideToProject: (aspect: AspectRatio, includeRecommendedCam: boolean) => void;
@@ -59,6 +62,9 @@ export function ExportPresetPanel({
   renamingPresetId,
   renameDraft,
   webCodecsReady,
+  aspectPreviewUrl,
+  isGeneratingAspectPreview,
+  onGenerateAspectPreview,
   onSelectBuiltInPreset,
   onSelectCustomPreset,
   onApplyOverrideToProject,
@@ -371,6 +377,16 @@ export function ExportPresetPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  data-testid="preview-aspect-override-btn"
+                  disabled={isGeneratingAspectPreview}
+                  onClick={() => onGenerateAspectPreview(ratio)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)]/15 hover:bg-[var(--action-primary)]/25 border border-[var(--action-primary)]/40 text-[11px] font-medium text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                >
+                  <Eye className="w-3 h-3 text-[var(--text-accent)]" />
+                  {isGeneratingAspectPreview ? 'Rendering Preview...' : `Preview ${ratio} Frame`}
+                </button>
+                <button
+                  type="button"
                   data-testid="apply-preset-aspect-to-project-btn"
                   onClick={() =>
                     onApplyOverrideToProject(
@@ -380,7 +396,7 @@ export function ExportPresetPanel({
                   }
                   className="px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
                 >
-                  Apply {ratio} to Saved Project for Preview
+                  Apply {ratio} to Saved Project
                 </button>
                 {activePreset?.recommendedComposition && project.media.webcamBlobId && (
                   <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-primary)] cursor-pointer">
@@ -394,6 +410,15 @@ export function ExportPresetPanel({
                   </label>
                 )}
               </div>
+              {aspectPreviewUrl && (
+                <div className="pt-1.5" data-testid="aspect-override-preview-container">
+                  <img
+                    src={aspectPreviewUrl}
+                    alt={`Non-destructive ${ratio} export framing preview`}
+                    className="max-h-36 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-black object-contain"
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>

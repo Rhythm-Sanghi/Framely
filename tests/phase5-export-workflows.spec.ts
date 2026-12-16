@@ -1,10 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
-const SCREENSHOT_DIR = 'C:\\Users\\Test\\Documents\\Framely\\handoff-v2.2.0\\screenshots-phase5';
-const OUTPUT_DIR = 'C:\\Users\\Test\\Documents\\Framely\\handoff-v2.2.0\\outputs-phase5';
+const HANDOFF_BASE =
+  process.env.FRAMELY_HANDOFF_DIR ||
+  path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase5-handoff');
+const SCREENSHOT_DIR = path.join(HANDOFF_BASE, 'screenshots-phase5');
+const OUTPUT_DIR = path.join(HANDOFF_BASE, 'outputs-phase5');
 
 interface ManifestRecord {
   filename: string;
@@ -155,6 +159,8 @@ test.describe('Phase 5: Advanced Export Engine & Professional Output Workflows',
     await expect(dialog.getByTestId('export-preset-disclosure')).toContainText(
       /saved project stays 16:9/i
     );
+    await dialog.getByTestId('preview-aspect-override-btn').click();
+    await expect(dialog.getByTestId('aspect-override-preview-container').locator('img')).toBeVisible({ timeout: 15_000 });
     await dialog.getByTestId('export-range-select').selectOption('full');
     await dialog.getByRole('button', { name: '720p', exact: true }).click();
     await dialog.getByTestId('export-filename-input').fill('phase5-portrait-vertical');
@@ -170,6 +176,24 @@ test.describe('Phase 5: Advanced Export Engine & Professional Output Workflows',
     const portBuf = await fs.readFile(portPath);
     expect(portBuf.subarray(4, 8).toString('ascii')).toBe('ftyp');
     expect(parseMp4AvcDimensions(portBuf)).toEqual({ width: 720, height: 1280 });
+    // Verify genuine <video> decode dimensions & duration in Chromium (beyond container header bytes)
+    const decodedPortMeta = await page.evaluate(async (b64) => {
+      const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([raw], { type: 'video/mp4' }));
+      const v = document.createElement('video');
+      v.src = url;
+      v.muted = true;
+      await new Promise<void>((res, rej) => {
+        v.onloadedmetadata = () => res();
+        v.onerror = () => rej(new Error('Exported MP4 failed browser metadata decode'));
+      });
+      const out = { width: v.videoWidth, height: v.videoHeight, duration: v.duration };
+      URL.revokeObjectURL(url);
+      return out;
+    }, portBuf.toString('base64'));
+    expect(decodedPortMeta.width).toBe(720);
+    expect(decodedPortMeta.height).toBe(1280);
+    expect(decodedPortMeta.duration).toBeGreaterThan(2.5);
     await retainOutputArtifact(portPath, 'phase5-portrait-9x16.mp4', {
       format: 'mp4',
       dimensions: '720x1280',
@@ -370,12 +394,47 @@ test.describe('Phase 5: Advanced Export Engine & Professional Output Workflows',
       expect(wavMeta!.sampleRate).toBe(44100);
       expect(wavMeta!.dataSize).toBeGreaterThan(44100 * 2); // >1s of 16-bit mono audio
       if (browserName === 'chromium') {
+        const wavBuf = await fs.readFile(wavPath);
+        const decodedWav = await page.evaluate(async (b64) => {
+          const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          const ctx = new AudioContext();
+          const buf = await ctx.decodeAudioData(raw.buffer);
+          await ctx.close();
+          return { duration: buf.duration, channels: buf.numberOfChannels, sampleRate: buf.sampleRate };
+        }, wavBuf.toString('base64'));
+        expect(decodedWav.duration).toBeGreaterThan(1.3);
+        expect(decodedWav.channels).toBe(1);
+
         await retainOutputArtifact(wavPath, 'phase5-audio.wav', {
           format: 'wav',
           durationSec: 1.5,
           codec: 'pcm_s16le 44.1kHz mono',
           validation: 'RIFF/WAVE fmt 44100Hz 1ch verified',
         });
+
+        // Verify M4A audio-only export + Web Audio decode when supported
+        const m4aBtn = dialog.getByTestId('audio-format-m4a');
+        await dialog.getByRole('button', { name: 'New Export' }).click();
+        await dialog.getByTestId('export-category-audio').click();
+        if (await m4aBtn.isEnabled().catch(() => false)) {
+          await m4aBtn.click();
+          const [m4aDl] = await Promise.all([
+            page.waitForEvent('download', { timeout: 30_000 }),
+            dialog.getByRole('button', { name: 'Export M4A Audio' }).click(),
+          ]);
+          const m4aPath = path.join(testInfo.outputDir, m4aDl.suggestedFilename());
+          await m4aDl.saveAs(m4aPath);
+          const m4aBuf = await fs.readFile(m4aPath);
+          expect(m4aBuf.subarray(4, 8).toString('ascii')).toBe('ftyp');
+          const decodedM4a = await page.evaluate(async (b64) => {
+            const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+            const ctx = new AudioContext();
+            const buf = await ctx.decodeAudioData(raw.buffer);
+            await ctx.close();
+            return { duration: buf.duration, channels: buf.numberOfChannels };
+          }, m4aBuf.toString('base64'));
+          expect(decodedM4a.duration).toBeGreaterThan(1.3);
+        }
       }
 
       // D) Still Image PNG & JPEG exports on Chromium & Firefox
@@ -469,6 +528,31 @@ test.describe('Phase 5: Advanced Export Engine & Professional Output Workflows',
     await expect(dialog.getByTestId('export-history-panel')).toBeVisible();
     await dialog.getByTestId('clear-export-history-btn').click();
     await expect(dialog.getByText(/No local exports recorded yet/i)).toBeVisible();
+
+    // Verify queued job fails cleanly with descriptive message if source media is deleted before execution
+    if (browserName === 'chromium') {
+      await dialog.getByTestId('export-category-queue').click();
+      await dialog.getByRole('button', { name: 'Clear Finished' }).click();
+      await dialog.getByTestId('queue-add-mp4-btn').click();
+      await page.evaluate(async () => {
+        await new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction(['mediaBlobs'], 'readwrite');
+            tx.objectStore('mediaBlobs').clear();
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => reject(tx.error);
+          };
+        });
+      });
+      await dialog.getByTestId('run-export-queue-btn').click();
+      await expect(dialog.getByTestId('export-queue-list')).toContainText(/missing from local storage/i, { timeout: 15_000 });
+    }
   });
 
   test('4. Mobile & Tablet Responsive Export UI (320px, 390px, 430px, 667x375, 768px, 1024px) & 44px Touch Targets across Chromium, Firefox & WebKit', async ({

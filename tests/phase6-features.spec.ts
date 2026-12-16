@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const EVIDENCE_DIR = path.resolve(
-  'C:\\Users\\Test\\.gemini\\antigravity\\brain\\80ab20cb-ec48-43ef-ad38-d68e79241c97\\phase6_evidence'
+  process.env.FRAMELY_EVIDENCE_DIR ||
+    path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase6_evidence')
 );
 
 function attachRuntimeGuards(page: Page) {
@@ -204,6 +206,7 @@ test.describe('Framely Phase 6: High-Value Product Maturity & Workflows', () => 
 
     // Audio tab: Fade In/Out sliders + Silence scan
     await page.getByTestId('inspector-tab-audio').click();
+    await page.getByRole('button', { name: 'Fades & Advanced Mastering' }).click();
     await expect(page.getByRole('slider', { name: 'Fade In' })).toBeVisible();
     await expect(page.getByRole('slider', { name: 'Fade Out' })).toBeVisible();
     await page.getByTestId('detect-silences-btn').click();

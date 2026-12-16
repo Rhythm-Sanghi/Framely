@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
-const EVIDENCE_DIR =
-  'C:\\Users\\Test\\.gemini\\antigravity\\brain\\80ab20cb-ec48-43ef-ad38-d68e79241c97\\phase8_evidence';
+const EVIDENCE_DIR = path.resolve(
+  process.env.FRAMELY_EVIDENCE_DIR ||
+    path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase8_evidence')
+);
 
 function attachRuntimeGuards(page: Page) {
   const pageErrors: string[] = [];
