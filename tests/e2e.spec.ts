@@ -298,12 +298,39 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByTitle('Delete selected item (Backspace)').click();
     await expect(page.getByText('Clip 3', { exact: true })).toBeHidden();
 
-    // Export 720p 30fps Standard video (verifying WSOLA audio + cut fades + video encode)
+    // Export 720p 30fps Standard video (verifying WSOLA audio + cut fades + audio-aware VBR size estimate)
     await page.getByRole('button', { name: /Export Video/i }).click();
     await page.getByRole('button', { name: '720p', exact: true }).click();
     await page.getByRole('button', { name: '30 fps', exact: true }).click();
     await page.getByRole('button', { name: 'Standard', exact: true }).click();
-    await expect(page.getByText(/Estimated output size/i)).toBeVisible();
+
+    await expect(page.getByText(/Approximate size range \(MP4 VBR\)/i)).toBeVisible();
+    await expect(page.getByText(/Depends on scene motion and encoder rate control/i)).toBeVisible();
+    const estimateEl = page.getByTestId('export-size-estimate');
+    await expect(estimateEl).toBeVisible();
+
+    const parseRangeBytes = (text: string): [number, number] => {
+      const m = text.match(/~([\d.]+)\s*(B|KB|MB|GB)\s*[–-]\s*([\d.]+)\s*(B|KB|MB|GB)/i);
+      if (!m) throw new Error(`Unexpected size estimate format: ${text}`);
+      const mult = (u: string) =>
+        u.toUpperCase() === 'GB' ? 1024 ** 3 : u.toUpperCase() === 'MB' ? 1024 ** 2 : u.toUpperCase() === 'KB' ? 1024 : 1;
+      return [Number(m[1]) * mult(m[2]), Number(m[3]) * mult(m[4])];
+    };
+
+    const [stdLow, stdHigh] = parseRangeBytes(await estimateEl.innerText());
+    expect(Number.isFinite(stdLow) && stdLow > 0).toBe(true);
+    expect(Number.isFinite(stdHigh) && stdHigh >= stdLow).toBe(true);
+
+    // Changing export settings must update the estimate range meaningfully
+    await page.getByRole('button', { name: 'Maximum', exact: true }).click();
+    const [maxLow, maxHigh] = parseRangeBytes(await estimateEl.innerText());
+    expect(Number.isFinite(maxLow) && maxLow > 0 && maxHigh >= maxLow).toBe(true);
+    expect(maxHigh).toBeGreaterThan(stdHigh);
+
+    await page.getByRole('button', { name: 'Standard', exact: true }).click();
+    const [restoredLow, restoredHigh] = parseRangeBytes(await estimateEl.innerText());
+    expect(restoredLow).toBe(stdLow);
+    expect(restoredHigh).toBe(stdHigh);
 
     const downloadPromise = page.waitForEvent('download', { timeout: 90_000 });
     await page.getByRole('button', { name: /Export MP4 Video/i }).click();
@@ -523,58 +550,317 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     guards.assertClean();
   });
 
-  test('Test 11: Desktop Cursor Bridge WebSocket handshake & companion ZIPs HTTP 200', async ({
+  test('Test 11: Desktop Cursor Bridge WebSocket pairing, rejection, telemetry guard, cleanup & companion ZIPs HTTP 200', async ({
     page,
+    baseURL,
   }) => {
     const guards = attachRuntimeGuards(page);
 
-    // Verify Desktop Bridge ZIP returns HTTP 200 with PK header
-    const bridgeZip = await page.request.get('/downloads/framely-desktop-bridge.zip');
-    expect(bridgeZip.status()).toBe(200);
-    const zipBuf = await bridgeZip.body();
-    expect(zipBuf.byteLength).toBeGreaterThan(1000);
-    expect(zipBuf.subarray(0, 2).toString('utf8')).toBe('PK');
+    // Verify both companion ZIPs return HTTP 200 with PK header
+    for (const zipUrl of ['/downloads/framely-desktop-bridge.zip', '/downloads/cursor-companion-extension.zip']) {
+      const zipRes = await page.request.get(zipUrl);
+      expect(zipRes.status()).toBe(200);
+      const zipBuf = await zipRes.body();
+      expect(zipBuf.byteLength).toBeGreaterThan(1000);
+      expect(zipBuf.subarray(0, 2).toString('utf8')).toBe('PK');
+    }
 
-    // Mock localhost ws://127.0.0.1:48123 Desktop Bridge companion
-    await page.routeWebSocket('ws://127.0.0.1:48123', (ws) => {
-      ws.onMessage((msg) => {
-        try {
-          const parsed = JSON.parse(String(msg)) as { type?: string };
-          if (parsed.type === 'PING') {
-            ws.send(
-              JSON.stringify({
-                type: 'HELLO',
-                version: '1.0.0',
-                screenWidth: 2560,
-                screenHeight: 1440,
-                platform: 'Windows',
-              })
-            );
-            ws.send(
-              JSON.stringify({
-                type: 'TELEMETRY',
-                cursorEvents: [{ t: 120, x: 0.42, y: 0.56, type: 'click', cursorStyle: 'pointer' }],
-                keyEvents: [{ t: 240, keys: ['Ctrl', 'K'], durationMs: 1200 }],
-              })
-            );
-          }
-        } catch {
-          // Ignore
-        }
-      });
+    const browser = await chromium.launch({
+      headless: true,
+      args: [
+        '--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream',
+        '--enable-usermedia-screen-capturing',
+        '--allow-http-screen-capture',
+        '--auto-select-desktop-capture-source=Entire screen',
+        '--disable-features=MediaCaptureBlockInsecureOrigins',
+      ],
     });
 
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Studio tools and companion options' }).click();
-    await page.getByRole('menuitem', { name: 'Cursor tracking extension' }).click();
-    await page.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
-    await page.getByRole('button', { name: /Connect \/ Test Bridge/i }).click();
-    await expect(page.getByRole('button', { name: /Connected · 2560x1440/i })).toBeVisible();
-    await page.getByLabel('Close cursor companions').click();
+    try {
+      const ctx = await browser.newContext({
+        permissions: ['camera', 'microphone'],
+        viewport: { width: 1366, height: 768 },
+      });
+      const bPage = await ctx.newPage();
+      const bGuards = attachRuntimeGuards(bPage);
 
-    // Verify connected bridge pill inside RecordingStudio setup
-    await page.getByRole('button', { name: /Start Recording/i }).first().click();
-    await expect(page.getByText('Desktop Bridge Connected')).toBeVisible();
+      const VALID_TOKEN = 'ABCD-1234';
+      const receivedPairRequests: Array<{ token?: string; keyboardOptIn?: boolean }> = [];
+      const receivedCaptureCommands: Array<{ type?: string; keyboardOptIn?: boolean }> = [];
+      let activeWs: { send: (data: string) => void; close: () => void } | null = null;
+      let isPaired = false;
+
+      // Mock localhost ws://127.0.0.1:48123 following the real v2.1.1 framely_bridge.py protocol
+      await bPage.routeWebSocket('ws://127.0.0.1:48123', (ws) => {
+        activeWs = ws;
+        isPaired = false;
+        ws.onMessage((msg) => {
+          try {
+            const parsed = JSON.parse(String(msg)) as {
+              type?: string;
+              token?: string;
+              keyboardOptIn?: boolean;
+            };
+            if (parsed.type === 'PING') {
+              ws.send(
+                JSON.stringify({
+                  type: 'HELLO',
+                  version: '2.1.1',
+                  platform: 'Windows',
+                  authRequired: true,
+                  paired: isPaired,
+                  shortcutsCliEnabled: true,
+                })
+              );
+              // Unsolicited pre-pairing telemetry must never be accepted
+              ws.send(
+                JSON.stringify({
+                  type: 'TELEMETRY',
+                  cursorEvents: [{ t: 10, x: 0.11, y: 0.11, type: 'click', cursorStyle: 'pointer' }],
+                  keyEvents: [{ t: 15, keys: ['Ctrl', 'X'], durationMs: 400 }],
+                })
+              );
+            } else if (parsed.type === 'PAIR') {
+              receivedPairRequests.push({ token: parsed.token, keyboardOptIn: parsed.keyboardOptIn });
+              if (parsed.token === VALID_TOKEN) {
+                isPaired = true;
+                ws.send(
+                  JSON.stringify({
+                    type: 'PAIRED',
+                    version: '2.1.1',
+                    screenWidth: 2560,
+                    screenHeight: 1440,
+                    platform: 'Windows',
+                    cursorOnly: !parsed.keyboardOptIn,
+                    leaseExpiresInSec: 1800,
+                  })
+                );
+              } else {
+                isPaired = false;
+                ws.send(
+                  JSON.stringify({
+                    type: 'AUTH_ERROR',
+                    code: 'INVALID_OR_EXPIRED_TOKEN',
+                    error: 'Invalid pairing code.',
+                  })
+                );
+                // Telemetry emitted after rejected pairing must also be ignored
+                ws.send(
+                  JSON.stringify({
+                    type: 'TELEMETRY',
+                    cursorEvents: [{ t: 25, x: 0.22, y: 0.22, type: 'click', cursorStyle: 'pointer' }],
+                    keyEvents: [{ t: 30, keys: ['Ctrl', 'Y'], durationMs: 400 }],
+                  })
+                );
+              }
+            } else if (parsed.type === 'START_CAPTURE') {
+              receivedCaptureCommands.push({ type: 'START_CAPTURE', keyboardOptIn: parsed.keyboardOptIn });
+              if (!isPaired) {
+                ws.send(
+                  JSON.stringify({
+                    type: 'AUTH_ERROR',
+                    code: 'PAIRING_REQUIRED',
+                    error: 'Session not paired.',
+                  })
+                );
+                return;
+              }
+              ws.send(
+                JSON.stringify({
+                  type: 'TELEMETRY',
+                  cursorEvents: [{ t: 120, x: 0.42, y: 0.56, type: 'click', cursorStyle: 'pointer' }],
+                  keyEvents: parsed.keyboardOptIn ? [{ t: 240, keys: ['Ctrl', 'K'], durationMs: 1200 }] : [],
+                })
+              );
+            } else if (parsed.type === 'STOP_CAPTURE') {
+              receivedCaptureCommands.push({ type: 'STOP_CAPTURE' });
+              if (!isPaired) {
+                ws.send(
+                  JSON.stringify({
+                    type: 'AUTH_ERROR',
+                    code: 'PAIRING_REQUIRED',
+                    error: 'Session not paired.',
+                  })
+                );
+                return;
+              }
+              isPaired = false;
+              ws.send(
+                JSON.stringify({
+                  type: 'TELEMETRY',
+                  cursorEvents: [{ t: 320, x: 0.61, y: 0.48, type: 'move', cursorStyle: 'default' }],
+                  keyEvents: [],
+                })
+              );
+              ws.send(
+                JSON.stringify({
+                  type: 'AUTHORIZATION_REVOKED',
+                  reason: 'Capture stopped; pairing rotated for next session.',
+                })
+              );
+            }
+          } catch {
+            // Ignore
+          }
+        });
+      });
+
+      await bPage.goto(baseURL!);
+      await bPage.getByRole('button', { name: 'Studio tools and companion options' }).click();
+      await bPage.getByRole('menuitem', { name: 'Cursor tracking extension' }).click();
+      await bPage.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
+
+      // 1. Invalid pairing code must not establish an authorized session
+      const codeInput = bPage.locator('#bridge-pairing-code');
+      await codeInput.fill('BAD0-0000');
+      await bPage.getByRole('button', { name: 'Pair & Connect', exact: true }).click();
+      await expect(bPage.getByRole('dialog').getByText('Invalid pairing code.')).toBeVisible();
+      await expect(bPage.getByRole('button', { name: 'Pair & Connect', exact: true })).toBeVisible();
+      await expect(bPage.getByRole('button', { name: /Paired ·/i })).toHaveCount(0);
+      expect(receivedPairRequests[0]?.token).toBe('BAD0-0000');
+
+      // 2. Recording while unpaired must NOT accept unsolicited TELEMETRY from the socket
+      await bPage.getByLabel('Close cursor companions').click();
+      await bPage.getByRole('button', { name: /Start Recording/i }).first().click();
+      await expect(bPage.getByText('Desktop Bridge Paired', { exact: true })).toHaveCount(0);
+
+      await bPage.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await bPage.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
+      // Inject unsolicited telemetry while unpaired during an active recording
+      activeWs?.send(
+        JSON.stringify({
+          type: 'TELEMETRY',
+          cursorEvents: [{ t: 99, x: 0.99, y: 0.99, type: 'click', cursorStyle: 'pointer' }],
+          keyEvents: [{ t: 105, keys: ['Ctrl', 'Z'], durationMs: 300 }],
+        })
+      );
+      await bPage.waitForTimeout(400);
+      await bPage.getByRole('button', { name: /Stop & Edit/i }).click();
+      await expect(bPage.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+
+      const unpairedTelemetry = await bPage.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        const all = await new Promise<{ telemetry?: { source?: string; cursorEvents?: unknown[]; keyEvents?: unknown[] } }[]>((resolve) => {
+          const req = db.transaction('projects', 'readonly').objectStore('projects').getAll();
+          req.onsuccess = () => resolve(req.result);
+        });
+        db.close();
+        return all[all.length - 1]?.telemetry ?? null;
+      });
+      expect(unpairedTelemetry?.source).not.toBe('desktop-bridge');
+      expect(unpairedTelemetry?.cursorEvents ?? []).toEqual([]);
+      expect(unpairedTelemetry?.keyEvents ?? []).toEqual([]);
+
+      // 3. Cursor-only pairing rejects spoofed keyboard telemetry while preserving cursor events
+      await bPage.getByRole('button', { name: 'Back to Projects' }).click();
+      await bPage.getByRole('button', { name: 'Studio tools and companion options' }).click();
+      await bPage.getByRole('menuitem', { name: 'Cursor tracking extension' }).click();
+      await bPage.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
+      await bPage.locator('#bridge-pairing-code').fill('abcd-1234');
+      await bPage.getByRole('button', { name: 'Pair & Connect', exact: true }).click();
+      await expect(bPage.getByRole('button', { name: /Paired · 2560x1440/i })).toBeVisible();
+      await bPage.getByLabel('Close cursor companions').click();
+
+      await bPage.getByRole('button', { name: /Start Recording/i }).first().click();
+      await expect(bPage.getByText('Desktop Bridge Paired', { exact: true })).toBeVisible();
+      await bPage.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await bPage.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
+      // Emit keyboard events over socket even though session is cursor-only
+      activeWs?.send(
+        JSON.stringify({
+          type: 'TELEMETRY',
+          cursorEvents: [{ t: 150, x: 0.5, y: 0.5, type: 'click', cursorStyle: 'pointer' }],
+          keyEvents: [{ t: 160, keys: ['Ctrl', 'A'], durationMs: 500 }],
+        })
+      );
+      await bPage.waitForTimeout(400);
+      await bPage.getByRole('button', { name: /Stop & Edit/i }).click();
+      await expect(bPage.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+
+      const cursorOnlyTelemetry = await bPage.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        const all = await new Promise<{ telemetry?: { source?: string; cursorEvents?: { x: number }[]; keyEvents?: { keys: string[] }[] } }[]>((resolve) => {
+          const req = db.transaction('projects', 'readonly').objectStore('projects').getAll();
+          req.onsuccess = () => resolve(req.result);
+        });
+        db.close();
+        return all[all.length - 1]?.telemetry ?? null;
+      });
+      expect(cursorOnlyTelemetry?.source).toBe('desktop-bridge');
+      expect((cursorOnlyTelemetry?.cursorEvents ?? []).length).toBeGreaterThanOrEqual(2);
+      expect(cursorOnlyTelemetry?.keyEvents ?? []).toEqual([]);
+
+      // 4. Valid pairing code + explicit shortcut opt-in establishes authorized session & receives telemetry
+      await bPage.getByRole('button', { name: 'Back to Projects' }).click();
+      await bPage.getByRole('button', { name: 'Studio tools and companion options' }).click();
+      await bPage.getByRole('menuitem', { name: 'Cursor tracking extension' }).click();
+      await bPage.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
+      const shortcutToggle = bPage.getByLabel(/Enable allowlisted shortcut overlays/i);
+      await shortcutToggle.check();
+      await bPage.locator('#bridge-pairing-code').fill('abcd-1234');
+      await bPage.getByRole('button', { name: 'Pair & Connect', exact: true }).click();
+      await expect(bPage.getByRole('button', { name: /Paired · 2560x1440/i })).toBeVisible();
+      expect(receivedPairRequests.some((r) => r.token === 'ABCD-1234' && r.keyboardOptIn === true)).toBe(true);
+      await bPage.getByLabel('Close cursor companions').click();
+
+      await bPage.getByRole('button', { name: /Start Recording/i }).first().click();
+      await expect(bPage.getByText('Desktop Bridge Paired', { exact: true })).toBeVisible();
+
+      await bPage.getByRole('button', { name: /Select Screen & Record/i }).click();
+      await bPage.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
+      await bPage.waitForTimeout(500);
+      await bPage.getByRole('button', { name: /Stop & Edit/i }).click();
+      await expect(bPage.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+
+      const pairedTelemetry = await bPage.evaluate(async () => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open('ScreenStudioWebDB');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => resolve(req.result);
+        });
+        const all = await new Promise<{ telemetry?: { source?: string; cursorEvents?: { x: number }[]; keyEvents?: { keys: string[] }[] } }[]>((resolve) => {
+          const req = db.transaction('projects', 'readonly').objectStore('projects').getAll();
+          req.onsuccess = () => resolve(req.result);
+        });
+        db.close();
+        return all[all.length - 1]?.telemetry ?? null;
+      });
+      expect(pairedTelemetry?.source).toBe('desktop-bridge');
+      expect((pairedTelemetry?.cursorEvents ?? []).length).toBeGreaterThanOrEqual(2);
+      expect(pairedTelemetry?.keyEvents).toEqual([{ t: 240, keys: ['Ctrl', 'K'], durationMs: 1200 }]);
+      expect(receivedCaptureCommands.some((c) => c.type === 'START_CAPTURE' && c.keyboardOptIn === true)).toBe(true);
+      expect(receivedCaptureCommands.some((c) => c.type === 'STOP_CAPTURE')).toBe(true);
+
+      // 5. Stopping capture revokes authorization; socket disconnect clears session state cleanly
+      await bPage.getByRole('button', { name: 'Back to Projects' }).click();
+      await bPage.getByRole('button', { name: /Start Recording/i }).first().click();
+      await expect(bPage.getByText('Desktop Bridge Paired', { exact: true })).toHaveCount(0);
+
+      // Pair again and verify server-side WebSocket disconnect cleans up paired status
+      await bPage.getByRole('button', { name: /Cursor Companions/i }).click();
+      await bPage.getByRole('button', { name: 'Desktop Cursor Bridge', exact: true }).click();
+      await bPage.locator('#bridge-pairing-code').fill('ABCD-1234');
+      await bPage.getByRole('button', { name: 'Pair & Connect', exact: true }).click();
+      await expect(bPage.getByRole('button', { name: /Paired · 2560x1440/i })).toBeVisible();
+      activeWs?.close();
+      await expect(bPage.getByRole('button', { name: 'Pair & Connect', exact: true })).toBeVisible();
+      await bPage.getByLabel('Close cursor companions').click();
+      await expect(bPage.getByText('Desktop Bridge Paired', { exact: true })).toHaveCount(0);
+
+      bGuards.assertClean();
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
 
     guards.assertClean();
   });
@@ -1355,23 +1641,40 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     });
 
     try {
-      // 1. Denied camera/mic permission shows explicit visible warning (not silent toggle-off)
+      // 1. Entering Recording Setup must NOT call getUserMedia/getDisplayMedia automatically;
+      // explicit activation triggers permission denial notice while keeping setup usable
       const deniedCtx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
       await deniedCtx.addInitScript(() => {
+        const win = window as unknown as { __gumCalls: number; __gdmCalls: number };
+        win.__gumCalls = 0;
+        win.__gdmCalls = 0;
         const md = navigator.mediaDevices;
         md.getUserMedia = async () => {
+          win.__gumCalls += 1;
+          throw new DOMException('Permission denied by user', 'NotAllowedError');
+        };
+        md.getDisplayMedia = async () => {
+          win.__gdmCalls += 1;
           throw new DOMException('Permission denied by user', 'NotAllowedError');
         };
       });
       const pDenied = await deniedCtx.newPage();
       await pDenied.goto(baseURL!);
       await pDenied.getByRole('button', { name: /Start Recording/i }).click();
+      await pDenied.getByTestId('capture-mode-screen').waitFor({ timeout: 10_000 });
+      await pDenied.waitForTimeout(300);
+      expect(await pDenied.evaluate(() => (window as unknown as { __gumCalls: number }).__gumCalls)).toBe(0);
+      expect(await pDenied.evaluate(() => (window as unknown as { __gdmCalls: number }).__gdmCalls)).toBe(0);
+
+      await pDenied.getByTestId('enable-camera-preview-btn').click();
       await expect(pDenied.getByText(/Permission denied|camera.*denied|mic.*denied/i).first()).toBeVisible({
         timeout: 10_000,
       });
+      await expect(pDenied.getByTestId('retry-camera-preview-btn')).toBeVisible();
+      await expect(pDenied.getByRole('button', { name: /Select Screen & Record/i })).toBeEnabled();
       await deniedCtx.close();
 
-      // 2. Fast Back while getUserMedia is pending must still stop delayed tracks (no LED/stream leak)
+      // 2. Fast Back while explicit getUserMedia is pending must still stop delayed tracks (no LED/stream leak)
       const leakCtx = await browser.newContext({
         permissions: ['camera', 'microphone'],
         viewport: { width: 1366, height: 768 },
@@ -1380,13 +1683,16 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
         const win = window as unknown as {
           __trackedTracks?: MediaStreamTrack[];
           __screenTrack?: MediaStreamTrack;
+          __gumCalls?: number;
         };
         win.__trackedTracks = [];
+        win.__gumCalls = 0;
         const md = navigator.mediaDevices;
         const origGUM = md.getUserMedia.bind(md);
         const origGDM = md.getDisplayMedia.bind(md);
 
         md.getUserMedia = async (constraints) => {
+          win.__gumCalls = (win.__gumCalls ?? 0) + 1;
           await new Promise((r) => setTimeout(r, 250));
           const stream = await origGUM(constraints);
           win.__trackedTracks!.push(...stream.getTracks());
@@ -1405,7 +1711,11 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       const guards = attachRuntimeGuards(page);
       await page.goto(baseURL!);
       await page.getByRole('button', { name: /Start Recording/i }).click();
-      // Click Back immediately before the 250ms delayed getUserMedia resolves
+      await page.getByTestId('capture-mode-screen').waitFor({ timeout: 10_000 });
+      expect(await page.evaluate(() => (window as unknown as { __gumCalls?: number }).__gumCalls ?? 0)).toBe(0);
+
+      // Explicitly enable camera preview, then click Back immediately before 250ms delayed getUserMedia resolves
+      await page.getByTestId('enable-camera-preview-btn').click();
       await page.waitForTimeout(50);
       await page.getByRole('button', { name: 'Back', exact: true }).click();
       await page.waitForTimeout(450);
@@ -1493,14 +1803,25 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
         viewport: { width: 1366, height: 768 },
       });
       await ctx.addInitScript(() => {
-        const win = window as unknown as { __camTrack?: MediaStreamTrack };
+        const win = window as unknown as {
+          __camTrack?: MediaStreamTrack;
+          __allTracks?: MediaStreamTrack[];
+        };
+        win.__allTracks = [];
         const md = navigator.mediaDevices;
         const origGUM = md.getUserMedia.bind(md);
+        const origGDM = md.getDisplayMedia.bind(md);
         md.getUserMedia = async (constraints) => {
           const stream = await origGUM(constraints);
+          win.__allTracks!.push(...stream.getTracks());
           if (constraints && typeof constraints === 'object' && 'video' in constraints && constraints.video) {
             win.__camTrack = stream.getVideoTracks()[0];
           }
+          return stream;
+        };
+        md.getDisplayMedia = async (constraints) => {
+          const stream = await origGDM(constraints);
+          win.__allTracks!.push(...stream.getTracks());
           return stream;
         };
       });
@@ -1510,6 +1831,27 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await page.goto(baseURL!);
 
       await page.getByRole('button', { name: /Start Recording/i }).click();
+      await page.getByTestId('capture-mode-screen').waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(250);
+      // SEC-01: No camera track is acquired automatically before explicit activation
+      expect(await page.evaluate(() => Boolean((window as unknown as { __camTrack?: MediaStreamTrack }).__camTrack))).toBe(false);
+
+      // Explicitly enable camera preview & microphone through the UI
+      await page.getByTestId('enable-camera-preview-btn').click();
+      await expect(page.getByTestId('recording-setup-camera-preview')).toBeVisible({ timeout: 10_000 });
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __camTrack?: MediaStreamTrack }).__camTrack?.readyState))
+        .toBe('live');
+
+      // Hiding preview stops the preview camera track cleanly; re-enabling acquires a fresh track
+      await page.getByTestId('disable-camera-preview-btn').click();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __camTrack?: MediaStreamTrack }).__camTrack?.readyState))
+        .toBe('ended');
+      await page.getByTestId('enable-camera-preview-btn').click();
+      await expect(page.getByTestId('recording-setup-camera-preview')).toBeVisible({ timeout: 10_000 });
+      await page.getByRole('switch', { name: 'Microphone' }).click();
+
       await page.getByRole('button', { name: /Select Screen & Record/i }).click();
       await page.getByRole('button', { name: /Stop & Edit/i }).waitFor({ state: 'visible', timeout: 25_000 });
 
@@ -1534,6 +1876,12 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await page.waitForTimeout(1200);
       await page.getByRole('button', { name: /Stop & Edit/i }).click();
       await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+
+      const liveAfterStop = await page.evaluate(() => {
+        const tracks = (window as unknown as { __allTracks?: MediaStreamTrack[] }).__allTracks ?? [];
+        return tracks.filter((t) => t.readyState === 'live').length;
+      });
+      expect(liveAfterStop).toBe(0);
 
       // Saved project duration must reflect active recording (~2.4s), NOT include the 2.2s pause, and must have audio
       const savedStats = await page.evaluate(async () => {
@@ -2198,12 +2546,20 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.goto('/');
     await expect(page.getByRole('button', { name: /Try the demo/i }).first()).toBeVisible();
 
-    // 3. Version parity across package.json, extension, diagnostics, and error boundary
+    // 3. Version & security architecture parity across package.json, extension sources, packaged ZIP, diagnostics, and error boundary
     const pkg = JSON.parse(await fs.readFile(path.resolve('package.json'), 'utf8'));
-    const extManifest = JSON.parse(
-      await fs.readFile(path.resolve('extension', 'manifest.json'), 'utf8')
-    );
+    const extManifestRaw = await fs.readFile(path.resolve('extension', 'manifest.json'), 'utf8');
+    const extManifest = JSON.parse(extManifestRaw) as {
+      version: string;
+      permissions: string[];
+      optional_host_permissions?: string[];
+      externally_connectable?: { matches?: string[] };
+      content_scripts?: Array<{ matches?: string[]; js?: string[] }>;
+    };
+    const extBridge = await fs.readFile(path.resolve('extension', 'studioBridge.js'), 'utf8');
+    const extBackground = await fs.readFile(path.resolve('extension', 'background.js'), 'utf8');
     const extContent = await fs.readFile(path.resolve('extension', 'content.js'), 'utf8');
+    const extZipBuf = await fs.readFile(path.resolve('public', 'downloads', 'cursor-companion-extension.zip'));
     const diagSrc = await fs.readFile(
       path.resolve('src', 'components', 'common', 'DiagnosticsModal.tsx'),
       'utf8'
@@ -2214,7 +2570,56 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     );
 
     expect(extManifest.version).toBe(pkg.version);
-    expect(extContent).toContain(`version: '${pkg.version}'`);
+    expect(extBridge).toContain(`version: '${pkg.version}'`);
+    expect(extManifest.content_scripts).toEqual([
+      {
+        matches: ['https://framely.works/*'],
+        js: ['studioBridge.js'],
+        run_at: 'document_idle',
+        all_frames: false,
+      },
+    ]);
+    expect(extManifest.externally_connectable?.matches).toEqual(['https://framely.works/*']);
+    expect(extManifest.permissions).not.toContain('<all_urls>');
+    expect(extManifest.permissions).not.toContain('*://*/*');
+    expect(extManifest.optional_host_permissions).toContain('<all_urls>');
+    expect(extBackground).toContain('chrome.scripting.executeScript');
+    expect(extBackground).toContain("files: ['content.js']");
+    expect(extContent).toContain('teardown');
+
+    for (const forbiddenOrigin of ['framely.pages.dev', 'framely-studio.workers.dev', 'www.framely.works']) {
+      expect(extManifestRaw).not.toContain(forbiddenOrigin);
+      expect(extBridge).not.toContain(forbiddenOrigin);
+      expect(extBackground).not.toContain(forbiddenOrigin);
+    }
+
+    // Verify packaged extension ZIP entry payloads match current source files
+    const { inflateRawSync } = await import('node:zlib');
+    const readZipEntries = (buf: Buffer): Map<string, string> => {
+      const entries = new Map<string, string>();
+      let offset = 0;
+      while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
+        const compLen = buf.readUInt32LE(offset + 18);
+        const nameLen = buf.readUInt16LE(offset + 26);
+        const extraLen = buf.readUInt16LE(offset + 28);
+        const nameStart = offset + 30;
+        const dataStart = nameStart + nameLen + extraLen;
+        const name = buf.subarray(nameStart, nameStart + nameLen).toString('utf8');
+        const method = buf.readUInt16LE(offset + 8);
+        const raw = buf.subarray(dataStart, dataStart + compLen);
+        const content = (method === 8 ? inflateRawSync(raw) : raw).toString('utf8');
+        entries.set(name, content);
+        offset = dataStart + compLen;
+      }
+      return entries;
+    };
+    const zipEntries = readZipEntries(extZipBuf);
+    const normLf = (s: string) => s.replace(/\r\n/g, '\n');
+    expect(zipEntries.get('manifest.json')).toBe(normLf(extManifestRaw));
+    expect(zipEntries.get('studioBridge.js')).toBe(normLf(extBridge));
+    expect(zipEntries.get('background.js')).toBe(normLf(extBackground));
+    expect(zipEntries.get('content.js')).toBe(normLf(extContent));
+
     expect(diagSrc).not.toContain('Framely V4.0');
     expect(errSrc).not.toContain('Framely V5.0');
 

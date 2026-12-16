@@ -18,6 +18,7 @@ import {
   UNREDACTED_ARCHIVE_WARNING,
 } from '../../src/engine/storage/projectArchive.ts';
 import { matchSensitiveTextReason } from '../../src/engine/analysis/privacyScanner.ts';
+import { DesktopBridgeClient } from '../../src/engine/capture/desktopBridgeClient.ts';
 import { ensureProjectDefaults } from '../../src/types/project.ts';
 
 async function loadExtensionClassifier() {
@@ -288,4 +289,320 @@ test('SEC-07, BUG-02, BUG-03: archive disclosures, Maximum quality presets, and 
   assert.ok(demoRange.lowBytes < 2_600_000 && demoRange.highBytes > 10_000_000);
   const webmRange = estimateExportSizeRange(7500, { resolution: '1080p', fps: 60, quality: 'high' }, true, 'webm');
   assert.notEqual(webmRange.highBytes, demoRange.highBytes);
+});
+
+class MockBridgeSocket {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static instances: MockBridgeSocket[] = [];
+
+  readyState = MockBridgeSocket.OPEN;
+  sent: Array<Record<string, unknown>> = [];
+  onopen: ((ev: unknown) => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  onclose: ((ev: unknown) => void) | null = null;
+  onSendHook?: (msg: Record<string, unknown>, ws: MockBridgeSocket) => void;
+
+  constructor(_url: string) {
+    MockBridgeSocket.instances.push(this);
+    queueMicrotask(() => {
+      if (this.readyState === MockBridgeSocket.OPEN) {
+        this.onopen?.({});
+      }
+    });
+  }
+
+  send(raw: string) {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    this.sent.push(parsed);
+    this.onSendHook?.(parsed, this);
+  }
+
+  receive(payload: unknown) {
+    if (this.readyState !== MockBridgeSocket.OPEN) return;
+    this.onmessage?.({ data: JSON.stringify(payload) });
+  }
+
+  close() {
+    if (this.readyState === MockBridgeSocket.CLOSED) return;
+    this.readyState = MockBridgeSocket.CLOSED;
+    this.onclose?.({});
+  }
+}
+
+async function withMockWebSocket<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = (globalThis as unknown as { WebSocket?: unknown }).WebSocket;
+  MockBridgeSocket.instances = [];
+  (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockBridgeSocket;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) {
+      delete (globalThis as unknown as { WebSocket?: unknown }).WebSocket;
+    } else {
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = prev;
+    }
+  }
+}
+
+function attachProtocolMock(
+  ws: MockBridgeSocket,
+  opts: {
+    validToken?: string;
+    shortcutsCliEnabled?: boolean | undefined;
+    omitCursorOnlyInPaired?: boolean;
+    leaseExpiresInSec?: number;
+    rejectStartCapture?: boolean;
+    autoRevokeOnStop?: boolean;
+    finalBatchOnStop?: { cursorEvents?: unknown[]; keyEvents?: unknown[] };
+  } = {}
+) {
+  const validToken = opts.validToken ?? 'ABCD-1234';
+  const autoRevoke = opts.autoRevokeOnStop ?? true;
+  ws.onSendHook = (msg) => {
+    queueMicrotask(() => {
+      if (msg.type === 'PING') {
+        const hello: Record<string, unknown> = {
+          type: 'HELLO',
+          version: '2.1.1',
+          platform: 'Windows',
+          authRequired: true,
+          paired: false,
+        };
+        if (opts.shortcutsCliEnabled !== undefined) {
+          hello.shortcutsCliEnabled = opts.shortcutsCliEnabled;
+        }
+        ws.receive(hello);
+      } else if (msg.type === 'PAIR') {
+        if (msg.token === validToken) {
+          const paired: Record<string, unknown> = {
+            type: 'PAIRED',
+            version: '2.1.1',
+            screenWidth: 1920,
+            screenHeight: 1080,
+            platform: 'Windows',
+            leaseExpiresInSec: opts.leaseExpiresInSec ?? 1800,
+          };
+          if (!opts.omitCursorOnlyInPaired) {
+            paired.cursorOnly = !(Boolean(opts.shortcutsCliEnabled) && Boolean(msg.keyboardOptIn));
+          }
+          ws.receive(paired);
+        } else {
+          ws.receive({
+            type: 'AUTH_ERROR',
+            code: 'INVALID_OR_EXPIRED_TOKEN',
+            error: 'Invalid pairing code.',
+          });
+        }
+      } else if (msg.type === 'START_CAPTURE' && opts.rejectStartCapture) {
+        ws.receive({
+          type: 'AUTH_ERROR',
+          code: 'PAIRING_REQUIRED',
+          error: 'Session not paired.',
+        });
+      } else if (msg.type === 'STOP_CAPTURE' && autoRevoke) {
+        if (opts.finalBatchOnStop) {
+          ws.receive({ type: 'TELEMETRY', ...opts.finalBatchOnStop });
+        }
+        ws.receive({
+          type: 'AUTHORIZATION_REVOKED',
+          reason: 'Capture stopped; pairing rotated for next session.',
+        });
+      }
+    });
+  };
+}
+
+test('SEC-02 DesktopBridgeClient: fail-closed authorization, buffer lifecycle, and keyboard privacy', async () => {
+  await withMockWebSocket(async () => {
+    const client = new DesktopBridgeClient();
+
+    // 14. Unpaired stopCapture sends no STOP_CAPTURE and returns null
+    assert.equal(await client.stopCapture(), null);
+
+    // Connect without pairing code -> unpaired
+    const pConnect = client.connect();
+    const ws1 = MockBridgeSocket.instances[0];
+    attachProtocolMock(ws1, { shortcutsCliEnabled: true });
+    assert.equal(await pConnect, false);
+    assert.equal(client.getSnapshot().status, 'unpaired');
+
+    // 1. Telemetry before pairing is rejected
+    ws1.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 1, x: 0.1, y: 0.1, type: 'click', cursorStyle: 'pointer' }],
+      keyEvents: [{ t: 2, keys: ['Ctrl', 'K'], durationMs: 500 }],
+    });
+    assert.equal(await client.stopCapture(), null);
+    assert.equal(ws1.sent.some((m) => m.type === 'STOP_CAPTURE'), false);
+
+    // 2. Failed pairing does not authorize telemetry
+    assert.equal(await client.pair('BAD0-0000', true), false);
+    assert.equal(client.getSnapshot().status, 'unpaired');
+    ws1.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 3, x: 0.2, y: 0.2, type: 'click', cursorStyle: 'pointer' }],
+    });
+    assert.equal(client.startCapture(), false);
+    assert.equal(await client.stopCapture(), null);
+
+    // 3. Paired but inactive capture does not accept telemetry
+    assert.equal(await client.pair('ABCD-1234', false), true);
+    assert.equal(client.getSnapshot().status, 'paired');
+    ws1.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 4, x: 0.3, y: 0.3, type: 'move', cursorStyle: 'default' }],
+    });
+    assert.equal(await client.stopCapture(), null);
+
+    // 4. Failed capture startup (server rejects START_CAPTURE) does not authorize telemetry
+    attachProtocolMock(ws1, { shortcutsCliEnabled: true, rejectStartCapture: true });
+    assert.equal(await client.pair('ABCD-1234', false), true);
+    assert.equal(client.startCapture(), true);
+    await new Promise((r) => queueMicrotask(r));
+    assert.equal(client.getSnapshot().status, 'unpaired');
+    ws1.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 5, x: 0.4, y: 0.4, type: 'click', cursorStyle: 'pointer' }],
+    });
+    assert.equal(await client.stopCapture(), null);
+
+    // 5 & 6 & 12. Cursor-only authorized active capture accepts cursor events, rejects key events, and preserves on completion
+    attachProtocolMock(ws1, {
+      shortcutsCliEnabled: true,
+      finalBatchOnStop: {
+        cursorEvents: [{ t: 20, x: 0.55, y: 0.55, type: 'move', cursorStyle: 'default' }],
+        keyEvents: [{ t: 21, keys: ['Ctrl', 'X'], durationMs: 300 }],
+      },
+    });
+    assert.equal(await client.pair('ABCD-1234', false), true);
+    assert.equal(client.startCapture(), true);
+    ws1.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 10, x: 0.5, y: 0.5, type: 'click', cursorStyle: 'pointer' }],
+      keyEvents: [{ t: 11, keys: ['Ctrl', 'K'], durationMs: 300 }],
+    });
+    const cursorOnlyResult = await client.stopCapture();
+    assert.ok(cursorOnlyResult);
+    assert.equal(cursorOnlyResult.source, 'desktop-bridge');
+    assert.equal(cursorOnlyResult.cursorEvents.length, 2);
+    assert.deepEqual(cursorOnlyResult.keyEvents, []);
+
+    // 13. Telemetry after capture completion is rejected
+    ws1.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 30, x: 0.9, y: 0.9, type: 'click', cursorStyle: 'pointer' }],
+    });
+    assert.equal(await client.stopCapture(), null);
+
+    // 7. Missing keyboard capability information fails closed (no cursorOnly/shortcutsCliEnabled -> cursorOnly: true)
+    client.disconnect();
+    const pMissing = client.connect('ABCD-1234', true);
+    const wsMissing = MockBridgeSocket.instances[MockBridgeSocket.instances.length - 1];
+    attachProtocolMock(wsMissing, { shortcutsCliEnabled: undefined, omitCursorOnlyInPaired: true });
+    assert.equal(await pMissing, true);
+    assert.equal(client.getSnapshot().info?.cursorOnly, true);
+    assert.equal(client.startCapture(), true);
+    wsMissing.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 40, x: 0.25, y: 0.25, type: 'click', cursorStyle: 'pointer' }],
+      keyEvents: [{ t: 41, keys: ['Ctrl', 'P'], durationMs: 400 }],
+    });
+    const missingCapResult = await client.stopCapture();
+    assert.ok(missingCapResult);
+    assert.equal(missingCapResult.cursorEvents.length, 1);
+    assert.deepEqual(missingCapResult.keyEvents, []);
+
+    // 8 & 15. Explicitly authorized keyboard capture preserves permitted shortcuts without stale telemetry
+    client.disconnect();
+    const pKey = client.connect('ABCD-1234', true);
+    const wsKey = MockBridgeSocket.instances[MockBridgeSocket.instances.length - 1];
+    attachProtocolMock(wsKey, { shortcutsCliEnabled: true });
+    assert.equal(await pKey, true);
+    assert.equal(client.getSnapshot().info?.cursorOnly, false);
+    assert.equal(client.startCapture(), true);
+    wsKey.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 50, x: 0.6, y: 0.6, type: 'click', cursorStyle: 'pointer' }],
+      keyEvents: [{ t: 51, keys: ['Ctrl', 'K'], durationMs: 800 }],
+    });
+    const keyResult = await client.stopCapture();
+    assert.ok(keyResult);
+    assert.equal(keyResult.cursorEvents.length, 1);
+    assert.deepEqual(keyResult.keyEvents, [{ t: 51, keys: ['Ctrl', 'K'], durationMs: 800 }]);
+
+    // Continue subsequent tests on wsKey
+    const wsActive = wsKey;
+
+    // 9a. Revoked authorization mid-capture clears buffers and rejects subsequent telemetry
+    assert.equal(await client.pair('ABCD-1234', true), true);
+    assert.equal(client.startCapture(), true);
+    wsActive.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 60, x: 0.7, y: 0.7, type: 'click', cursorStyle: 'pointer' }],
+    });
+    wsActive.receive({ type: 'AUTHORIZATION_REVOKED', reason: 'Manual revoke' });
+    assert.equal(client.getSnapshot().status, 'unpaired');
+    wsActive.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 61, x: 0.8, y: 0.8, type: 'click', cursorStyle: 'pointer' }],
+    });
+    assert.equal(await client.stopCapture(), null);
+
+    // 9b. Expired lease rejects subsequent telemetry
+    const realNow = Date.now;
+    let fakeNow = 1_000_000;
+    Date.now = () => fakeNow;
+    try {
+      attachProtocolMock(wsActive, { shortcutsCliEnabled: true, leaseExpiresInSec: 10 });
+      assert.equal(await client.pair('ABCD-1234', false), true);
+      assert.equal(client.startCapture(), true);
+      fakeNow += 20_000; // exceed 10s lease
+      wsActive.receive({
+        type: 'TELEMETRY',
+        cursorEvents: [{ t: 70, x: 0.15, y: 0.15, type: 'click', cursorStyle: 'pointer' }],
+      });
+      assert.equal(client.getSnapshot().status, 'unpaired');
+      assert.equal(await client.stopCapture(), null);
+    } finally {
+      Date.now = realNow;
+    }
+
+    // 10. Disconnect clears buffers & invalidates session
+    attachProtocolMock(wsActive, { shortcutsCliEnabled: true });
+    assert.equal(await client.pair('ABCD-1234', false), true);
+    assert.equal(client.startCapture(), true);
+    wsActive.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 80, x: 0.45, y: 0.45, type: 'click', cursorStyle: 'pointer' }],
+    });
+    client.disconnect();
+    assert.equal(client.getSnapshot().status, 'disconnected');
+    assert.equal(await client.stopCapture(), null);
+
+    // 11. Stale WebSocket messages cannot contaminate a new recording
+    const pConn2 = client.connect('ABCD-1234', false);
+    const ws2 = MockBridgeSocket.instances[MockBridgeSocket.instances.length - 1];
+    attachProtocolMock(ws2, { shortcutsCliEnabled: true });
+    assert.equal(await pConn2, true);
+    assert.equal(client.startCapture(), true);
+    // Simulate stale wsActive firing messages/close after replacement
+    wsActive.readyState = MockBridgeSocket.OPEN;
+    wsActive.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 999, x: 0.99, y: 0.99, type: 'click', cursorStyle: 'pointer' }],
+    });
+    wsActive.close();
+    assert.equal(client.getSnapshot().status, 'paired');
+    ws2.receive({
+      type: 'TELEMETRY',
+      cursorEvents: [{ t: 90, x: 0.35, y: 0.35, type: 'click', cursorStyle: 'pointer' }],
+    });
+    const isolatedResult = await client.stopCapture();
+    assert.ok(isolatedResult);
+    assert.deepEqual(isolatedResult.cursorEvents, [
+      { t: 90, x: 0.35, y: 0.35, type: 'click', cursorStyle: 'pointer' },
+    ]);
+  });
 });
