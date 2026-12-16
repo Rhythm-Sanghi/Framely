@@ -1407,9 +1407,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
         </div>
 
         {/* Tracks Area */}
-        <div ref={tracksScrollRef} className="flex-1 self-start min-h-full overflow-x-auto overflow-y-hidden relative bg-[var(--bg-stage)]">
+        <div ref={tracksScrollRef} className="flex-1 self-start min-h-full overflow-x-auto overflow-y-hidden overscroll-x-contain relative bg-[var(--bg-stage)]">
           <div style={{ width: `${trackWidthPx}px` }} className="min-h-full pb-3 relative flex flex-col">
-            {/* Time Ruler (24px) */}
+            {/* Time Ruler (touch-friendly 28px mobile / 24px desktop) */}
             <div
               data-testid="timeline-ruler"
               onPointerDown={handleScrubPointer}
@@ -1437,7 +1437,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 });
               }}
               onPointerLeave={() => setHoverInfo(null)}
-              className="h-6 shrink-0 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] relative cursor-ew-resize touch-none"
+              className="h-7 sm:h-6 shrink-0 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] relative cursor-ew-resize touch-none"
             >
               {ticks.map((sec) => (
                 <div

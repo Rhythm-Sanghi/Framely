@@ -1193,9 +1193,9 @@ export function PreviewStage({
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             title="Play / Pause (Space or K)"
-            className="w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="w-11 h-11 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Play className="w-3.5 h-3.5 ml-0.5" strokeWidth={1.75} />}
+            {isPlaying ? <Pause className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} /> : <Play className="w-4 h-4 sm:w-3.5 sm:h-3.5 ml-0.5" strokeWidth={1.75} />}
           </button>
 
           <IconButton
@@ -1229,13 +1229,13 @@ export function PreviewStage({
             onClick={() => setShowSafeAreaGuides(!showSafeAreaGuides)}
             title="Toggle preview safe-area guides (never exported)"
             aria-label="Guides"
-            className={`inline-flex items-center justify-center gap-1 h-9 w-8 md:w-auto md:h-7 md:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+            className={`inline-flex items-center justify-center gap-1 h-10 min-w-10 md:w-auto md:h-7 md:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
               showSafeAreaGuides
                 ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Scan className="w-3 h-3" strokeWidth={1.75} />
+            <Scan className="w-3.5 h-3.5 sm:w-3 sm:h-3" strokeWidth={1.75} />
             <span className="hidden lg:inline">Guides</span>
           </button>
 
