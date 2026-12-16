@@ -13,6 +13,7 @@
     "prebuild": "node scripts/zip-extension.mjs && node scripts/generate-brand-assets.mjs",
     "build": "tsc -b && vite build",
     "lint": "node scripts/lint-check.mjs",
+    "check:perf": "node scripts/perf-budget-check.mjs",
     "test:unit": "node scripts/run-unit-tests.mjs",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
