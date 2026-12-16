@@ -5,7 +5,7 @@ import {
   checkSwUpdateSafety,
   getLocalSwUpdateBlockReason,
 } from '../../engine/storage/swUpdateLifecycle';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 export { SW_UPDATE_EVENT };
 

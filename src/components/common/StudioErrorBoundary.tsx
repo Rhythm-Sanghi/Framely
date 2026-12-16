@@ -6,7 +6,7 @@ import {
   projectHasPrivacyOverlays,
   UNREDACTED_ARCHIVE_WARNING,
 } from '../../engine/storage/privacyArchiveHelpers';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 interface StudioErrorBoundaryProps {
   children: ReactNode;

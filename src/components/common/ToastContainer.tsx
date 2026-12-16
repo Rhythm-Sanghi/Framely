@@ -1,5 +1,5 @@
 import { CheckCircle2, Info, AlertCircle, X } from 'lucide-react';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 export function ToastContainer() {
   const toasts = useProjectStore((s) => s.toasts);

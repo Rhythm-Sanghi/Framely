@@ -1,5 +1,5 @@
 import { hasAnyActiveCrossTabOperation } from '../../db/recordingSessionLocks';
-import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
+import { hasPendingProjectSave, useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 export type BusyOperationKind = 'export' | 'import' | 'ai' | 'recovery';
 

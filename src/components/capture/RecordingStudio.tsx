@@ -42,7 +42,7 @@ import { acquireScreenWakeLock } from '../../engine/export/exportClock';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
 import { listProjects, saveMediaBlob, saveProject } from '../../db/database';
 import { useStagedPresetStore } from '../../store/useStagedPresetStore';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 import type { Project } from '../../types/project';
 import type { CursorEvent, KeyEvent, TelemetryTrack } from '../../types/telemetry';
 import { LowStorageBanner } from '../common/LowStorageBanner';

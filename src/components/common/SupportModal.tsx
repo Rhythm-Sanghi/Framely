@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, ExternalLink, Smartphone } from 'lucide-react';
 import { buildUpiPayUri, SUPPORT_CONFIG } from '../../config/support';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 import { Button, Dialog } from '../ui';
 
 const actionLinkClass =

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Trash2 } from 'lucide-react';
 import { cleanupSafeTemporaryStorage, getFreeStorageStatus } from '../../db/database';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 export function LowStorageBanner({ active = true }: { active?: boolean }) {
   const [freeMb, setFreeMb] = useState<number | null>(null);

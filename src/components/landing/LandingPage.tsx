@@ -39,7 +39,7 @@ import { getBrowserCapabilities } from '../../engine/capture/capabilities';
 import { getNetworkAuditSnapshot, subscribeNetworkAudit } from '../../engine/storage/networkAudit';
 import { usePwaInstall } from '../../hooks/usePwaInstall';
 import { useStagedPresetStore } from '../../store/useStagedPresetStore';
-import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
+import { getEditedDurationMs, useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import { HeroProof } from './HeroProof';
 import type { ProductInfoTab } from './ProductInfoModal';

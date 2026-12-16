@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
-import { useProjectStore } from './store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from './store/useProjectStoreBase';
 import { useStagedPresetStore } from './store/useStagedPresetStore';
 import { ToastContainer } from './components/common/ToastContainer';
 import { LandingPage } from './components/landing/LandingPage';

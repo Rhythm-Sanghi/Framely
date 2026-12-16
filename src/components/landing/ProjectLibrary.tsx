@@ -21,7 +21,7 @@ import {
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
 } from '../../db/database';
-import { getEditedDurationMs } from '../../store/useProjectStore';
+import { getEditedDurationMs } from '../../store/useProjectStoreBase';
 import type { Project } from '../../types/project';
 import {
   projectHasPrivacyOverlays,
