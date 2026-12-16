@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import { App } from './App';
-import { SW_UPDATE_EVENT } from './components/common/PwaUpdateToast';
+import { SW_UPDATE_EVENT } from './engine/storage/swUpdateEvents';
 import { StudioErrorBoundary } from './components/common/StudioErrorBoundary';
 import { installNetworkAudit } from './engine/storage/networkAudit';
 

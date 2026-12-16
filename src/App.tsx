@@ -1,10 +1,9 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
-import { usePresetsStore } from './store/usePresetsStore';
 import { useProjectStore } from './store/useProjectStore';
+import { useStagedPresetStore } from './store/useStagedPresetStore';
 import { ToastContainer } from './components/common/ToastContainer';
-import { PwaUpdateToast } from './components/common/PwaUpdateToast';
 import { LandingPage } from './components/landing/LandingPage';
-import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { SW_UPDATE_EVENT } from './engine/storage/swUpdateEvents';
 
 function lazyResilient<T extends ComponentType<any>>(
   loader: () => Promise<{ default: T }>,
@@ -77,6 +76,16 @@ const ThumbnailStudioModal = lazyResilient(
   'Thumbnail Studio',
   () => useProjectStore.getState().setThumbnailModalOpen(false)
 );
+const EditorKeyboardShortcuts = lazy(() =>
+  import('./hooks/EditorKeyboardShortcuts').then((m) => ({
+    default: m.EditorKeyboardShortcuts,
+  }))
+);
+const PwaUpdateToast = lazy(() =>
+  import('./components/common/PwaUpdateToast').then((m) => ({
+    default: m.PwaUpdateToast,
+  }))
+);
 const DesignSystemPage = import.meta.env.DEV
   ? lazy(() =>
       import('./components/dev/DesignSystemPage').then((m) => ({
@@ -114,7 +123,16 @@ export function App() {
   const isSupportModalOpen = useProjectStore((s) => s.isSupportModalOpen);
   const isCommandPaletteOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const isThumbnailModalOpen = useProjectStore((s) => s.isThumbnailModalOpen);
-  useKeyboardShortcuts();
+  const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
+
+  useEffect(() => {
+    const onWaiting = (ev: Event) => {
+      const worker = (ev as CustomEvent<ServiceWorker | null>).detail;
+      if (worker) setWaitingSw(worker);
+    };
+    window.addEventListener(SW_UPDATE_EVENT, onWaiting);
+    return () => window.removeEventListener(SW_UPDATE_EVENT, onWaiting);
+  }, []);
 
   useEffect(() => {
     if (!unknownPath) return;
@@ -139,10 +157,13 @@ export function App() {
       const decoded = decodePresetFromHash(hash);
       if (!decoded) return;
 
-      usePresetsStore.getState().setStagedSharedPreset(decoded);
-      void usePresetsStore
-        .getState()
-        .importPresetJson(JSON.stringify(sharedPresetToBrandPreset(decoded)))
+      useStagedPresetStore.getState().setStagedSharedPreset(decoded);
+      void import('./store/usePresetsStore')
+        .then(({ usePresetsStore }) =>
+          usePresetsStore
+            .getState()
+            .importPresetJson(JSON.stringify(sharedPresetToBrandPreset(decoded)))
+        )
         .catch(() => {});
 
       useProjectStore
@@ -213,7 +234,16 @@ export function App() {
 
   return (
     <div className={`bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col ${view === 'editor' ? 'h-dvh overflow-hidden' : 'min-h-screen'}`}>
-      <PwaUpdateToast />
+      {waitingSw && (
+        <Suspense fallback={null}>
+          <PwaUpdateToast initialWorker={waitingSw} />
+        </Suspense>
+      )}
+      {view === 'editor' && (
+        <Suspense fallback={null}>
+          <EditorKeyboardShortcuts />
+        </Suspense>
+      )}
       {view === 'landing' && <LandingPage />}
       <Suspense fallback={<StudioFallback />}>
         {(view === 'recording-setup' || view === 'recording') && <RecordingStudio />}

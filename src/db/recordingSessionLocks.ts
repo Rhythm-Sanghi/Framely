@@ -245,3 +245,46 @@ export async function isRecordingSessionActive(sessionId: string): Promise<boole
   removeHeartbeat(sessionId);
   return false;
 }
+
+/**
+ * Checks whether ANY Framely tab currently holds an active recording or OPFS export lock.
+ * Used by Service Worker update lifecycle guards so one tab cannot activate SKIP_WAITING
+ * while another tab is recording or streaming an export.
+ */
+export async function hasAnyActiveCrossTabOperation(): Promise<{
+  recording: boolean;
+  exporting: boolean;
+}> {
+  if (localActiveSessionIds.size > 0) {
+    return { recording: true, exporting: false };
+  }
+
+  let recording = false;
+  let exporting = false;
+
+  if (typeof navigator !== 'undefined' && typeof navigator.locks?.query === 'function') {
+    try {
+      const snapshot = await navigator.locks.query();
+      for (const lock of snapshot.held ?? []) {
+        if (lock.name?.startsWith(LOCK_NAME_PREFIX)) recording = true;
+        if (lock.name?.startsWith('framely_opfs_')) exporting = true;
+      }
+      if (recording || exporting) {
+        return { recording, exporting };
+      }
+    } catch {
+      // Fall through to heartbeat check
+    }
+  }
+
+  const map = readHeartbeatMap();
+  const now = Date.now();
+  for (const entry of Object.values(map)) {
+    if (!entry.lockBacked && now - entry.updatedAt < HEARTBEAT_TTL_MS) {
+      recording = true;
+      break;
+    }
+  }
+
+  return { recording, exporting };
+}

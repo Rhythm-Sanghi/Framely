@@ -107,6 +107,7 @@ export function OverlaysTab() {
 
   const handleScanSensitive = async () => {
     setIsScanning(true);
+    useProjectStore.getState().beginBusyOperation('ai');
     try {
       const rec = await loadMediaBlob(project.media.screenBlobId);
       if (!rec) return;
@@ -160,6 +161,7 @@ export function OverlaysTab() {
       );
     } finally {
       setIsScanning(false);
+      useProjectStore.getState().endBusyOperation('ai');
     }
   };
 

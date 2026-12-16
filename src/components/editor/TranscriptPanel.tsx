@@ -108,6 +108,7 @@ export function TranscriptPanel() {
 
   const handleTranscribe = async () => {
     setIsTranscribing(true);
+    useProjectStore.getState().beginBusyOperation('ai');
     setProgressPct(0);
     setStatusText('Extracting audio for Whisper...');
 
@@ -169,6 +170,7 @@ export function TranscriptPanel() {
       workerRef.current?.terminate();
       workerRef.current = null;
       setIsTranscribing(false);
+      useProjectStore.getState().endBusyOperation('ai');
     }
   };
 
