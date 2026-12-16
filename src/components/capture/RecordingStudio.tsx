@@ -187,6 +187,7 @@ export function RecordingStudio() {
         sessionRef.current = null;
         void activeSession.preserveForRecovery();
       }
+      desktopBridgeClient.cancelCapture();
       if (audioSessionRef.current) {
         audioSessionRef.current.discard();
         audioSessionRef.current = null;
@@ -598,6 +599,7 @@ export function RecordingStudio() {
       audioSessionRef.current.discard();
       audioSessionRef.current = null;
     }
+    desktopBridgeClient.cancelCapture();
     setPreviewRetryNonce((n) => n + 1);
     addToast('Recording cancelled cleanly; camera & mic released.', 'info');
   };
@@ -854,7 +856,7 @@ export function RecordingStudio() {
         new Promise((r) => setTimeout(r, 150)),
       ]);
       finalTelemetry =
-        bridgeTelemetry && bridgeTelemetry.cursorEvents.length > 0
+        bridgeTelemetry && (bridgeTelemetry.cursorEvents.length > 0 || bridgeTelemetry.keyEvents.length > 0)
           ? bridgeTelemetry
           : telemetryRef.current;
     }
@@ -879,6 +881,7 @@ export function RecordingStudio() {
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to finalize recording.', 'error');
       await session.preserveForRecovery().catch(() => {});
+      desktopBridgeClient.cancelCapture();
       sessionRef.current = null;
       setView('landing');
     } finally {
@@ -897,6 +900,7 @@ export function RecordingStudio() {
     }
     const session = sessionRef.current;
     if (session) {
+      desktopBridgeClient.cancelCapture();
       await session.discardAndCleanup();
       sessionRef.current = null;
     }
