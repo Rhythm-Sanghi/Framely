@@ -10,10 +10,13 @@ import {
 import { resolveSceneLayout } from '../../src/engine/compositor/cameraLayout.ts';
 import { computeScreenFrameRect } from '../../src/engine/compositor/renderFrame.ts';
 import { applyEasingCurve, solveCameraTransform } from '../../src/engine/compositor/springMath.ts';
-import { getCanvasDimensions, getEditBoundariesMs } from '../../src/engine/compositor/timelineMath.ts';
+import { clampCaptionCenterY } from '../../src/engine/compositor/captionRenderer.ts';
+import { getCanvasDimensions, getEditBoundariesMs, shiftVoiceoversForCuts } from '../../src/engine/compositor/timelineMath.ts';
 import { useProjectStore } from '../../src/store/useProjectStore.ts';
 import {
+  clampCustomAspectRatio,
   DEFAULT_AUDIO_CONFIG,
+  DEFAULT_CAPTION_CONFIG,
   DEFAULT_CANVAS_STYLE,
   DEFAULT_STAGE_TRANSFORM,
   DEFAULT_WEBCAM_CONFIG,
@@ -298,4 +301,132 @@ test('v2.1.1 legacy project hydration sets safe Phase 3 defaults without mutatio
   assert.equal(hydrated.canvasStyle.stageTransform?.scale, 1);
   assert.equal(hydrated.canvasStyle.aspectRatio, '16:9');
   assert.equal(getCanvasDimensions('custom', 1920, 1080, '1080p', { width: 1400, height: 900 }).width, 1400);
+});
+
+test('voiceover ripple sync & audio/video/overlays/zoom comprehensive track locks', () => {
+  const store = useProjectStore.getState();
+  store.setProject(
+    createPhase3Fixture({
+      voiceoverClips: [
+        { id: 'vo1', blobId: 'vo_blob_1', startTimeMs: 500, durationMs: 800, volume: 1 },
+        { id: 'vo2', blobId: 'vo_blob_2', startTimeMs: 6500, durationMs: 800, volume: 1 },
+      ],
+      titleCards: [
+        { id: 'tc1', title: 'Intro', subtitle: '', startTimeMs: 6300, endTimeMs: 7200, style: 'minimal-dark' },
+      ],
+      transcript: [
+        { id: 'w1', text: 'hello', startMs: 200, endMs: 700 },
+      ],
+    })
+  );
+
+  // Ripple delete c1 (0..3000ms) shifts vo2 from 6500 -> 3500
+  store.selectClip('c1', 'replace');
+  store.deleteSelectedClips({ ripple: true });
+  let cur = useProjectStore.getState().project!;
+  assert.equal(cur.voiceoverClips!.find((v) => v.id === 'vo2')?.startTimeMs, 3500);
+
+  // Undo restores vo2 back to 6500
+  useProjectStore.temporal.getState().undo();
+  cur = useProjectStore.getState().project!;
+  assert.equal(cur.voiceoverClips!.find((v) => v.id === 'vo2')?.startTimeMs, 6500);
+
+  // Locking audio prevents updateAudioConfig, addVoiceoverClip, updateMusicTrack, and paste audio
+  store.updateTrackSetting('audio', { locked: true });
+  store.updateAudioConfig({ volume: 1.4 });
+  assert.equal(useProjectStore.getState().project!.audioConfig.volume, DEFAULT_AUDIO_CONFIG.volume);
+  assert.equal(store.addVoiceoverClip({ blobId: 'vo_new', startTimeMs: 1000, durationMs: 500, volume: 1 }), '');
+  store.deleteVoiceoverClip('vo1');
+  assert.equal(useProjectStore.getState().project!.voiceoverClips!.length, 2);
+
+  // Locking video blocks deleteTranscriptWordsAndCut, splitClipAt, stageTransform/sourceCrop updates, & clip paste
+  store.updateTrackSetting('video', { locked: true });
+  store.deleteTranscriptWordsAndCut(['w1']);
+  assert.equal(useProjectStore.getState().project!.clips.length, 3);
+  store.updateCanvasStyle({ stageTransform: { ...DEFAULT_STAGE_TRANSFORM, scale: 0.7 } });
+  assert.equal(useProjectStore.getState().project!.canvasStyle.stageTransform?.scale, 1);
+
+  // Locking overlays & zoom blocks title cards and setZoomSegments
+  store.updateTrackSetting('overlays', { locked: true });
+  assert.equal(store.addTitleCard({ title: 'Blocked', subtitle: '', startTimeMs: 100, endTimeMs: 1000, style: 'minimal-dark' }), '');
+  store.deleteTitleCard('tc1');
+  assert.equal(useProjectStore.getState().project!.titleCards!.length, 1);
+
+  store.updateTrackSetting('zoom', { locked: true });
+  store.setZoomSegments([]);
+  assert.equal(useProjectStore.getState().project!.zoomSegments.length, 2);
+
+  // Standalone shiftVoiceoversForCuts preserves bounds & removes entries past new total
+  const shifted = shiftVoiceoversForCuts(
+    [{ id: 'v1', blobId: 'b', startTimeMs: 7000, durationMs: 500, volume: 1 }],
+    [{ startTimeMs: 1000, endTimeMs: 4000 }],
+    5000
+  )!;
+  assert.equal(shifted[0].startTimeMs, 4000);
+});
+
+test('portrait safe-area caption clamping, symmetric fade-black, custom aspect validation & audio peaks', () => {
+  // 4:5 (1080x1350) with default safeAreaAware keeps pill bottom above 90% height (1215 - margin)
+  const y45Safe = clampCaptionCenterY({
+    centerY: 1350 * 0.85,
+    pillH: 90,
+    canvasWidth: 1080,
+    canvasHeight: 1350,
+    scaleUnit: 1,
+    config: { verticalPosition: 85, safeAreaAware: true },
+  });
+  assert.ok(y45Safe + 45 <= 1350 * 0.90 + 1);
+
+  // 9:16 (1080x1920) keeps bottom above 20% portrait safe inset (<= 1536px)
+  const y916Safe = clampCaptionCenterY({
+    centerY: 1920 * 0.85,
+    pillH: 90,
+    canvasWidth: 1080,
+    canvasHeight: 1920,
+    scaleUnit: 1.5,
+    config: { verticalPosition: 85, safeAreaAware: true },
+  });
+  assert.ok(y916Safe + 45 <= 1920 * 0.80);
+
+  // Manual custom vertical position with safeAreaAware=false respects placement (clamped only to canvas)
+  const yCustom = clampCaptionCenterY({
+    centerY: 1350 * 0.92,
+    pillH: 80,
+    canvasWidth: 1080,
+    canvasHeight: 1350,
+    scaleUnit: 1,
+    config: { verticalPosition: 92, safeAreaAware: false },
+  });
+  assert.ok(yCustom > y45Safe);
+
+  // Custom legacy migration only enables safeAreaAware when untouched default (85)
+  const migratedCustomPos = ensureProjectDefaults({
+    ...createPhase3Fixture(),
+    captionConfig: { ...DEFAULT_CAPTION_CONFIG, verticalPosition: 92, safeAreaAware: undefined },
+  });
+  assert.equal(migratedCustomPos.captionConfig?.safeAreaAware, false);
+
+  // Short-clip transition & symmetric fade-black envelope reach unity at midpoint
+  const shortClips = [
+    { id: 's1', sourceStartMs: 0, sourceEndMs: 500, speed: 1 as const, transition: 'cut' as const },
+    { id: 's2', sourceStartMs: 500, sourceEndMs: 1000, speed: 1 as const, transition: 'fade-black' as const, transitionDurationMs: 1000 },
+  ];
+  // Clamped to <= 55% of 500ms = 275ms; headWindow = 137.5ms -> by 200ms audio gain is already full 1.0
+  assert.equal(computeClipTransitionAudioGain(shortClips, 1, 200, 500), 1);
+
+  // Custom aspect validation rejects NaN / tiny / odd values
+  const invalidCustom = clampCustomAspectRatio({ width: Number.NaN, height: 101 });
+  assert.equal(invalidCustom.width % 2, 0);
+  assert.equal(invalidCustom.height, 320);
+
+  // Deterministic waveform peak estimation across audio fixtures
+  assert.deepEqual(measureWaveformPeakDb([0, 0], 1), { peakLinear: 0, peakDb: -96, isClipping: false });
+  const quiet = measureWaveformPeakDb([0.08], 1);
+  assert.equal(quiet.isClipping, false);
+  assert.ok(quiet.peakDb < -20);
+  const normal = measureWaveformPeakDb([0.45], 1);
+  assert.equal(normal.isClipping, false);
+  const overdriven = measureWaveformPeakDb([0.75], 1.45);
+  assert.equal(overdriven.isClipping, true);
+  assert.ok(overdriven.peakDb > 0);
 });
