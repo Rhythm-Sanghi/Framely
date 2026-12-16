@@ -120,14 +120,17 @@ export function RecordingStudio() {
 
   const [cameras, setCameras] = useState<MediaDeviceOption[]>([]);
   const [microphones, setMicrophones] = useState<MediaDeviceOption[]>([]);
-  const [captureWebcam, setCaptureWebcam] = useState(() => getBrowserCapabilities().canRecordCamera);
+  const [captureWebcam, setCaptureWebcam] = useState(false);
+  const [cameraPreviewEnabled, setCameraPreviewEnabled] = useState(false);
   const [webcamDeviceId, setWebcamDeviceId] = useState('');
-  const [captureMic, setCaptureMic] = useState(() => getBrowserCapabilities().canRecordMicrophone);
+  const [captureMic, setCaptureMic] = useState(false);
+  const [micTestEnabled, setMicTestEnabled] = useState(false);
   const [micDeviceId, setMicDeviceId] = useState('');
   const [captureSystemAudio, setCaptureSystemAudio] = useState(true);
   const [echoCancellation, setEchoCancellation] = useState(true);
   const [noiseSuppression, setNoiseSuppression] = useState(true);
   const [previewRetryNonce, setPreviewRetryNonce] = useState(0);
+  const [micRetryNonce, setMicRetryNonce] = useState(0);
 
   const [negotiatedPreview, setNegotiatedPreview] = useState<NegotiatedCaptureInfo>({});
   const [activeNegotiated, setActiveNegotiated] = useState<NegotiatedCaptureInfo>({});
@@ -166,7 +169,10 @@ export function RecordingStudio() {
   const audioSessionRef = useRef<StudioAudioRecorderSession | null>(null);
   const captureAbortRef = useRef(false);
   const isMountedRef = useRef(true);
-  const releaseSetupPreviewRef = useRef<(() => void) | null>(null);
+  const releaseCamPreviewRef = useRef<(() => void) | null>(null);
+  const releaseMicTestRef = useRef<(() => void) | null>(null);
+  const camGenRef = useRef(0);
+  const micGenRef = useRef(0);
   const micLoopbackCleanupRef = useRef<(() => void) | null>(null);
   const recordedAudioUrlRef = useRef<string | null>(null);
   recordedAudioUrlRef.current = recordedAudioNote?.url ?? null;
@@ -181,10 +187,13 @@ export function RecordingStudio() {
         sessionRef.current = null;
         void activeSession.preserveForRecovery();
       }
+      desktopBridgeClient.cancelCapture();
       if (audioSessionRef.current) {
         audioSessionRef.current.discard();
         audioSessionRef.current = null;
       }
+      releaseCamPreviewRef.current?.();
+      releaseMicTestRef.current?.();
       micLoopbackCleanupRef.current?.();
       if (recordedAudioUrlRef.current) {
         URL.revokeObjectURL(recordedAudioUrlRef.current);
@@ -264,31 +273,31 @@ export function RecordingStudio() {
 
   const needCameraPreview =
     view === 'recording-setup' &&
+    cameraPreviewEnabled &&
+    capabilities.canRecordCamera &&
     (captureMode === 'camera' || (captureMode === 'screen' && captureWebcam));
   const needMicPreview =
-    view === 'recording-setup' && (captureMode === 'audio' || captureMic);
+    view === 'recording-setup' &&
+    micTestEnabled &&
+    capabilities.canRecordMicrophone &&
+    (captureMode === 'audio' || captureMic);
 
-  // Enumerate devices + live preview streams in setup mode (only requesting permissions needed by current mode)
+  // Passive device enumeration without requesting camera/microphone permission
   useEffect(() => {
     if (view !== 'recording-setup') return;
-
-    let previewCamStream: MediaStream | null = null;
-    let previewMicStream: MediaStream | null = null;
-    let audioCtx: AudioContext | null = null;
-    let rafId = 0;
-    let cancelled = false;
+    let active = true;
 
     const refreshDevices = async () => {
       try {
-        const updatedDevices = await listInputDevices();
-        if (cancelled) return;
-        setCameras(updatedDevices.cameras);
-        setMicrophones(updatedDevices.microphones);
-        if (webcamDeviceId && !updatedDevices.cameras.some((c) => c.deviceId === webcamDeviceId)) {
+        const updated = await listInputDevices();
+        if (!active) return;
+        setCameras(updated.cameras.filter((c) => Boolean(c.deviceId)));
+        setMicrophones(updated.microphones.filter((m) => Boolean(m.deviceId)));
+        if (webcamDeviceId && !updated.cameras.some((c) => c.deviceId === webcamDeviceId)) {
           setWebcamDeviceId('');
           setDeviceWarning('Selected camera disconnected; switched to default device.');
         }
-        if (micDeviceId && !updatedDevices.microphones.some((m) => m.deviceId === micDeviceId)) {
+        if (micDeviceId && !updated.microphones.some((m) => m.deviceId === micDeviceId)) {
           setMicDeviceId('');
           setDeviceWarning('Selected microphone disconnected; switched to default device.');
         }
@@ -297,192 +306,222 @@ export function RecordingStudio() {
       }
     };
 
-    const onDeviceChange = () => {
-      void refreshDevices();
+    void refreshDevices();
+    navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
+    return () => {
+      active = false;
+      navigator.mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
     };
-    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
+  }, [view, webcamDeviceId, micDeviceId]);
 
-    const setupPreview = async () => {
-      setCamErrorMsg(null);
-      setMicErrorMsg(null);
+  // Explicit opt-in Camera Preview lifecycle (zero getUserMedia until explicitly enabled)
+  useEffect(() => {
+    if (!needCameraPreview) {
+      camGenRef.current += 1;
+      if (previewCamRef.current) previewCamRef.current.srcObject = null;
+      setCameraPreviewReady(false);
       setNegotiatedPreview({});
+      return;
+    }
 
-      try {
-        const initialDevices = await listInputDevices();
-        if (cancelled) return;
-        setCameras(initialDevices.cameras);
-        setMicrophones(initialDevices.microphones);
+    const gen = ++camGenRef.current;
+    let previewCamStream: MediaStream | null = null;
+    let cancelled = false;
 
-        if (needCameraPreview && capabilities.canRecordCamera) {
-          const targetW = qualityPreset === '720p30' && captureMode === 'camera' ? 1280 : 1280;
-          const targetH = qualityPreset === '720p30' && captureMode === 'camera' ? 720 : 720;
-          try {
-            const camStream = await navigator.mediaDevices.getUserMedia({
-              video: webcamDeviceId
-                ? { deviceId: { exact: webcamDeviceId }, width: { ideal: targetW }, height: { ideal: targetH } }
-                : { facingMode, width: { ideal: targetW }, height: { ideal: targetH } },
-              audio: false,
-            });
-            if (cancelled) {
-              camStream.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            previewCamStream = camStream;
-            const track = camStream.getVideoTracks()[0];
-            if (track && typeof track.getSettings === 'function') {
-              const s = track.getSettings();
-              setNegotiatedPreview({
-                width: s.width,
-                height: s.height,
-                frameRate: s.frameRate ? Math.round(s.frameRate) : undefined,
-                facingMode: (s as MediaTrackSettings & { facingMode?: string }).facingMode,
-              });
-            }
-            track?.addEventListener('ended', () => {
-              if (!cancelled) {
-                setCamErrorMsg('Camera disconnected.');
-                setCameraPreviewReady(false);
-                void refreshDevices();
-              }
-            });
-            if (previewCamRef.current) {
-              previewCamRef.current.srcObject = camStream;
-            }
-          } catch (err) {
-            if (!cancelled) {
-              setCamErrorMsg(describeDeviceError('Camera', err));
-              setCameraPreviewReady(false);
-            }
-          }
-        } else {
-          setCameraPreviewReady(false);
-        }
-
-        if (needMicPreview && capabilities.canRecordMicrophone) {
-          try {
-            const micStream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                deviceId: micDeviceId ? { exact: micDeviceId } : undefined,
-                echoCancellation,
-                noiseSuppression,
-              },
-              video: false,
-            });
-            if (cancelled) {
-              micStream.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            previewMicStream = micStream;
-            setMicReady(true);
-            micStream.getAudioTracks()[0]?.addEventListener('ended', () => {
-              if (!cancelled) {
-                setMicErrorMsg('Microphone disconnected.');
-                setMicReady(false);
-                void refreshDevices();
-              }
-            });
-            audioCtx = new AudioContext();
-            const source = audioCtx.createMediaStreamSource(micStream);
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            source.connect(analyser);
-            const data = new Uint8Array(analyser.frequencyBinCount);
-            let peakHold = 0;
-            let lastPeakAt = performance.now();
-            let lastClipAt = 0;
-            let lastUiEmit = 0;
-
-            const tickMeter = () => {
-              if (cancelled) return;
-              analyser.getByteTimeDomainData(data);
-              let sum = 0;
-              let maxAbs = 0;
-              for (let i = 0; i < data.length; i++) {
-                const v = (data[i] - 128) / 128;
-                sum += v * v;
-                const a = Math.abs(v);
-                if (a > maxAbs) maxAbs = a;
-              }
-              const now = performance.now();
-              const rms = Math.sqrt(sum / data.length);
-              const level = Math.min(1, rms * 4.5);
-              if (level >= peakHold || now - lastPeakAt > 900) {
-                peakHold = level;
-                lastPeakAt = now;
-              } else {
-                peakHold = Math.max(level, peakHold * 0.96);
-              }
-              if (maxAbs >= 0.891) {
-                lastClipAt = now;
-              }
-              if (now - lastUiEmit >= 70) {
-                lastUiEmit = now;
-                setMicLevel(level);
-                setMicPeakHold(peakHold);
-                setMicClipping(now - lastClipAt < 1200 && lastClipAt > 0);
-              }
-              rafId = requestAnimationFrame(tickMeter);
-            };
-            tickMeter();
-          } catch (err) {
-            if (!cancelled) {
-              setMicReady(false);
-              setMicErrorMsg(describeDeviceError('Microphone', err));
-            }
-          }
-        } else {
-          setMicReady(false);
-          setMicLevel(0);
-          setMicPeakHold(0);
-          setMicClipping(false);
-        }
-
-        await refreshDevices();
-      } catch {
-        // Ignore unexpected device enumeration errors
-      }
-    };
-
-    const releaseSetupPreview = () => {
+    const cleanupCam = () => {
       cancelled = true;
-      micLoopbackCleanupRef.current?.();
-      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
-      cancelAnimationFrame(rafId);
+      camGenRef.current += 1;
       if (previewCamRef.current) previewCamRef.current.srcObject = null;
       previewCamStream?.getTracks().forEach((t) => t.stop());
       previewCamStream = null;
+      setCameraPreviewReady(false);
+    };
+    releaseCamPreviewRef.current = cleanupCam;
+
+    const startCamPreview = async () => {
+      setCamErrorMsg(null);
+      setNegotiatedPreview({});
+      try {
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          video: webcamDeviceId
+            ? { deviceId: { exact: webcamDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+            : { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        if (cancelled || camGenRef.current !== gen || !isMountedRef.current) {
+          camStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        previewCamStream = camStream;
+        const track = camStream.getVideoTracks()[0];
+        if (track && typeof track.getSettings === 'function') {
+          const s = track.getSettings();
+          setNegotiatedPreview({
+            width: s.width,
+            height: s.height,
+            frameRate: s.frameRate ? Math.round(s.frameRate) : undefined,
+            facingMode: (s as MediaTrackSettings & { facingMode?: string }).facingMode,
+          });
+        }
+        track?.addEventListener('ended', () => {
+          if (!cancelled && camGenRef.current === gen) {
+            setCamErrorMsg('Camera disconnected.');
+            setCameraPreviewReady(false);
+            setCameraPreviewEnabled(false);
+          }
+        });
+        if (previewCamRef.current) {
+          previewCamRef.current.srcObject = camStream;
+        }
+        const refreshed = await listInputDevices().catch(() => null);
+        if (refreshed && !cancelled && camGenRef.current === gen) {
+          setCameras(refreshed.cameras.filter((c) => Boolean(c.deviceId)));
+        }
+      } catch (err) {
+        if (!cancelled && camGenRef.current === gen) {
+          setCamErrorMsg(describeDeviceError('Camera', err));
+          setCameraPreviewReady(false);
+          setCameraPreviewEnabled(false);
+        }
+      }
+    };
+
+    void startCamPreview();
+
+    return () => {
+      if (releaseCamPreviewRef.current === cleanupCam) {
+        releaseCamPreviewRef.current = null;
+      }
+      cleanupCam();
+    };
+  }, [needCameraPreview, webcamDeviceId, facingMode, qualityPreset, previewRetryNonce]);
+
+  // Explicit opt-in Microphone Test lifecycle (zero getUserMedia until Test Microphone is clicked)
+  useEffect(() => {
+    if (!needMicPreview) {
+      micGenRef.current += 1;
+      micLoopbackCleanupRef.current?.();
+      setMicReady(false);
+      setMicLevel(0);
+      setMicPeakHold(0);
+      setMicClipping(false);
+      return;
+    }
+
+    const gen = ++micGenRef.current;
+    let previewMicStream: MediaStream | null = null;
+    let audioCtx: AudioContext | null = null;
+    let rafId = 0;
+    let cancelled = false;
+
+    const cleanupMic = () => {
+      cancelled = true;
+      micGenRef.current += 1;
+      micLoopbackCleanupRef.current?.();
+      cancelAnimationFrame(rafId);
       previewMicStream?.getTracks().forEach((t) => t.stop());
       previewMicStream = null;
       if (audioCtx) {
         void audioCtx.close().catch(() => {});
         audioCtx = null;
       }
+      setMicReady(false);
+      setMicLevel(0);
+      setMicPeakHold(0);
+      setMicClipping(false);
     };
-    releaseSetupPreviewRef.current = releaseSetupPreview;
+    releaseMicTestRef.current = cleanupMic;
 
-    void setupPreview();
+    const startMicTest = async () => {
+      setMicErrorMsg(null);
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: micDeviceId ? { exact: micDeviceId } : undefined,
+            echoCancellation,
+            noiseSuppression,
+          },
+          video: false,
+        });
+        if (cancelled || micGenRef.current !== gen || !isMountedRef.current) {
+          micStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        previewMicStream = micStream;
+        setMicReady(true);
+        micStream.getAudioTracks()[0]?.addEventListener('ended', () => {
+          if (!cancelled && micGenRef.current === gen) {
+            setMicErrorMsg('Microphone disconnected.');
+            setMicReady(false);
+            setMicTestEnabled(false);
+          }
+        });
+        audioCtx = new AudioContext();
+        const source = audioCtx.createMediaStreamSource(micStream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        let peakHold = 0;
+        let lastPeakAt = performance.now();
+        let lastClipAt = 0;
+        let lastUiEmit = 0;
+
+        const tickMeter = () => {
+          if (cancelled || micGenRef.current !== gen) return;
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          let maxAbs = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+            const a = Math.abs(v);
+            if (a > maxAbs) maxAbs = a;
+          }
+          const now = performance.now();
+          const rms = Math.sqrt(sum / data.length);
+          const level = Math.min(1, rms * 4.5);
+          if (level >= peakHold || now - lastPeakAt > 900) {
+            peakHold = level;
+            lastPeakAt = now;
+          } else {
+            peakHold = Math.max(level, peakHold * 0.96);
+          }
+          if (maxAbs >= 0.891) {
+            lastClipAt = now;
+          }
+          if (now - lastUiEmit >= 70) {
+            lastUiEmit = now;
+            setMicLevel(level);
+            setMicPeakHold(peakHold);
+            setMicClipping(now - lastClipAt < 1200 && lastClipAt > 0);
+          }
+          rafId = requestAnimationFrame(tickMeter);
+        };
+        tickMeter();
+
+        const refreshed = await listInputDevices().catch(() => null);
+        if (refreshed && !cancelled && micGenRef.current === gen) {
+          setMicrophones(refreshed.microphones.filter((m) => Boolean(m.deviceId)));
+        }
+      } catch (err) {
+        if (!cancelled && micGenRef.current === gen) {
+          setMicReady(false);
+          setMicTestEnabled(false);
+          setMicErrorMsg(describeDeviceError('Microphone', err));
+        }
+      }
+    };
+
+    void startMicTest();
 
     return () => {
-      if (releaseSetupPreviewRef.current === releaseSetupPreview) {
-        releaseSetupPreviewRef.current = null;
+      if (releaseMicTestRef.current === cleanupMic) {
+        releaseMicTestRef.current = null;
       }
-      releaseSetupPreview();
+      cleanupMic();
     };
-  }, [
-    view,
-    captureMode,
-    needCameraPreview,
-    needMicPreview,
-    webcamDeviceId,
-    facingMode,
-    micDeviceId,
-    echoCancellation,
-    noiseSuppression,
-    qualityPreset,
-    previewRetryNonce,
-    capabilities.canRecordCamera,
-    capabilities.canRecordMicrophone,
-  ]);
+  }, [needMicPreview, micDeviceId, echoCancellation, noiseSuppression, micRetryNonce]);
 
   // Press M during active screen/camera recording to drop a timestamped bookmark
   useEffect(() => {
@@ -560,6 +599,7 @@ export function RecordingStudio() {
       audioSessionRef.current.discard();
       audioSessionRef.current = null;
     }
+    desktopBridgeClient.cancelCapture();
     setPreviewRetryNonce((n) => n + 1);
     addToast('Recording cancelled cleanly; camera & mic released.', 'info');
   };
@@ -585,9 +625,12 @@ export function RecordingStudio() {
   const handleBeginCapture = async () => {
     if (isPreparing || countdown !== null || isFinalizing) return;
 
-    // Release setup preview camera/mic/AudioContext before acquiring capture streams so hardware isn't locked twice
-    releaseSetupPreviewRef.current?.();
-    releaseSetupPreviewRef.current = null;
+    releaseCamPreviewRef.current?.();
+    releaseCamPreviewRef.current = null;
+    releaseMicTestRef.current?.();
+    releaseMicTestRef.current = null;
+    setCameraPreviewEnabled(false);
+    setMicTestEnabled(false);
 
     captureAbortRef.current = false;
     setIsPreparing(true);
@@ -813,7 +856,7 @@ export function RecordingStudio() {
         new Promise((r) => setTimeout(r, 150)),
       ]);
       finalTelemetry =
-        bridgeTelemetry && bridgeTelemetry.cursorEvents.length > 0
+        bridgeTelemetry && (bridgeTelemetry.cursorEvents.length > 0 || bridgeTelemetry.keyEvents.length > 0)
           ? bridgeTelemetry
           : telemetryRef.current;
     }
@@ -838,6 +881,7 @@ export function RecordingStudio() {
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Failed to finalize recording.', 'error');
       await session.preserveForRecovery().catch(() => {});
+      desktopBridgeClient.cancelCapture();
       sessionRef.current = null;
       setView('landing');
     } finally {
@@ -856,6 +900,7 @@ export function RecordingStudio() {
     }
     const session = sessionRef.current;
     if (session) {
+      desktopBridgeClient.cancelCapture();
       await session.discardAndCleanup();
       sessionRef.current = null;
     }
@@ -1266,17 +1311,37 @@ export function RecordingStudio() {
     (captureMode === 'camera' && capabilities.canRecordCamera && !camErrorMsg) ||
     (captureMode === 'audio' && capabilities.canRecordMicrophone && !micErrorMsg);
 
-  const micStatusText = !captureMic && captureMode !== 'audio'
-    ? 'Microphone off'
-    : micErrorMsg
-    ? 'Permission or input error'
-    : micClipping
-    ? 'Peak clipping (> -1 dBFS) — lower input gain slightly'
-    : micLevel >= 0.03
-    ? 'Signal active'
-    : micReady
-    ? 'Listening — speak to verify level'
-    : 'Checking microphone...';
+  const handleSwitchMode = (next: CaptureMode) => {
+    setCaptureMode(next);
+    setCameraPreviewEnabled(false);
+    setMicTestEnabled(false);
+    setCamErrorMsg(null);
+    setMicErrorMsg(null);
+  };
+
+  const handleBackToLanding = () => {
+    captureAbortRef.current = true;
+    releaseCamPreviewRef.current?.();
+    releaseMicTestRef.current?.();
+    setCameraPreviewEnabled(false);
+    setMicTestEnabled(false);
+    setView('landing');
+  };
+
+  const micStatusText =
+    captureMode !== 'audio' && !captureMic
+      ? 'Microphone off'
+      : micErrorMsg
+      ? 'Permission or input error'
+      : !micTestEnabled
+      ? 'Inactive — test optional'
+      : micClipping
+      ? 'Peak clipping (> -1 dBFS) — lower input gain slightly'
+      : micLevel >= 0.03
+      ? 'Signal active'
+      : micReady
+      ? 'Listening — speak to verify level'
+      : 'Checking microphone...';
 
   // Setup View
   return (
@@ -1289,10 +1354,7 @@ export function RecordingStudio() {
           <button
             type="button"
             data-testid="recording-setup-back"
-            onClick={() => {
-              captureAbortRef.current = true;
-              setView('landing');
-            }}
+            onClick={handleBackToLanding}
             className="min-h-10 px-2 inline-flex items-center gap-1.5 rounded-[var(--radius-xs)] text-sm font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-interactive)] transition-colors cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -1335,7 +1397,7 @@ export function RecordingStudio() {
                 type="button"
                 data-testid="capture-mode-screen"
                 aria-pressed={captureMode === 'screen'}
-                onClick={() => setCaptureMode('screen')}
+                onClick={() => handleSwitchMode('screen')}
                 className={`min-h-9 px-3 rounded-[var(--radius-sm)] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                   captureMode === 'screen'
                     ? 'bg-[var(--bg-selected)] border border-[var(--brand-periwinkle)]/50 text-[var(--text-primary)]'
@@ -1350,7 +1412,7 @@ export function RecordingStudio() {
                 data-testid="capture-mode-camera"
                 aria-pressed={captureMode === 'camera'}
                 disabled={!capabilities.canRecordCamera}
-                onClick={() => setCaptureMode('camera')}
+                onClick={() => handleSwitchMode('camera')}
                 className={`min-h-9 px-3 rounded-[var(--radius-sm)] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   captureMode === 'camera'
                     ? 'bg-[var(--bg-selected)] border border-[var(--brand-periwinkle)]/50 text-[var(--text-primary)]'
@@ -1365,7 +1427,7 @@ export function RecordingStudio() {
                 data-testid="capture-mode-audio"
                 aria-pressed={captureMode === 'audio'}
                 disabled={!capabilities.canRecordMicrophone}
-                onClick={() => setCaptureMode('audio')}
+                onClick={() => handleSwitchMode('audio')}
                 className={`min-h-9 px-3 rounded-[var(--radius-sm)] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                   captureMode === 'audio'
                     ? 'bg-[var(--bg-selected)] border border-[var(--brand-periwinkle)]/50 text-[var(--text-primary)]'
@@ -1394,7 +1456,7 @@ export function RecordingStudio() {
               </p>
               <div className="flex flex-wrap gap-2">
                 {capabilities.canRecordCamera && (
-                  <Button size="sm" variant="primary" onClick={() => setCaptureMode('camera')}>
+                  <Button size="sm" variant="primary" onClick={() => handleSwitchMode('camera')}>
                     Switch to Camera Recording
                   </Button>
                 )}
@@ -1504,33 +1566,62 @@ export function RecordingStudio() {
           <div className={`grid grid-cols-1 ${captureMode === 'audio' ? '' : 'sm:grid-cols-2'} gap-3.5 items-stretch`}>
             {captureMode !== 'audio' && (
               <div className="min-h-40 sm:min-h-48 rounded-[var(--radius-md)] bg-[var(--bg-stage)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center relative">
-                {((captureMode === 'screen' && !captureWebcam) || !cameraPreviewReady || camErrorMsg) && (
+                {((captureMode === 'screen' && !captureWebcam) || !cameraPreviewEnabled || !cameraPreviewReady || camErrorMsg) && (
                   <div className="flex flex-col items-center gap-2 px-4 text-center text-[var(--text-secondary)]">
                     {captureMode === 'screen' && !captureWebcam ? (
                       <CameraOff className="size-6" />
                     ) : (
-                      <Camera className="size-6" />
+                      <Camera className="size-6 text-[var(--text-accent)]" />
                     )}
-                    <span className="text-xs leading-snug max-w-[26ch]">
+                    <span className="text-xs leading-snug max-w-[28ch]">
                       {camErrorMsg
                         ? camErrorMsg
                         : captureMode === 'screen' && !captureWebcam
-                        ? 'Camera overlay off'
-                        : 'Waiting for camera preview'}
+                        ? 'Camera inactive until you turn on the overlay and enable preview.'
+                        : !cameraPreviewEnabled
+                        ? captureMode === 'camera'
+                          ? 'Camera is inactive until you enable preview or start recording.'
+                          : 'Camera overlay ready — enable preview to check framing.'
+                        : 'Starting camera preview...'}
                     </span>
-                    {camErrorMsg && (
+                    {camErrorMsg ? (
                       <button
                         type="button"
-                        onClick={() => setPreviewRetryNonce((n) => n + 1)}
-                        className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] cursor-pointer"
+                        data-testid="retry-camera-preview-btn"
+                        onClick={() => {
+                          setCamErrorMsg(null);
+                          if (captureMode === 'screen') setCaptureWebcam(true);
+                          setCameraPreviewEnabled(true);
+                          setPreviewRetryNonce((n) => n + 1);
+                        }}
+                        className="mt-1 min-h-9 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
                       >
-                        <RefreshCw className="w-3 h-3" />
+                        <RefreshCw className="w-3.5 h-3.5" />
                         Retry Camera
                       </button>
+                    ) : (
+                      !cameraPreviewEnabled &&
+                      capabilities.canRecordCamera && (
+                        <button
+                          type="button"
+                          data-testid="enable-camera-preview-btn"
+                          onClick={() => {
+                            setCamErrorMsg(null);
+                            if (captureMode === 'screen' && !captureWebcam) {
+                              setCaptureWebcam(true);
+                            }
+                            setCameraPreviewEnabled(true);
+                          }}
+                          className="mt-1 min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-xs font-medium text-white cursor-pointer transition-colors"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          {captureMode === 'camera' ? 'Enable Camera' : 'Enable Camera Preview'}
+                        </button>
+                      )
                     )}
                   </div>
                 )}
-                {(captureMode === 'camera' || captureWebcam) && (
+                {(captureMode === 'camera' || captureWebcam) && cameraPreviewEnabled && (
                   <video
                     ref={previewCamRef}
                     data-testid="recording-setup-camera-preview"
@@ -1544,14 +1635,27 @@ export function RecordingStudio() {
                     } ${cameraPreviewReady && !camErrorMsg ? 'visible' : 'invisible'}`}
                   />
                 )}
-                {cameraPreviewReady && !camErrorMsg && negotiatedPreview.width && (
-                  <span
-                    data-testid="negotiated-capture-badge"
-                    className="absolute bottom-2 left-2 px-2 py-0.5 rounded-[var(--radius-xs)] bg-black/70 text-[11px] font-mono tabular-nums text-white"
-                  >
-                    {negotiatedPreview.width}×{negotiatedPreview.height}
-                    {negotiatedPreview.frameRate ? ` · ${negotiatedPreview.frameRate}fps` : ''}
-                  </span>
+                {cameraPreviewEnabled && cameraPreviewReady && !camErrorMsg && (
+                  <>
+                    {negotiatedPreview.width && (
+                      <span
+                        data-testid="negotiated-capture-badge"
+                        className="absolute bottom-2 left-2 px-2 py-0.5 rounded-[var(--radius-xs)] bg-black/70 text-[11px] font-mono tabular-nums text-white"
+                      >
+                        {negotiatedPreview.width}×{negotiatedPreview.height}
+                        {negotiatedPreview.frameRate ? ` · ${negotiatedPreview.frameRate}fps` : ''}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="disable-camera-preview-btn"
+                      onClick={() => setCameraPreviewEnabled(false)}
+                      className="absolute top-2 right-2 min-h-8 px-2.5 py-1 rounded-[var(--radius-xs)] bg-black/70 hover:bg-black/85 border border-white/15 text-[11px] font-medium text-white inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <CameraOff className="w-3 h-3" />
+                      <span>Hide Preview</span>
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -1592,8 +1696,15 @@ export function RecordingStudio() {
                           aria-label="Webcam overlay"
                           aria-checked={captureWebcam}
                           onClick={() => {
-                            setCameraPreviewReady(false);
-                            setCaptureWebcam((v) => !v);
+                            setCamErrorMsg(null);
+                            setCaptureWebcam((v) => {
+                              const next = !v;
+                              if (!next) {
+                                setCameraPreviewEnabled(false);
+                                setCameraPreviewReady(false);
+                              }
+                              return next;
+                            });
                           }}
                           className={`min-h-8 min-w-12 px-2.5 rounded-[var(--radius-sm)] text-xs font-medium transition-colors cursor-pointer ${
                             captureWebcam
@@ -1606,7 +1717,7 @@ export function RecordingStudio() {
                       )}
                     </div>
                   </div>
-                  {(captureMode === 'camera' || captureWebcam) && cameras.length > 0 && (
+                  {(captureMode === 'camera' || captureWebcam) && (
                     <select
                       aria-label="Webcam device"
                       value={webcamDeviceId}
@@ -1624,7 +1735,7 @@ export function RecordingStudio() {
                 </div>
               )}
 
-              {/* Microphone Controls + Readiness Check */}
+              {/* Microphone Controls + Explicit Test */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-2">
@@ -1641,7 +1752,14 @@ export function RecordingStudio() {
                       role="switch"
                       aria-label="Microphone"
                       aria-checked={captureMic}
-                      onClick={() => setCaptureMic((v) => !v)}
+                      onClick={() => {
+                        setMicErrorMsg(null);
+                        setCaptureMic((v) => {
+                          const next = !v;
+                          if (!next) setMicTestEnabled(false);
+                          return next;
+                        });
+                      }}
                       className={`min-h-8 min-w-12 px-2.5 rounded-[var(--radius-sm)] text-xs font-medium transition-colors cursor-pointer ${
                         captureMic
                           ? 'bg-[var(--bg-selected)] text-[var(--text-accent)] border border-[var(--brand-periwinkle)]/45'
@@ -1652,7 +1770,7 @@ export function RecordingStudio() {
                     </button>
                   )}
                 </div>
-                {(captureMode === 'audio' || captureMic) && microphones.length > 0 && (
+                {(captureMode === 'audio' || captureMic) && (
                   <select
                     aria-label="Microphone device"
                     value={micDeviceId}
@@ -1668,72 +1786,104 @@ export function RecordingStudio() {
                   </select>
                 )}
 
-                {(captureMode === 'audio' || captureMic) && (
-                  <div className="space-y-1.5 pt-0.5" data-testid="mic-readiness-check">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span
-                        className={
-                          micErrorMsg
-                            ? 'text-[var(--status-error-text)]'
-                            : micClipping
-                            ? 'text-rose-400 font-medium'
-                            : 'text-[var(--text-secondary)]'
-                        }
-                      >
-                        {micStatusText}
-                      </span>
+                <div className="space-y-1.5 pt-0.5" data-testid="mic-readiness-check">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span
+                      className={
+                        micErrorMsg
+                          ? 'text-[var(--status-error-text)]'
+                          : micClipping
+                          ? 'text-rose-400 font-medium'
+                          : 'text-[var(--text-secondary)]'
+                      }
+                    >
+                      {micStatusText}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {micErrorMsg && (
                         <button
                           type="button"
-                          onClick={() => setPreviewRetryNonce((n) => n + 1)}
-                          className="underline text-[var(--text-accent)] cursor-pointer shrink-0"
+                          data-testid="retry-mic-test-btn"
+                          onClick={() => {
+                            setMicErrorMsg(null);
+                            if (captureMode !== 'audio') setCaptureMic(true);
+                            setMicTestEnabled(true);
+                            setMicRetryNonce((n) => n + 1);
+                          }}
+                          className="underline text-[var(--text-accent)] cursor-pointer"
                         >
                           Retry
                         </button>
                       )}
+                      {capabilities.canRecordMicrophone && (
+                        <button
+                          type="button"
+                          data-testid="enable-mic-test-btn"
+                          onClick={() => {
+                            setMicErrorMsg(null);
+                            if (micTestEnabled) {
+                              setMicTestEnabled(false);
+                            } else {
+                              if (captureMode !== 'audio' && !captureMic) {
+                                setCaptureMic(true);
+                              }
+                              setMicTestEnabled(true);
+                            }
+                          }}
+                          className="min-h-8 px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+                        >
+                          {micTestEnabled ? 'Stop Mic Test' : 'Test Microphone'}
+                        </button>
+                      )}
                     </div>
-                    {micErrorMsg ? (
-                      <p className="text-[11px] text-[var(--status-error-text)] leading-snug">
-                        {micErrorMsg}
-                      </p>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <div className="relative h-2 rounded-full bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-75 ${
-                              micClipping ? 'bg-[var(--status-error)]' : 'bg-[var(--status-success)]'
-                            }`}
-                            style={{ width: `${Math.round(micLevel * 100)}%` }}
-                          />
-                          {micPeakHold > 0.04 && (
-                            <div
-                              className="absolute top-0 bottom-0 w-0.5 bg-white/90 transition-all duration-75"
-                              style={{ left: `${Math.min(99, Math.round(micPeakHold * 100))}%` }}
-                            />
-                          )}
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] text-[var(--text-muted)]">
-                            Temporary test audio plays locally and is never saved.
-                          </span>
-                          <button
-                            type="button"
-                            data-testid="mic-loopback-test-btn"
-                            onClick={() => void handleRunMicLoopbackTest()}
-                            disabled={!micReady}
-                            className="px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] shrink-0 cursor-pointer disabled:opacity-45"
-                          >
-                            {micLoopbackState === 'recording'
-                              ? 'Recording 2.5s...'
-                              : micLoopbackState === 'playing'
-                              ? 'Playing (Stop)'
-                              : 'Mic Check (2.5s)'}
-                          </button>
-                        </div>
-                      </div>
-                    )}
                   </div>
-                )}
+                  {micErrorMsg ? (
+                    <p className="text-[11px] text-[var(--status-error-text)] leading-snug">
+                      {micErrorMsg}
+                    </p>
+                  ) : micTestEnabled ? (
+                    <div className="space-y-1.5">
+                      <div className="relative h-2 rounded-full bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-75 ${
+                            micClipping ? 'bg-[var(--status-error)]' : 'bg-[var(--status-success)]'
+                          }`}
+                          style={{ width: `${Math.round(micLevel * 100)}%` }}
+                        />
+                        {micPeakHold > 0.04 && (
+                          <div
+                            className="absolute top-0 bottom-0 w-0.5 bg-white/90 transition-all duration-75"
+                            style={{ left: `${Math.min(99, Math.round(micPeakHold * 100))}%` }}
+                          />
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-[var(--text-muted)]">
+                          Temporary test audio plays locally and is never saved.
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="mic-loopback-test-btn"
+                          onClick={() => void handleRunMicLoopbackTest()}
+                          disabled={!micReady}
+                          className="min-h-8 px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] shrink-0 cursor-pointer disabled:opacity-45"
+                        >
+                          {micLoopbackState === 'recording'
+                            ? 'Recording 2.5s...'
+                            : micLoopbackState === 'playing'
+                            ? 'Playing (Stop)'
+                            : 'Mic Check (2.5s)'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] text-[var(--text-muted)]">
+                      {captureMode === 'audio' || captureMic
+                        ? 'Microphone stays inactive until you click Test Microphone or Record.'
+                        : 'Enable Microphone to record your voice alongside capture.'}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -1825,7 +1975,7 @@ export function RecordingStudio() {
                     type="button"
                     onClick={() => setExtensionModalOpen(true)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer ${
-                      extensionConnected || bridgeSnap.status === 'connected'
+                      extensionConnected || bridgeSnap.status === 'paired'
                         ? 'bg-[var(--status-success)]/15 border-[var(--status-success)]/35 text-[var(--status-success-text)]'
                         : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
@@ -1834,10 +1984,10 @@ export function RecordingStudio() {
                     {extensionConnected ? 'Cursor Extension Connected (60Hz)' : 'Cursor Companions'}
                   </button>
 
-                  {bridgeSnap.status === 'connected' && (
+                  {bridgeSnap.status === 'paired' && (
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#596FC9]/15 border border-[#596FC9]/40 text-[#DCE3FC] text-xs">
                       <MonitorSmartphone className="w-3.5 h-3.5 text-[#8FA2F2]" />
-                      Desktop Bridge Connected
+                      Desktop Bridge Paired
                     </span>
                   )}
                 </>

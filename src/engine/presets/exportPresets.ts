@@ -6,6 +6,22 @@ import type {
 } from '../../types/project';
 
 export type ExportQualitySetting = 'draft' | 'standard' | 'high' | 'lossless';
+
+export function formatExportQualityLabel(quality: ExportQualitySetting | string | undefined): string {
+  switch (quality) {
+    case 'draft':
+      return 'Draft';
+    case 'standard':
+    case 'medium':
+      return 'Standard';
+    case 'lossless':
+    case 'maximum':
+      return 'Maximum';
+    case 'high':
+    default:
+      return 'High';
+  }
+}
 export type ExportContainerSetting = 'mp4' | 'webm' | 'gif';
 
 export interface PublishingExportPreset {
@@ -164,8 +180,9 @@ export function sanitizeCustomExportPreset(raw: unknown): CustomExportPreset | n
     ? (r.resolution as ExportResolution)
     : '1080p';
   const fps: ExportFps = r.fps === 30 ? 30 : 60;
-  const quality = VALID_QUALITIES.has(r.quality as ExportQualitySetting)
-    ? (r.quality as ExportQualitySetting)
+  const normalizedQuality = r.quality === 'maximum' ? 'lossless' : r.quality;
+  const quality = VALID_QUALITIES.has(normalizedQuality as ExportQualitySetting)
+    ? (normalizedQuality as ExportQualitySetting)
     : 'high';
   const gifWidth = r.gifWidth === 480 || r.gifWidth === 720 || r.gifWidth === 1080 ? r.gifWidth : 720;
   const gifFps = r.gifFps === 10 || r.gifFps === 15 || r.gifFps === 24 ? r.gifFps : 15;

@@ -1,37 +1,102 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, extname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const require = createRequire(import.meta.url);
 const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8')) as {
   version: string;
 };
 
 // Ship the exact runtime installed with Transformers. Compress the binary so
 // the larger Asyncify build fits Cloudflare Pages' 25 MiB asset limit.
-const requireFromTransformers = createRequire(createRequire(import.meta.url).resolve('@huggingface/transformers'));
+const requireFromTransformers = createRequire(require.resolve('@huggingface/transformers'));
 const ortDist = dirname(requireFromTransformers.resolve('onnxruntime-web'));
 const { version: ortVersion } = JSON.parse(readFileSync(resolve(ortDist, '../package.json'), 'utf8')) as { version: string };
 const speechRuntimePath = `speech-runtime/${ortVersion}/`;
 
-function serveWhisperRuntime(): Plugin {
+// Self-host exact MediaPipe & Tesseract executable runtimes matching lockfile dependencies
+const mpPkgDir = dirname(require.resolve('@mediapipe/tasks-vision'));
+const { version: mpVersion } = JSON.parse(readFileSync(resolve(mpPkgDir, 'package.json'), 'utf8')) as { version: string };
+const visionRuntimePath = `vision-runtime/${mpVersion}/`;
+
+const ocrPkgDir = resolve(dirname(require.resolve('tesseract.js')), '..');
+const { version: ocrVersion } = JSON.parse(readFileSync(resolve(ocrPkgDir, 'package.json'), 'utf8')) as { version: string };
+const ocrCoreDir = dirname(require.resolve('tesseract.js-core'));
+const ocrRuntimePath = `ocr-runtime/${ocrVersion}/`;
+
+function contentTypeForRuntimeAsset(fileName: string): string {
+  const ext = extname(fileName).toLowerCase();
+  if (ext === '.js' || ext === '.mjs') return 'text/javascript; charset=utf-8';
+  if (ext === '.wasm') return 'application/wasm';
+  if (ext === '.txt') return 'text/plain; charset=utf-8';
+  return 'application/octet-stream';
+}
+
+function serveAiRuntimes(): Plugin {
   const assets = new Map<string, { contents: Buffer; mime: string }>();
+  const CLOUDFLARE_LIMIT = 25 * 1024 * 1024;
+
+  // 1. Whisper ONNX runtime (gzipped WASM)
   for (const suffix of ['', '.asyncify']) {
     const stem = `ort-wasm-simd-threaded${suffix}`;
     const factory = readFileSync(resolve(ortDist, `${stem}.mjs`));
     const binary = gzipSync(readFileSync(resolve(ortDist, `${stem}.wasm`)));
-    if (binary.byteLength >= 25 * 1024 * 1024) {
+    if (binary.byteLength >= CLOUDFLARE_LIMIT) {
       throw new Error(`Whisper runtime exceeds the static host asset limit: ${stem}`);
     }
-    assets.set(`${speechRuntimePath}${stem}.mjs`, { contents: factory, mime: 'text/javascript' });
-    // Avoid .gz, which static servers may transparently decode before fetch returns.
+    assets.set(`${speechRuntimePath}${stem}.mjs`, { contents: factory, mime: 'text/javascript; charset=utf-8' });
     assets.set(`${speechRuntimePath}${stem}.wasm.bin`, { contents: binary, mime: 'application/octet-stream' });
   }
+
+  // 2. MediaPipe Tasks Vision WASM runtime + Apache-2.0 NOTICE/LICENSE
+  const mpWasmDir = resolve(mpPkgDir, 'wasm');
+  for (const name of readdirSync(mpWasmDir)) {
+    if (!/\.(js|wasm)$/i.test(name)) continue;
+    const buf = readFileSync(resolve(mpWasmDir, name));
+    if (buf.byteLength >= CLOUDFLARE_LIMIT) {
+      throw new Error(`MediaPipe runtime exceeds static host asset limit: ${name}`);
+    }
+    assets.set(`${visionRuntimePath}wasm/${name}`, {
+      contents: buf,
+      mime: contentTypeForRuntimeAsset(name),
+    });
+  }
+  assets.set(`${visionRuntimePath}LICENSE.txt`, {
+    contents: readFileSync(resolve(mpPkgDir, 'LICENSE')),
+    mime: 'text/plain; charset=utf-8',
+  });
+
+  // 3. Tesseract.js Worker + tesseract.js-core WASM runtimes + LICENSE notices
+  assets.set(`${ocrRuntimePath}worker.min.js`, {
+    contents: readFileSync(resolve(ocrPkgDir, 'dist', 'worker.min.js')),
+    mime: 'text/javascript; charset=utf-8',
+  });
+  assets.set(`${ocrRuntimePath}worker.min.js.LICENSE.txt`, {
+    contents: readFileSync(resolve(ocrPkgDir, 'dist', 'worker.min.js.LICENSE.txt')),
+    mime: 'text/plain; charset=utf-8',
+  });
+  assets.set(`${ocrRuntimePath}LICENSE.txt`, {
+    contents: readFileSync(resolve(ocrCoreDir, 'LICENSE')),
+    mime: 'text/plain; charset=utf-8',
+  });
+  for (const name of readdirSync(ocrCoreDir)) {
+    if (!/^tesseract-core.*\.(js|wasm)$/i.test(name)) continue;
+    const buf = readFileSync(resolve(ocrCoreDir, name));
+    if (buf.byteLength >= CLOUDFLARE_LIMIT) {
+      throw new Error(`Tesseract core asset exceeds static host asset limit: ${name}`);
+    }
+    assets.set(`${ocrRuntimePath}core/${name}`, {
+      contents: buf,
+      mime: contentTypeForRuntimeAsset(name),
+    });
+  }
+
   return {
-    name: 'serve-whisper-runtime',
+    name: 'serve-ai-runtimes',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const name = req.url?.split('?')[0]?.slice(1) ?? '';
@@ -95,7 +160,14 @@ function generateOfflineServiceWorker(): Plugin {
       ]);
 
       for (const fileName of Object.keys(bundle)) {
-        if (fileName.endsWith('.map') || fileName.startsWith(speechRuntimePath)) continue;
+        if (
+          fileName.endsWith('.map') ||
+          fileName.startsWith(speechRuntimePath) ||
+          fileName.startsWith(visionRuntimePath) ||
+          fileName.startsWith(ocrRuntimePath)
+        ) {
+          continue;
+        }
         precacheUrls.add(`/${fileName}`);
       }
 
@@ -130,7 +202,12 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/speech-runtime/')) return;
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/speech-runtime/') ||
+    url.pathname.startsWith('/vision-runtime/') ||
+    url.pathname.startsWith('/ocr-runtime/')
+  ) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(
@@ -186,12 +263,14 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __WHISPER_RUNTIME_PATH__: JSON.stringify(speechRuntimePath),
+    __VISION_RUNTIME_PATH__: JSON.stringify(visionRuntimePath),
+    __OCR_RUNTIME_PATH__: JSON.stringify(ocrRuntimePath),
   },
   plugins: [
     react(),
     tailwindcss(),
     stripOversizedWasmForCloudflarePages(),
-    serveWhisperRuntime(),
+    serveAiRuntimes(),
     generateOfflineServiceWorker(),
     injectProductionOgUrls(),
   ],

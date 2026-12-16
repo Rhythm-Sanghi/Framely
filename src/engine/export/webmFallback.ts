@@ -8,7 +8,11 @@ import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegm
 import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
 import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { sanitizeExportFilename } from './filenameUtils';
-import type { ExportProgress, ExportResult } from './webcodecsExporter';
+import {
+  getWebmBitrateForSettings,
+  type ExportProgress,
+  type ExportResult,
+} from './webcodecsExporter';
 
 /**
  * Real-time Canvas.captureStream() + MediaRecorder fallback using the shared compositor
@@ -144,7 +148,7 @@ export async function exportWithWebmFallback(
     let recorderError: Error | null = null;
     const recorder = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: settings.quality === 'high' ? 10_000_000 : 6_000_000,
+      videoBitsPerSecond: getWebmBitrateForSettings(settings),
     });
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);

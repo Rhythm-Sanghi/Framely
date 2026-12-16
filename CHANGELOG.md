@@ -2,6 +2,21 @@
 
 All notable releases and engineering updates for Framely are documented here.
 
+## [2.1.1] — Security, Privacy & Export Correctness Hotfix
+
+### Security & Privacy
+- **Strict Companion Origin Allowlist & Desktop Bridge Session Pairing (`SEC-02`):** Removed obsolete third-party (`framely.pages.dev`, `*.framely.pages.dev`) and unowned (`framely-studio.workers.dev`, `www.framely.works`) origins across extension and desktop bridge manifests, validators, and packaged downloads. Switched origin validation to exact parsed URL matching (`https://framely.works` plus explicit CLI `--dev` / popup-approved Vite loopback ports) and added cryptographically random short-lived pairing codes, lease expiration, and automatic authorization revocation on stop/disconnect.
+- **Explicit Camera & Microphone Activation (`SEC-01`):** Opening Recording Setup no longer acquires `getUserMedia` or `getDisplayMedia` streams automatically. Added opt-in **Enable Camera / Enable Camera Preview** and **Test Microphone** controls with generation-guarded cleanup across mode switches, device changes, denials, countdown cancel, and navigation.
+- **Least-Privilege Extension Permissions (`SEC-03`):** Removed blanket `<all_urls>` static `host_permissions` and permanent `<all_urls>` content-script injection. Isolated `studioBridge.js` to `https://framely.works/*`, scoped active telemetry to `activeTab` by default with explicit optional Cross-Tab permission toggle in popup, and tore down listeners/overlays on stop or permission removal.
+- **Sensitive Keyboard & `AltGr` Privacy Guard (`SEC-04`):** Defaulted both companions to cursor-only mode. When opt-in shortcut overlays are enabled, suppressed password inputs, editable fields, textareas, `contenteditable`, Shadow DOM editables, IME composition, Windows/international `AltGr` (`Ctrl+Alt` synthesis), and raw printable typing in favor of strict shortcut allowlists.
+- **Self-Hosted AI Runtimes & Tightened CSP (`SEC-06`):** Eliminated third-party `cdn.jsdelivr.net` script/WASM execution by self-hosting version-matched `@mediapipe/tasks-vision@1.3.0` WASM/JS (`14.9 MB` < 25 MiB limit) and `tesseract.js@7.0.0` worker + core WASM runtimes, pinning MediaPipe `selfie_segmenter.tflite` to immutable `float16/1` with SHA-256 verification, pinning Tesseract `eng` language data (`@tesseract.js-data/eng@1.0.0`), excluding AI runtimes from initial SW precaching, and removing `https://cdn.jsdelivr.net` from CSP `script-src`.
+- **Privacy Mask Defaults & Unredacted Archive Disclosure (`SEC-07`):** Defaulted OCR Auto-Scan proposals to opaque **Solid Mask** with pre-application region review and style selection, and added clear unredacted-source warnings across Studio toolbar, Project Library, Delete Backup, Command Palette, and Crash Recovery archive exports.
+
+### Export & CI Correctness
+- **Honest Export Quality Labels (`BUG-02`):** Renamed the user-facing `"Lossless"` tier to **`Maximum`** (`"Highest available bitrate. Larger files with reduced compression artifacts."`) while retaining internal `lossless` preset compatibility, and fixed `webmFallback` bitrate scaling so Maximum stays strictly above High across resolutions/fps.
+- **Target-Range Export Size Estimation (`BUG-03`):** Updated size estimator to reflect MP4/WebM VBR compression range (`~0.20x–0.98x` target bitrate) using `projectExpectsAudio(project)` (including voiceovers, music bed, click SFX, and mute state) while keeping OPFS `>150 MB` routing conservative.
+- **CI Reliability & Unit Discovery (`BUG-08`):** Added automatic unit test file discovery (`scripts/run-unit-tests.mjs`), workflow concurrency cancellation on superseded branches, `npm audit` gate, Node 24-compatible GitHub Action versions (`v7`), and separated heavy `>150 MB` 4K OPFS stress execution into its own mandatory CI job.
+
 ## [2.1.0] — Production Maturity, Cross-Tab Safety & Mobile Capture
 
 ### Recording

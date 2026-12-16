@@ -1,32 +1,170 @@
-// Framely — Content Script
-// 1) Captures 60Hz cursor coordinates, clicks, cursor styles & shortcuts using synced epoch timestamps
-// 2) Relays telemetry seamlessly across framely.works, localhost, *.pages.dev, *.workers.dev & recorded tabs
+// Framely — Recording-Scoped Telemetry Content Script
+// Dynamically injected ONLY during authorized recording sessions (via activeTab or optional host permission).
+// Keyboard tracking is DISABLED by default, suppresses editable/password/Shadow DOM inputs and AltGr,
+// and tears down all listeners immediately when recording stops.
 
 (() => {
+  const ALLOWED_COMMAND_KEYS = new Set([
+    'Enter',
+    'Escape',
+    'Tab',
+    'Backspace',
+    'Delete',
+    'Space',
+    ' ',
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'Home',
+    'End',
+    'PageUp',
+    'PageDown',
+    '/',
+    '.',
+    ',',
+    '-',
+    '=',
+  ]);
+
+  function getDeepActiveElement(doc) {
+    let el = doc?.activeElement || null;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+    }
+    return el;
+  }
+
+  function isSensitiveElementNode(node) {
+    if (!node || typeof node !== 'object' || node.nodeType !== 1) return false;
+    const tag = String(node.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (node.isContentEditable) return true;
+    const ceAttr = typeof node.getAttribute === 'function' ? node.getAttribute('contenteditable') : null;
+    if (ceAttr !== null && String(ceAttr).toLowerCase() !== 'false') return true;
+    const role = typeof node.getAttribute === 'function' ? String(node.getAttribute('role') || '').toLowerCase() : '';
+    if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
+    const ac = typeof node.getAttribute === 'function' ? String(node.getAttribute('autocomplete') || '').toLowerCase() : '';
+    if (ac && (ac.includes('password') || ac.includes('cc-') || ac.includes('one-time-code'))) return true;
+    if (typeof node.hasAttribute === 'function' && (node.hasAttribute('data-private') || node.hasAttribute('data-sensitive'))) {
+      return true;
+    }
+    return false;
+  }
+
+  function isSensitiveOrEditableContext(event, doc = typeof document !== 'undefined' ? document : null) {
+    if (event && typeof event.composedPath === 'function') {
+      const path = event.composedPath();
+      for (const node of path) {
+        if (isSensitiveElementNode(node)) return true;
+      }
+    }
+    if (event?.target && isSensitiveElementNode(event.target)) return true;
+    const deepActive = getDeepActiveElement(doc);
+    if (isSensitiveElementNode(deepActive)) return true;
+    return false;
+  }
+
+  function formatKeyLabel(key) {
+    if (key === ' ') return 'Space';
+    if (key.length === 1) return key.toUpperCase();
+    return key;
+  }
+
+  /**
+   * Privacy-preserving shortcut classifier:
+   * - Rejects all events inside inputs, textareas, password fields, contenteditable, and Shadow DOM inputs.
+   * - Rejects IME composition, AltGraph, and synthesized Ctrl+Alt printable characters.
+   * - Rejects raw unmodified character typing and ambiguous symbols.
+   */
+  function classifyExtensionShortcut(e, opts = {}) {
+    if (!e || opts.keyboardEnabled === false) return null;
+    if (e.isComposing) return null;
+    if (e.key === 'AltGraph') return null;
+    if (typeof e.getModifierState === 'function' && e.getModifierState('AltGraph')) return null;
+
+    if (opts.inSensitiveContext || isSensitiveOrEditableContext(e, opts.doc)) {
+      return null;
+    }
+
+    const modOnly = new Set(['Meta', 'Control', 'Alt', 'Shift', 'OS', 'AltGraph']);
+    if (modOnly.has(e.key)) return null;
+
+    const meta = Boolean(e.metaKey);
+    const ctrl = Boolean(e.ctrlKey);
+    const alt = Boolean(e.altKey);
+    const shift = Boolean(e.shiftKey);
+
+    // Synthesized Ctrl+Alt on international keyboards produces AltGr printable input; drop unless Meta is held
+    if (ctrl && alt && !meta && typeof e.key === 'string' && e.key.length === 1) {
+      return null;
+    }
+
+    const hasCommandModifier = meta || ctrl || alt;
+    const isFnKey = /^F(?:[1-9]|1[0-2])$/.test(String(e.key || ''));
+    const isStandaloneNav = e.key === 'Escape' || isFnKey || (!shift && String(e.key || '').startsWith('Arrow'));
+
+    if (!hasCommandModifier && !isStandaloneNav) {
+      return null;
+    }
+
+    let keyLabel = null;
+    if (typeof e.key === 'string' && e.key.length === 1 && /^[a-zA-Z0-9]$/.test(e.key)) {
+      keyLabel = formatKeyLabel(e.key);
+    } else if (ALLOWED_COMMAND_KEYS.has(e.key) || isFnKey) {
+      keyLabel = formatKeyLabel(e.key);
+    } else if (hasCommandModifier && typeof e.code === 'string' && /^Key([A-Z])$/.test(e.code)) {
+      keyLabel = e.code.slice(3);
+    } else if (hasCommandModifier && typeof e.code === 'string' && /^Digit([0-9])$/.test(e.code)) {
+      keyLabel = e.code.slice(5);
+    }
+
+    if (!keyLabel) return null;
+
+    const keys = [];
+    const platform = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
+    const isMac = platform.toUpperCase().includes('MAC');
+    if (meta) keys.push(isMac ? '⌘' : 'Win');
+    if (ctrl) keys.push('Ctrl');
+    if (alt) keys.push(isMac ? '⌥' : 'Alt');
+    if (shift && hasCommandModifier) keys.push('⇧');
+    keys.push(keyLabel);
+
+    return keys;
+  }
+
+  // Export pure helpers when loaded inside Node unit tests (zero browser side effects)
+  if (typeof globalThis !== 'undefined' && typeof chrome === 'undefined') {
+    globalThis.__framelyExtensionPrivacy = {
+      isSensitiveElementNode,
+      isSensitiveOrEditableContext,
+      classifyExtensionShortcut,
+    };
+    return;
+  }
+
+  // Clean up any prior injected instance cleanly before binding listeners
+  if (typeof window.__framelyTelemetryCleanup === 'function') {
+    window.__framelyTelemetryCleanup();
+  }
+
   let capturing = false;
+  let keyboardOptIn = false;
   let recordingStartEpoch = 0;
   let lastMoveSent = 0;
   let pendingCursor = [];
   let pendingKeys = [];
   let flushTimer = null;
 
-  function isAllowedStudioOrigin() {
-    const { protocol, hostname } = window.location;
-    if (
-      (protocol === 'https:' &&
-        (hostname === 'framely.works' ||
-          hostname === 'www.framely.works' ||
-          hostname === 'framely.pages.dev' ||
-          hostname.endsWith('.framely.pages.dev') ||
-          hostname === 'framely-studio.workers.dev' ||
-          hostname.endsWith('.framely-studio.workers.dev'))) ||
-      ((protocol === 'http:' || protocol === 'https:') &&
-        (hostname === 'localhost' || hostname === '127.0.0.1'))
-    ) {
-      return true;
-    }
-    return false;
-  }
+  let drawMode = false;
+  let laserMode = false;
+  let isDrawingStroke = false;
+  let overlayCanvas = null;
+  let overlayCtx = null;
+  const laserTrail = [];
+  const committedStrokes = [];
+  let currentStroke = null;
+  let overlayRaf = 0;
 
   function detectCursorStyle(target) {
     if (!target || !(target instanceof Element)) return 'default';
@@ -47,22 +185,6 @@
       x: Math.max(0, Math.min(1, e.clientX / w)),
       y: Math.max(0, Math.min(1, e.clientY / h)),
     };
-  }
-
-  function formatKeyCombo(e) {
-    const keys = [];
-    const isMac = navigator.platform.toUpperCase().includes('MAC');
-    if (e.metaKey) keys.push(isMac ? '⌘' : 'Win');
-    if (e.ctrlKey) keys.push('Ctrl');
-    if (e.altKey) keys.push(isMac ? '⌥' : 'Alt');
-    if (e.shiftKey) keys.push('⇧');
-
-    const ignored = new Set(['Meta', 'Control', 'Alt', 'Shift']);
-    if (!ignored.has(e.key)) {
-      const label = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-      keys.push(label);
-    }
-    return keys;
   }
 
   function elapsedMs() {
@@ -86,6 +208,10 @@
   }
 
   function onPointerMove(e) {
+    if (laserMode) {
+      laserTrail.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+      kickOverlayLoop();
+    }
     if (!capturing) return;
     const now = performance.now();
     if (now - lastMoveSent < 16) return;
@@ -114,22 +240,33 @@
   }
 
   function onKeyDown(e) {
-    if (!capturing) return;
-    const hasModifier = e.metaKey || e.ctrlKey || e.altKey;
-    const specialKeys = [
-      'Enter',
-      'Escape',
-      'Tab',
-      'Backspace',
-      'ArrowUp',
-      'ArrowDown',
-      'ArrowLeft',
-      'ArrowRight',
-    ];
-    if (!hasModifier && !specialKeys.includes(e.key)) return;
+    if (capturing) {
+      if (e.altKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        drawMode = !drawMode;
+        const c = ensureOverlayCanvas();
+        c.style.pointerEvents = drawMode ? 'auto' : 'none';
+        c.style.cursor = drawMode ? 'crosshair' : 'default';
+        kickOverlayLoop();
+      } else if (e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        laserMode = !laserMode;
+        kickOverlayLoop();
+      } else if (e.key === 'Escape' && (drawMode || committedStrokes.length > 0 || laserMode)) {
+        drawMode = false;
+        laserMode = false;
+        committedStrokes.length = 0;
+        laserTrail.length = 0;
+        if (overlayCanvas) {
+          overlayCanvas.style.pointerEvents = 'none';
+          overlayCanvas.style.cursor = 'default';
+        }
+      }
+    }
 
-    const keys = formatKeyCombo(e);
-    if (keys.length === 0) return;
+    if (!capturing || !keyboardOptIn) return;
+    const keys = classifyExtensionShortcut(e, { keyboardEnabled: keyboardOptIn, doc: document });
+    if (!keys || keys.length === 0) return;
 
     pendingKeys.push({
       t: elapsedMs(),
@@ -139,46 +276,16 @@
     flushBatch();
   }
 
-  function setCaptureActive(active, startEpoch) {
-    capturing = active;
-    if (active) {
-      recordingStartEpoch = startEpoch || Date.now();
-      pendingCursor = [];
-      pendingKeys = [];
-      if (!flushTimer) {
-        flushTimer = setInterval(flushBatch, 120);
-      }
-    } else {
-      flushBatch();
-      if (flushTimer) {
-        clearInterval(flushTimer);
-        flushTimer = null;
-      }
-    }
+  function onResizeOverlay() {
+    if (!overlayCanvas) return;
+    overlayCanvas.width = window.innerWidth;
+    overlayCanvas.height = window.innerHeight;
   }
 
-  // Sync with active recording if user opens or navigates to a tab mid-recording
-  chrome.runtime.sendMessage({ type: 'SSW_GET_STATUS' }, (res) => {
-    if (chrome.runtime.lastError || !res) return;
-    if (res.isRecording) {
-      setCaptureActive(true, res.recordingStartEpoch);
-    }
-  });
-
-  window.addEventListener('pointermove', onPointerMove, { passive: true });
-  window.addEventListener('click', onPointerClick, { passive: true });
-  window.addEventListener('keydown', onKeyDown, { passive: true });
-
-  // Live Laser Pointer (Alt+L) & Freehand Draw Mode (Alt+D), Esc to Clear
-  let drawMode = false;
-  let laserMode = false;
-  let isDrawingStroke = false;
-  let overlayCanvas = null;
-  let overlayCtx = null;
-  const laserTrail = [];
-  const committedStrokes = [];
-  let currentStroke = null;
-  let overlayRaf = 0;
+  function onPointerUpOverlay() {
+    isDrawingStroke = false;
+    currentStroke = null;
+  }
 
   function ensureOverlayCanvas() {
     if (overlayCanvas) return overlayCanvas;
@@ -191,12 +298,6 @@
     document.documentElement.appendChild(overlayCanvas);
     overlayCtx = overlayCanvas.getContext('2d');
 
-    window.addEventListener('resize', () => {
-      if (!overlayCanvas) return;
-      overlayCanvas.width = window.innerWidth;
-      overlayCanvas.height = window.innerHeight;
-    });
-
     overlayCanvas.addEventListener('pointerdown', (ev) => {
       if (!drawMode) return;
       isDrawingStroke = true;
@@ -208,10 +309,6 @@
         currentStroke.push({ x: ev.clientX, y: ev.clientY });
       }
     });
-    window.addEventListener('pointerup', () => {
-      isDrawingStroke = false;
-      currentStroke = null;
-    });
     return overlayCanvas;
   }
 
@@ -220,7 +317,6 @@
     const now = performance.now();
     overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
 
-    // Draw permanent strokes (Alt+D)
     for (const stroke of committedStrokes) {
       if (stroke.length < 2) continue;
       overlayCtx.save();
@@ -239,7 +335,6 @@
       overlayCtx.restore();
     }
 
-    // Draw fading laser trail (Alt+L)
     while (laserTrail.length > 0 && now - laserTrail[0].t > 550) {
       laserTrail.shift();
     }
@@ -274,78 +369,80 @@
     if (!overlayRaf) overlayRaf = requestAnimationFrame(renderOverlayLoop);
   }
 
-  window.addEventListener(
-    'pointermove',
-    (ev) => {
-      if (!laserMode) return;
-      laserTrail.push({ x: ev.clientX, y: ev.clientY, t: performance.now() });
-      kickOverlayLoop();
-    },
-    { passive: true }
-  );
-
-  window.addEventListener('keydown', (ev) => {
-    if (ev.altKey && ev.key.toLowerCase() === 'd') {
-      ev.preventDefault();
-      drawMode = !drawMode;
-      const c = ensureOverlayCanvas();
-      c.style.pointerEvents = drawMode ? 'auto' : 'none';
-      c.style.cursor = drawMode ? 'crosshair' : 'default';
-      kickOverlayLoop();
-    } else if (ev.altKey && ev.key.toLowerCase() === 'l') {
-      ev.preventDefault();
-      laserMode = !laserMode;
-      kickOverlayLoop();
-    } else if (ev.key === 'Escape' && (drawMode || committedStrokes.length > 0 || laserMode)) {
+  function setCaptureActive(active, startEpoch, optInKbd) {
+    capturing = Boolean(active);
+    keyboardOptIn = Boolean(optInKbd);
+    if (capturing) {
+      recordingStartEpoch = startEpoch || Date.now();
+      pendingCursor = [];
+      pendingKeys = [];
+      if (!flushTimer) {
+        flushTimer = setInterval(flushBatch, 120);
+      }
+    } else {
+      flushBatch();
+      if (flushTimer) {
+        clearInterval(flushTimer);
+        flushTimer = null;
+      }
+      pendingCursor = [];
+      pendingKeys = [];
       drawMode = false;
       laserMode = false;
       committedStrokes.length = 0;
       laserTrail.length = 0;
-      if (overlayCanvas) {
-        overlayCanvas.style.pointerEvents = 'none';
-        overlayCanvas.style.cursor = 'default';
-      }
     }
-  });
+  }
 
-  // Bridge: Extension -> Framely web page (strictly scoped to verified Studio origin)
-  chrome.runtime.onMessage.addListener((msg) => {
+  function teardown() {
+    setCaptureActive(false, 0, false);
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('click', onPointerClick);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('resize', onResizeOverlay);
+    window.removeEventListener('pointerup', onPointerUpOverlay);
+    if (overlayRaf) {
+      cancelAnimationFrame(overlayRaf);
+      overlayRaf = 0;
+    }
+    if (overlayCanvas && overlayCanvas.parentNode) {
+      overlayCanvas.parentNode.removeChild(overlayCanvas);
+    }
+    overlayCanvas = null;
+    overlayCtx = null;
+    chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+    if (window.__framelyTelemetryCleanup === teardown) {
+      delete window.__framelyTelemetryCleanup;
+    }
+  }
+
+  function onRuntimeMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'SSW_CAPTURE_STATE') {
-      setCaptureActive(Boolean(msg.active), msg.recordingStartEpoch);
-      if (isAllowedStudioOrigin()) {
-        window.postMessage(
-          { source: 'ssw-extension', type: 'SSW_CAPTURE_STATE', active: Boolean(msg.active) },
-          window.location.origin
-        );
+      if (msg.teardown || !msg.active) {
+        teardown();
+      } else {
+        setCaptureActive(true, msg.recordingStartEpoch, msg.keyboardOptIn);
       }
-    } else if (msg.type === 'SSW_TELEMETRY_LIVE_BATCH' && isAllowedStudioOrigin()) {
-      window.postMessage({ source: 'ssw-extension', ...msg }, window.location.origin);
-    } else if (msg.type === 'SSW_TELEMETRY_FINAL' && isAllowedStudioOrigin()) {
-      window.postMessage({ source: 'ssw-extension', ...msg }, window.location.origin);
     }
-  });
+  }
 
-  // Bridge: Framely web page -> Extension (only accept control messages from allowed Studio origins)
-  window.addEventListener('message', (event) => {
-    if (
-      event.source !== window ||
-      !isAllowedStudioOrigin() ||
-      !event.data ||
-      event.data.source !== 'ssw-studio'
-    ) {
-      return;
-    }
-    if (event.data.type === 'SSW_PING_EXTENSION') {
-      chrome.runtime.sendMessage({ type: 'SSW_REGISTER_STUDIO' }).catch(() => {});
-      window.postMessage(
-        { source: 'ssw-extension', type: 'SSW_PONG_EXTENSION', version: '2.1.0' },
-        window.location.origin
-      );
-    } else if (event.data.type === 'SSW_START_TELEMETRY') {
-      chrome.runtime.sendMessage({ type: 'SSW_START_TELEMETRY' }).catch(() => {});
-    } else if (event.data.type === 'SSW_STOP_TELEMETRY') {
-      chrome.runtime.sendMessage({ type: 'SSW_STOP_TELEMETRY' }).catch(() => {});
+  window.__framelyTelemetryCleanup = teardown;
+
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('click', onPointerClick, { passive: true });
+  window.addEventListener('keydown', onKeyDown, { capture: true, passive: false });
+  window.addEventListener('resize', onResizeOverlay, { passive: true });
+  window.addEventListener('pointerup', onPointerUpOverlay, { passive: true });
+  chrome.runtime.onMessage.addListener(onRuntimeMessage);
+
+  // Immediately pull current recording status after dynamic injection
+  chrome.runtime.sendMessage({ type: 'SSW_GET_STATUS' }, (res) => {
+    if (chrome.runtime.lastError || !res) return;
+    if (res.isRecording) {
+      setCaptureActive(true, res.recordingStartEpoch, res.keyboardOptIn);
+    } else {
+      teardown();
     }
   });
 })();

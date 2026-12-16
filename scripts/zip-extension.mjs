@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
@@ -117,12 +118,13 @@ function packDirectory(sourceDirName, outZipName) {
   const outZip = join(OUT_DIR, outZipName);
   const files = collectFiles(srcDir);
   const zipBuffer = buildZip(srcDir, files);
+  const sha256 = createHash('sha256').update(zipBuffer).digest('hex');
   if (existsSync(outZip) && readFileSync(outZip).equals(zipBuffer)) {
-    console.log(`Unchanged ${relative(ROOT, outZip)} (${zipBuffer.length} bytes)`);
+    console.log(`Unchanged ${relative(ROOT, outZip)} (${zipBuffer.length} bytes, sha256:${sha256})`);
     return;
   }
   writeFileSync(outZip, zipBuffer);
-  console.log(`Packed ${files.length} ${sourceDirName} files into ${relative(ROOT, outZip)} (${zipBuffer.length} bytes)`);
+  console.log(`Packed ${files.length} ${sourceDirName} files into ${relative(ROOT, outZip)} (${zipBuffer.length} bytes, sha256:${sha256})`);
 }
 
 packDirectory('extension', 'cursor-companion-extension.zip');

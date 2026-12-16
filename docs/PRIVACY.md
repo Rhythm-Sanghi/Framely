@@ -17,11 +17,11 @@ Framely is designed to record, edit, and export video directly in your browser w
 
 ## Permissions & Optional Companions
 
-- Screen, camera, microphone, and file-save permission prompts appear only when triggered by your action (such as opening Recording Studio, enabling mic readiness, or exporting). Leaving Recording Studio stops preview tracks immediately.
-- **Cursor Tracking Extension (`extension/`)** and **Desktop Cursor Bridge (`desktop-bridge/framely_bridge.py`)** are optional, disabled by default, and limited strictly to authorized local/Framely origins (`ws://127.0.0.1:48123` for the loopback bridge).
+- Screen, camera, microphone, and file-save permission prompts appear only when triggered explicitly by your action (such as clicking **Enable Camera Preview**, **Test Microphone**, **Record**, or **Export**). Opening Recording Setup leaves cameras and microphones inactive, and closing or cancelling stops preview tracks immediately.
+- **Cursor Tracking Extension (`extension/`)** and **Desktop Cursor Bridge (`desktop-bridge/framely_bridge.py`)** are optional, disabled by default on idle tabs, cursor-only by default (shortcuts require explicit opt-in and suppress password/editable inputs and `AltGr` characters), and trust strictly `https://framely.works` plus explicitly authorized loopback dev origins via short-lived session pairing.
 
 ## Network Requests & Strict CSP
 
 - **Static application delivery:** Visiting framely.works downloads the static HTML/JS/CSS app bundle, bundled fonts, and example showcase videos.
-- **Optional first-use AI models:** Activating **Whisper** captions, **MediaPipe** presenter segmentation, or **Tesseract** Optical Character Recognition (OCR) downloads open weights/runtimes once from `huggingface.co`, `cdn.jsdelivr.net`, or `storage.googleapis.com` and caches them in browser storage. Audio and video frames never upload.
-- **Inspectable network audit:** No telemetry scripts, ad networks, or user accounts exist in Framely, enforced alongside a strict Content Security Policy. You can inspect session outbound request bytes live in **Engine Diagnostics**.
+- **Optional self-hosted AI runtimes & pinned model weights:** Executable JS/WASM/worker runtimes for **Whisper**, **MediaPipe**, and **Tesseract OCR** are self-hosted on-origin and excluded from initial homepage precaching. Activating those tools downloads only open model weights/language data (`huggingface.co`, `storage.googleapis.com` pinned v1 SHA-256 verified, or pinned `@tesseract.js-data/eng@1.0.0`) on demand. Audio and video frames never upload.
+- **Inspectable network audit:** No telemetry scripts, ad networks, or user accounts exist in Framely, enforced alongside a strict Content Security Policy (`script-src 'self' 'wasm-unsafe-eval' blob:`). You can inspect session outbound request bytes live in **Engine Diagnostics**.

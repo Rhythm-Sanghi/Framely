@@ -141,12 +141,13 @@
               Service Worker, core recording, editing, and exports work offline.
             </li>
             <li>
-              <strong>Optional first-use AI weights:</strong> Enabling
-              <strong>Whisper</strong> transcription, <strong>MediaPipe</strong> webcam cutout, or
-              <strong>Tesseract OCR</strong> fetches open weights/runtimes once from public CDNs
-              (<code>cdn.jsdelivr.net</code>, <code>huggingface.co</code>,
-              <code>storage.googleapis.com</code>) and caches them in your browser. Your media files
-              never leave your device.
+              <strong>Optional first-use AI model weights:</strong> Executable WASM and worker runtimes
+              for <strong>Whisper</strong>, <strong>MediaPipe</strong>, and <strong>Tesseract OCR</strong>
+              are self-hosted on framely.works; only open model weights and language data load on
+              demand from pinned public repositories (<code>huggingface.co</code>,{' '}
+              <code>storage.googleapis.com</code> SHA-256 verified, and
+              <code>@tesseract.js-data/eng</code>) and remain cached in your browser. Your media
+              files never leave your device.
             </li>
             <li>
               <strong>Live runtime proof:</strong> Click the footer status link
@@ -160,11 +161,12 @@
         <section aria-labelledby="h-companions">
           <h2 id="h-companions">Optional companion permissions &amp; CSP</h2>
           <p>
-            Framely enforces a strict Content Security Policy restricting scripts and outbound
+            Framely enforces a strict Content Security Policy restricting scripts (<code>script-src &apos;self&apos; &apos;wasm-unsafe-eval&apos; blob:</code>) and outbound
             connections. Installing the optional Chromium extension or running the local Desktop
-            Cursor Bridge (<code>ws://127.0.0.1:48123</code>) is completely opt-in; both communicate
-            only locally on your machine with allowed Framely origins to supply cursor/keystroke
-            coordinates during screen capture.
+            Cursor Bridge (<code>ws://127.0.0.1:48123</code>) is opt-in, cursor-only by default,
+            requires explicit session pairing/tab authorization, trusts only verified{' '}
+            <code>framely.works</code> (or opt-in local dev loopback) origins, and suppresses inputs,
+            password fields, and <code>AltGr</code> character entry.
           </p>
         </section>
       </div>

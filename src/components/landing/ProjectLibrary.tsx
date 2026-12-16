@@ -23,6 +23,10 @@ import {
 } from '../../db/database';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { Project } from '../../types/project';
+import {
+  projectHasPrivacyOverlays,
+  UNREDACTED_ARCHIVE_WARNING,
+} from '../../engine/storage/projectArchive';
 import { Button, Dialog, EmptyState, ErrorState, IconButton, Skeleton } from '../ui';
 
 const thumbnailCache = new Map<string, string>();
@@ -724,6 +728,14 @@ export function ProjectLibrary({
                 </span>
               )}
             </p>
+            {projectHasPrivacyOverlays(deleteCandidate.project) && (
+              <p
+                data-testid="delete-backup-unredacted-warning"
+                className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 text-[var(--status-warning-text)]"
+              >
+                {UNREDACTED_ARCHIVE_WARNING}
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
               <Button
                 variant="subtle"

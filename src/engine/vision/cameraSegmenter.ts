@@ -1,5 +1,13 @@
 import type { WebcamConfig } from '../../types/project';
 
+declare const __VISION_RUNTIME_PATH__: string;
+
+const SELFIE_SEGMENTER_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite';
+const SELFIE_SEGMENTER_MODEL_SHA256 =
+  '191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b';
+const SELFIE_SEGMENTER_CACHE_NAME = 'framely-vision-models';
+
 type MediaPipeMask = {
   getAsUint8Array: () => Uint8Array;
   width: number;
@@ -43,18 +51,67 @@ export function resetMaskTemporalBuffer(): void {
   emaLastVideoTimeSec = -1;
 }
 
+async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function fetchVerifiedSelfieModelBytes(): Promise<Uint8Array> {
+  const cache =
+    typeof caches === 'undefined'
+      ? undefined
+      : await caches.open(SELFIE_SEGMENTER_CACHE_NAME).catch(() => undefined);
+
+  let response = await cache?.match(SELFIE_SEGMENTER_MODEL_URL).catch(() => undefined);
+  let fromCache = Boolean(response);
+
+  if (!response) {
+    response = await fetch(SELFIE_SEGMENTER_MODEL_URL);
+    if (!response.ok) {
+      throw new Error(`MediaPipe model download failed (HTTP ${response.status}).`);
+    }
+    await cache?.put(SELFIE_SEGMENTER_MODEL_URL, response.clone()).catch(() => undefined);
+    fromCache = false;
+  }
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const actualHash = await sha256Hex(bytes);
+  if (actualHash && actualHash !== SELFIE_SEGMENTER_MODEL_SHA256) {
+    if (fromCache && cache) {
+      await cache.delete(SELFIE_SEGMENTER_MODEL_URL).catch(() => undefined);
+    }
+    throw new Error('MediaPipe segmentation model integrity check failed.');
+  }
+  return bytes;
+}
+
 async function getOrInitSegmenter(): Promise<MediaPipeImageSegmenter> {
   if (segmenterInstance) return segmenterInstance;
   if (!segmenterPromise) {
     segmenterPromise = (async () => {
       const vision = await import('@mediapipe/tasks-vision');
-      const wasmFileset = await vision.FilesetResolver.forVisionTasks(
-        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm'
-      );
+      const runtimeRel =
+        typeof __VISION_RUNTIME_PATH__ === 'string'
+          ? __VISION_RUNTIME_PATH__
+          : 'vision-runtime/1.3.0/';
+      const wasmBaseUrl = new URL(
+        `${import.meta.env.BASE_URL}${runtimeRel}wasm`,
+        typeof window !== 'undefined' ? window.location.origin : 'https://framely.works'
+      ).href;
+
+      const [wasmFileset, modelBytes] = await Promise.all([
+        vision.FilesetResolver.forVisionTasks(wasmBaseUrl),
+        fetchVerifiedSelfieModelBytes(),
+      ]);
+
       const seg = await vision.ImageSegmenter.createFromOptions(wasmFileset, {
         baseOptions: {
-          modelAssetPath:
-            'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',
+          modelAssetBuffer: modelBytes,
           delegate: 'GPU',
         },
         runningMode: 'VIDEO',

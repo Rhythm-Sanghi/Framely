@@ -29,10 +29,12 @@ function createTrackInitScriptSource() {
     const win = window as unknown as {
       __phase3Tracks?: MediaStreamTrack[];
       __gdmCallCount?: number;
+      __gumCallCount?: number;
       __lastFacingMode?: unknown;
     };
     win.__phase3Tracks = [];
     win.__gdmCallCount = 0;
+    win.__gumCallCount = 0;
 
     const md = navigator.mediaDevices;
     if (!md) return;
@@ -40,6 +42,7 @@ function createTrackInitScriptSource() {
     const origGUM = md.getUserMedia?.bind(md);
     if (origGUM) {
       md.getUserMedia = async (constraints?: MediaStreamConstraints) => {
+        win.__gumCallCount = (win.__gumCallCount ?? 0) + 1;
         if (constraints && typeof constraints.video === 'object' && constraints.video) {
           win.__lastFacingMode = (constraints.video as MediaTrackConstraints).facingMode;
         }
@@ -206,10 +209,20 @@ test.describe('Phase 3: Chromium camera-only, voiceover, countdown, teleprompter
       await page.goto(baseURL!);
 
       await page.getByRole('button', { name: /Start recording/i }).click();
-      await page.getByTestId('capture-mode-camera').click();
+      // SEC-01: Opening setup must not trigger getUserMedia or getDisplayMedia automatically
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => (window as unknown as { __gumCallCount?: number }).__gumCallCount ?? 0)).toBe(0);
+      expect(await page.evaluate(() => (window as unknown as { __gdmCallCount?: number }).__gdmCallCount ?? 0)).toBe(0);
 
-      await expect(page.getByTestId('mic-readiness-check')).toBeVisible();
+      await page.getByTestId('capture-mode-camera').click();
+      await page.waitForTimeout(200);
+      expect(await page.evaluate(() => (window as unknown as { __gumCallCount?: number }).__gumCallCount ?? 0)).toBe(0);
+
+      // Explicitly authorize camera preview and mic test
+      await page.getByTestId('enable-camera-preview-btn').click();
       await expect(page.getByTestId('negotiated-capture-badge')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('enable-mic-test-btn').click();
+      await expect(page.getByTestId('mic-loopback-test-btn')).toBeVisible({ timeout: 10_000 });
 
       // Front / rear flip triggers environment facingMode request
       const flipBtn = page.getByTestId('flip-camera-btn');
@@ -282,9 +295,11 @@ test.describe('Phase 3: Chromium camera-only, voiceover, countdown, teleprompter
       await resumeLatest.click();
       await expect(page.getByRole('button', { name: /Export/i }).first()).toBeVisible({ timeout: 15_000 });
 
-      // Returning via Back after opening RecordingStudio releases all live tracks
+      // Returning via Back after opening Camera preview releases all live tracks
       await page.getByRole('button', { name: /Back/i }).first().click();
       await page.getByRole('button', { name: /Start recording/i }).click();
+      await page.getByTestId('capture-mode-camera').click();
+      await page.getByTestId('enable-camera-preview-btn').click();
       await expect(page.getByTestId('negotiated-capture-badge')).toBeVisible({ timeout: 10_000 });
       await page.getByTestId('recording-setup-back').click();
       await page.waitForTimeout(250);
@@ -320,6 +335,7 @@ test.describe('Phase 3: Chromium camera-only, voiceover, countdown, teleprompter
       await pDenied.goto(baseURL!);
       await pDenied.getByRole('button', { name: /Start recording/i }).click();
       await pDenied.getByTestId('capture-mode-camera').click();
+      await pDenied.getByTestId('enable-camera-preview-btn').click();
       await expect(pDenied.getByText(/denied|Allow camera access/i).first()).toBeVisible({ timeout: 10_000 });
       await expect(pDenied.getByTestId('recording-start-btn')).toBeDisabled();
       await deniedCtx.close();

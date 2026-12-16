@@ -180,17 +180,24 @@ test('audioProcessor: fade envelopes remain continuous inside [0, 2]', () => {
   }
 });
 
-test('extension companion security: disallows wildcard pages.dev and workers.dev origins', async () => {
+test('extension companion security: enforces strict production origin and activeTab permissions', async () => {
   const manifest = JSON.parse(
     await fs.readFile(path.resolve('extension', 'manifest.json'), 'utf8')
-  ) as { externally_connectable?: { matches?: string[] } };
+  ) as {
+    host_permissions?: string[];
+    optional_host_permissions?: string[];
+    externally_connectable?: { matches?: string[] };
+    content_scripts?: { matches?: string[]; js?: string[] }[];
+  };
   const matches = manifest.externally_connectable?.matches ?? [];
-  assert.ok(!matches.includes('https://*.pages.dev/*'));
-  assert.ok(!matches.includes('https://*.workers.dev/*'));
-  assert.ok(matches.includes('https://framely.works/*'));
+  assert.deepEqual(matches, ['https://framely.works/*']);
+  assert.equal(manifest.host_permissions, undefined);
+  assert.deepEqual(manifest.optional_host_permissions, ['<all_urls>']);
+  assert.deepEqual(manifest.content_scripts?.[0]?.matches, ['https://framely.works/*']);
+  assert.deepEqual(manifest.content_scripts?.[0]?.js, ['studioBridge.js']);
 
-  const contentJs = await fs.readFile(path.resolve('extension', 'content.js'), 'utf8');
-  assert.ok(!contentJs.includes("hostname.endsWith('.pages.dev')"));
-  assert.ok(!contentJs.includes("hostname.endsWith('.workers.dev')"));
-  assert.ok(contentJs.includes("hostname.endsWith('.framely.pages.dev')"));
+  const backgroundJs = await fs.readFile(path.resolve('extension', 'background.js'), 'utf8');
+  assert.ok(!backgroundJs.includes('framely.pages.dev'));
+  assert.ok(!backgroundJs.includes('framely-studio.workers.dev'));
+  assert.ok(backgroundJs.includes("new Set(['https://framely.works'])"));
 });
