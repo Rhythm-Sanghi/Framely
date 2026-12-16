@@ -44,6 +44,8 @@ export interface RecordingChunkRecord {
   track: 'screen' | 'webcam' | 'audio';
   index: number;
   blob: Blob;
+  dataBuffer?: ArrayBuffer;
+  mimeType?: string;
   timestamp: number;
 }
 
@@ -510,10 +512,10 @@ export async function getStorageEstimate(): Promise<{
 
   let total = 0;
   await db.mediaBlobs.each((rec) => {
-    total += rec.blob.size;
+    total += rec.blob?.size ?? rec.dataBuffer?.byteLength ?? 0;
   });
   await db.recordingChunks.each((chunk) => {
-    total += chunk.blob.size;
+    total += chunk.blob?.size ?? chunk.dataBuffer?.byteLength ?? 0;
   });
   return { usageBytes: total, quotaBytes: null };
 }
@@ -561,7 +563,7 @@ export async function getProjectStorageBreakdown(): Promise<StorageBreakdownRepo
       blobSizeById.set(b.id, b.blob?.size ?? b.dataBuffer?.byteLength ?? 0);
     }),
     db.recordingChunks.each((c) => {
-      chunkBytes += c.blob?.size ?? 0;
+      chunkBytes += c.blob?.size ?? c.dataBuffer?.byteLength ?? 0;
     }),
   ]);
 
@@ -653,14 +655,7 @@ export async function deleteMediaBlob(id: string): Promise<void> {
   await db.mediaBlobs.delete(id);
 }
 
-export async function appendRecordingChunk(
-  sessionId: string,
-  track: 'screen' | 'webcam' | 'audio',
-  index: number,
-  blob: Blob
-): Promise<void> {
-  await db.open();
-  const record: RecordingChunkRecord = { sessionId, track, index, blob, timestamp: Date.now() };
+async function writeStrictChunkRecord(record: RecordingChunkRecord): Promise<void> {
   // These chunks are the only copy before Stop & Edit. Default durability can
   // acknowledge a write before the backing store has flushed it.
   await new Promise<void>((resolve, reject) => {
@@ -676,6 +671,32 @@ export async function appendRecordingChunk(
     };
     transaction.objectStore('recordingChunks').add(record);
   });
+}
+
+export async function appendRecordingChunk(
+  sessionId: string,
+  track: 'screen' | 'webcam' | 'audio',
+  index: number,
+  blob: Blob
+): Promise<void> {
+  await db.open();
+  const timestamp = Date.now();
+  const mimeType = blob.type || undefined;
+  try {
+    await writeStrictChunkRecord({ sessionId, track, index, blob, mimeType, timestamp });
+  } catch (err) {
+    if (!isBlobSerializationError(err)) throw err;
+    const dataBuffer = await blob.arrayBuffer();
+    await writeStrictChunkRecord({
+      sessionId,
+      track,
+      index,
+      blob: undefined as unknown as Blob,
+      dataBuffer,
+      mimeType,
+      timestamp,
+    });
+  }
 }
 
 /**
@@ -694,9 +715,17 @@ export async function assembleSessionChunks(
 
   if (chunks.length === 0) return null;
   const detectedMime =
-    chunks.find((c) => typeof c.blob?.type === 'string' && c.blob.type.length > 0)?.blob.type ||
+    chunks.find((c) => typeof (c.blob?.type || c.mimeType) === 'string' && (c.blob?.type || c.mimeType)!.length > 0)?.blob?.type ||
+    chunks.find((c) => typeof c.mimeType === 'string' && c.mimeType.length > 0)?.mimeType ||
     fallbackMimeType;
-  const chunkBlobs = chunks.map((c) => c.blob);
+  const chunkBlobs = chunks
+    .map((c) => {
+      if (c.blob instanceof Blob) return c.blob;
+      if (c.dataBuffer) return new Blob([c.dataBuffer], { type: detectedMime });
+      return null;
+    })
+    .filter((b): b is Blob => Boolean(b && b.size > 0));
+  if (chunkBlobs.length === 0) return null;
   const blob = new Blob(chunkBlobs, { type: detectedMime });
   return { blob, mimeType: detectedMime, chunkBlobs };
 }
@@ -727,12 +756,13 @@ export async function listOrphanedRecordingSessions(): Promise<OrphanedRecording
     OrphanedRecordingSession & { hasScreen: boolean; hasAudio: boolean }
   >();
   await db.recordingChunks.each((ch) => {
+    const chunkSize = ch.blob?.size ?? ch.dataBuffer?.byteLength ?? 0;
     const existing = grouped.get(ch.sessionId);
     if (!existing) {
       grouped.set(ch.sessionId, {
         sessionId: ch.sessionId,
         chunkCount: 1,
-        totalBytes: ch.blob.size,
+        totalBytes: chunkSize,
         timestamp: ch.timestamp,
         hasWebcam: ch.track === 'webcam',
         hasScreen: ch.track === 'screen',
@@ -741,7 +771,7 @@ export async function listOrphanedRecordingSessions(): Promise<OrphanedRecording
       });
     } else {
       existing.chunkCount += 1;
-      existing.totalBytes += ch.blob.size;
+      existing.totalBytes += chunkSize;
       existing.timestamp = Math.max(existing.timestamp, ch.timestamp);
       if (ch.track === 'webcam') existing.hasWebcam = true;
       if (ch.track === 'screen') existing.hasScreen = true;
