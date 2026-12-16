@@ -82,7 +82,14 @@ export function getCanvasDimensions(
   resolution: ExportResolution = '1080p',
   customAspectRatio?: CustomAspectRatio
 ): { width: number; height: number } {
-  const baseHeight = resolution === '4k' ? 2160 : resolution === '1080p' ? 1080 : 720;
+  const baseHeight =
+    resolution === '4k'
+      ? 2160
+      : resolution === '1440p'
+      ? 1440
+      : resolution === '1080p'
+      ? 1080
+      : 720;
 
   // Force even integer dimensions for H.264 WebCodecs encoders
   const even = (n: number) => Math.max(2, Math.floor(n / 2) * 2);
@@ -103,7 +110,8 @@ export function getCanvasDimensions(
       if (resolution === '1080p') {
         return { width: custom.width, height: custom.height };
       }
-      const scale = resolution === '4k' ? 2 : 720 / 1080;
+      const scale =
+        resolution === '4k' ? 2 : resolution === '1440p' ? 1440 / 1080 : 720 / 1080;
       const w = Math.max(320, Math.min(3840, even(custom.width * scale)));
       const h = Math.max(320, Math.min(3840, even(custom.height * scale)));
       return { width: w, height: h };

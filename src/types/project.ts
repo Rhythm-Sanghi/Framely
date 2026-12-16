@@ -96,9 +96,20 @@ export interface StageTransformConfig {
 
 export type PlaybackSpeed = 0.5 | 1 | 1.25 | 1.5 | 2;
 
-export type ExportResolution = '720p' | '1080p' | '4k';
+export type ExportResolution = '720p' | '1080p' | '1440p' | '4k';
 
-export type ExportFps = 30 | 60;
+export type ExportFps = 24 | 25 | 30 | 50 | 60;
+
+export type ExportRangeMode = 'full' | 'range' | 'chapter' | 'clip';
+
+export interface ExportRangeSpec {
+  mode: ExportRangeMode;
+  startMs: number;
+  endMs: number;
+  label?: string;
+  chapterId?: string;
+  clipId?: string;
+}
 
 export type InspectorTab =
   | 'background'
@@ -466,7 +477,14 @@ export interface BrandPreset {
 export interface ExportSettings {
   resolution: ExportResolution;
   fps: ExportFps;
-  quality: 'draft' | 'standard' | 'high' | 'lossless' | 'medium';
+  quality: 'draft' | 'standard' | 'high' | 'lossless' | 'medium' | 'custom';
+  customBitrateMbps?: number;
+  aspectRatioOverride?: AspectRatio;
+  customAspectRatioOverride?: CustomAspectRatio;
+  preferredWebmCodec?: 'auto' | 'vp9' | 'vp8';
+  includeCaptions?: boolean;
+  range?: ExportRangeSpec;
+  outputFilename?: string;
   streamToDisk?: boolean;
   directWritableStream?: FileSystemWritableFileStream | null;
   allowSilentFallback?: boolean;
