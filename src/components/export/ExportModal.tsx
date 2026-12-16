@@ -245,7 +245,13 @@ export function ExportModal() {
   if (!isOpen || !project) return null;
 
   const ratio = project.canvasStyle.aspectRatio;
-  const dimensions = getCanvasDimensions(ratio, project.media.width, project.media.height, resolution);
+  const dimensions = getCanvasDimensions(
+    ratio,
+    project.media.width,
+    project.media.height,
+    resolution,
+    project.canvasStyle.customAspectRatio
+  );
   const outputSpec = format === 'gif'
     ? `GIF · ${gifWidth}px wide · ${gifFps} fps`
     : format === 'batch'
@@ -285,7 +291,8 @@ export function ExportModal() {
         targetProject.canvasStyle.aspectRatio,
         targetProject.media.width,
         targetProject.media.height,
-        resolution
+        resolution,
+        targetProject.canvasStyle.customAspectRatio
       );
       const mapping = mapTimelineToSource(targetProject.clips, currentTimeMs);
       const screenRec = await loadMediaBlob(mapping?.clip.sourceBlobId ?? targetProject.media.screenBlobId);

@@ -14,6 +14,7 @@ import {
   DEFAULT_CAPTION_CONFIG,
   DEFAULT_LOWER_THIRD,
   DEFAULT_SOURCE_CROP,
+  DEFAULT_STAGE_TRANSFORM,
   type AnnotationSegment,
 } from '../../types/project';
 
@@ -38,8 +39,12 @@ export function CanvasOverlayController({
   const updateCanvasStyle = useProjectStore((s) => s.updateCanvasStyle);
   const isCroppingSource = useProjectStore((s) => s.isCroppingSource);
   const setIsCroppingSource = useProjectStore((s) => s.setIsCroppingSource);
+  const activeInspectorTab = useProjectStore((s) => s.activeInspectorTab);
 
-  const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
+  const [snapGuides, setSnapGuides] = useState<{ xPct: number | null; yPct: number | null }>({
+    xPct: null,
+    yPct: null,
+  });
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -54,7 +59,8 @@ export function CanvasOverlayController({
     project.canvasStyle.aspectRatio,
     project.media.width,
     project.media.height,
-    '720p'
+    '720p',
+    project.canvasStyle.customAspectRatio
   );
   const frameRect = computeScreenFrameRect(
     baseDims.width,
@@ -112,7 +118,7 @@ export function CanvasOverlayController({
       if (finished) return;
       finished = true;
       cleanupListeners();
-      setSnapGuides({ x: false, y: false });
+      setSnapGuides({ xPct: null, yPct: null });
       try {
         revertToInitial();
       } finally {
@@ -126,7 +132,7 @@ export function CanvasOverlayController({
       if (finished) return;
       finished = true;
       cleanupListeners();
-      setSnapGuides({ x: false, y: false });
+      setSnapGuides({ xPct: null, yPct: null });
 
       if (!moved) {
         try {
@@ -259,14 +265,152 @@ export function CanvasOverlayController({
     currentTimeMs >= lt.startTimeMs &&
     currentTimeMs <= lt.startTimeMs + lt.durationMs;
 
+  const showStageHandles =
+    activeInspectorTab === 'frame' &&
+    !isCroppingSource &&
+    activeComposition !== 'full-bleed';
+  const curStageTransform = {
+    ...DEFAULT_STAGE_TRANSFORM,
+    ...project.canvasStyle.stageTransform,
+  };
+
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden rounded-[var(--radius-md)]">
-      {/* Magnetic Center Alignment Guides */}
-      {snapGuides.x && (
-        <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[var(--brand-periwinkle)] shadow-[0_0_6px_rgba(89,111,201,0.75)]" />
+      {/* Temporary Center / Safe-Area / Neighbor Alignment Guides (preview-only) */}
+      {snapGuides.xPct !== null && (
+        <div
+          data-testid="alignment-guide-x"
+          style={{ left: `${snapGuides.xPct}%` }}
+          className="absolute top-0 bottom-0 -translate-x-1/2 w-px bg-[var(--brand-periwinkle)] shadow-[0_0_6px_rgba(89,111,201,0.75)]"
+        />
       )}
-      {snapGuides.y && (
-        <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[var(--brand-periwinkle)] shadow-[0_0_6px_rgba(89,111,201,0.75)]" />
+      {snapGuides.yPct !== null && (
+        <div
+          data-testid="alignment-guide-y"
+          style={{ top: `${snapGuides.yPct}%` }}
+          className="absolute left-0 right-0 -translate-y-1/2 h-px bg-[var(--brand-periwinkle)] shadow-[0_0_6px_rgba(89,111,201,0.75)]"
+        />
+      )}
+
+      {/* Direct Canvas Transform Box (active in Frame tab when not cropping) */}
+      {showStageHandles && (
+        <div
+          data-testid="stage-transform-box"
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            updateCanvasStyle({ stageTransform: { ...DEFAULT_STAGE_TRANSFORM } });
+          }}
+          onPointerDown={(e) => {
+            const orig = { ...curStageTransform };
+            const computeStageMove = (dx: number, dy: number) => {
+              let nx = Math.max(-0.4, Math.min(0.4, orig.offsetX + dx));
+              let ny = Math.max(-0.4, Math.min(0.4, orig.offsetY + dy));
+              let xPct: number | null = null;
+              let yPct: number | null = null;
+              if (Math.abs(nx) < 0.015) {
+                nx = 0;
+                xPct = 50;
+              }
+              if (Math.abs(ny) < 0.015) {
+                ny = 0;
+                yPct = 50;
+              }
+              return { nx, ny, xPct, yPct };
+            };
+            runTransactionalDrag(
+              e,
+              () => () => updateCanvasStyle({ stageTransform: orig }),
+              (dx, dy) => {
+                const m = computeStageMove(dx, dy);
+                setSnapGuides({ xPct: m.xPct, yPct: m.yPct });
+                updateCanvasStyle({
+                  stageTransform: {
+                    ...orig,
+                    offsetX: Number(m.nx.toFixed(4)),
+                    offsetY: Number(m.ny.toFixed(4)),
+                  },
+                });
+              },
+              (dx, dy) => {
+                const m = computeStageMove(dx, dy);
+                updateCanvasStyle({
+                  stageTransform: {
+                    ...orig,
+                    offsetX: Number(m.nx.toFixed(4)),
+                    offsetY: Number(m.ny.toFixed(4)),
+                  },
+                });
+              }
+            );
+          }}
+          style={{
+            left: `${(frameRect.x / baseDims.width) * 100}%`,
+            top: `${(frameRect.y / baseDims.height) * 100}%`,
+            width: `${(frameRect.width / baseDims.width) * 100}%`,
+            height: `${(frameRect.height / baseDims.height) * 100}%`,
+            transform: `rotate(${curStageTransform.rotationDeg}deg)`,
+          }}
+          className="pointer-events-auto touch-none absolute border border-dashed border-[var(--brand-periwinkle)]/70 hover:border-[var(--brand-periwinkle)] cursor-move rounded-[var(--radius-sm)]"
+          title="Drag frame to reposition (double-click to reset transform)"
+        >
+          {/* Rotation Handle */}
+          <div
+            data-testid="stage-rotate-handle"
+            aria-label="Rotate screen frame"
+            title="Drag to rotate frame (snaps to 0° / 15° increments)"
+            onPointerDown={(e) => {
+              const orig = { ...curStageTransform };
+              const rect = stageElement.getBoundingClientRect();
+              const cxPx = rect.left + ((frameRect.x + frameRect.width / 2) / baseDims.width) * rect.width;
+              const cyPx = rect.top + ((frameRect.y + frameRect.height / 2) / baseDims.height) * rect.height;
+              const computeRot = (ev: PointerEvent) => {
+                const rad = Math.atan2(ev.clientY - cyPx, ev.clientX - cxPx);
+                let deg = (rad * 180) / Math.PI + 90;
+                if (deg > 180) deg -= 360;
+                deg = Math.max(-45, Math.min(45, Math.round(deg)));
+                for (const anchor of [-45, -30, -15, 0, 15, 30, 45]) {
+                  if (Math.abs(deg - anchor) <= 3) {
+                    deg = anchor;
+                    break;
+                  }
+                }
+                return deg;
+              };
+              runTransactionalDrag(
+                e,
+                () => () => updateCanvasStyle({ stageTransform: orig }),
+                (_dx, _dy, ev) =>
+                  updateCanvasStyle({ stageTransform: { ...orig, rotationDeg: computeRot(ev) } }),
+                (_dx, _dy, ev) =>
+                  updateCanvasStyle({ stageTransform: { ...orig, rotationDeg: computeRot(ev) } })
+              );
+            }}
+            className="touch-none absolute -top-6 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-[var(--brand-periwinkle)] border-2 border-[var(--brand-porcelain)] shadow cursor-grab active:cursor-grabbing before:content-[''] before:absolute before:-inset-2"
+          />
+
+          {/* Bottom-right Proportional Scale Handle */}
+          <div
+            data-testid="stage-scale-handle"
+            aria-label="Scale screen frame"
+            title="Drag corner to scale screen frame"
+            onPointerDown={(e) => {
+              const orig = { ...curStageTransform };
+              runTransactionalDrag(
+                e,
+                () => () => updateCanvasStyle({ stageTransform: orig }),
+                (dx, dy) => {
+                  const nextScale = Math.max(0.4, Math.min(1.6, Number((orig.scale + (dx + dy)).toFixed(3))));
+                  updateCanvasStyle({ stageTransform: { ...orig, scale: nextScale } });
+                },
+                (dx, dy) => {
+                  const nextScale = Math.max(0.4, Math.min(1.6, Number((orig.scale + (dx + dy)).toFixed(3))));
+                  updateCanvasStyle({ stageTransform: { ...orig, scale: nextScale } });
+                }
+              );
+            }}
+            className="touch-none absolute -bottom-2 -right-2 w-4 h-4 rounded-[3px] bg-[var(--brand-porcelain)] border-2 border-[var(--brand-periwinkle)] shadow cursor-nwse-resize before:content-[''] before:absolute before:-inset-3"
+          />
+        </div>
       )}
 
       {/* Annotation Overlay Bounding Boxes & Corner Handles */}
@@ -302,7 +446,10 @@ export function CanvasOverlayController({
                   }),
                 (dx, dy) => {
                   const res = computeAnnNext(snapOrig, 'move', dx, dy);
-                  setSnapGuides({ x: res.snapX, y: res.snapY });
+                  setSnapGuides({
+                    xPct: res.snapX ? 50 : null,
+                    yPct: res.snapY ? 50 : null,
+                  });
                   updateAnnotation(ann.id, res.patch);
                 },
                 (dx, dy) => {
@@ -375,11 +522,36 @@ export function CanvasOverlayController({
             const computeWebcamMove = (dx: number, dy: number) => {
               let nextX = Math.max(0.06, Math.min(0.94, initCx + dx));
               let nextY = Math.max(0.06, Math.min(0.94, initCy + dy));
-              const sx = Math.abs(nextX - 0.5) < 0.015;
-              const sy = Math.abs(nextY - 0.5) < 0.015;
-              if (sx) nextX = 0.5;
-              if (sy) nextY = 0.5;
-              return { nextX, nextY, sx, sy };
+              let xPct: number | null = null;
+              let yPct: number | null = null;
+              const frameRightNorm = (frameRect.x + frameRect.width) / baseDims.width;
+              const frameLeftNorm = frameRect.x / baseDims.width;
+              const frameBottomNorm = (frameRect.y + frameRect.height) / baseDims.height;
+              const frameTopNorm = frameRect.y / baseDims.height;
+              const halfCamW = webcamBoxPct ? webcamBoxPct.width / 200 : 0.08;
+              const halfCamH = webcamBoxPct ? webcamBoxPct.height / 200 : 0.08;
+
+              if (Math.abs(nextX - 0.5) < 0.015) {
+                nextX = 0.5;
+                xPct = 50;
+              } else if (Math.abs(nextX + halfCamW - frameRightNorm) < 0.012) {
+                nextX = frameRightNorm - halfCamW;
+                xPct = frameRightNorm * 100;
+              } else if (Math.abs(nextX - halfCamW - frameLeftNorm) < 0.012) {
+                nextX = frameLeftNorm + halfCamW;
+                xPct = frameLeftNorm * 100;
+              }
+              if (Math.abs(nextY - 0.5) < 0.015) {
+                nextY = 0.5;
+                yPct = 50;
+              } else if (Math.abs(nextY + halfCamH - frameBottomNorm) < 0.012) {
+                nextY = frameBottomNorm - halfCamH;
+                yPct = frameBottomNorm * 100;
+              } else if (Math.abs(nextY - halfCamH - frameTopNorm) < 0.012) {
+                nextY = frameTopNorm + halfCamH;
+                yPct = frameTopNorm * 100;
+              }
+              return { nextX, nextY, xPct, yPct };
             };
             runTransactionalDrag(
               e,
@@ -391,7 +563,7 @@ export function CanvasOverlayController({
                 }),
               (dx, dy) => {
                 const res = computeWebcamMove(dx, dy);
-                setSnapGuides({ x: res.sx, y: res.sy });
+                setSnapGuides({ xPct: res.xPct, yPct: res.yPct });
                 updateWebcamConfig({
                   corner: 'custom',
                   customX: res.nextX,
@@ -454,7 +626,7 @@ export function CanvasOverlayController({
                 let next = Math.max(12, Math.min(92, Math.round(origPos + dy * 100)));
                 const snapY = Math.abs(next - 50) <= 2;
                 if (snapY) next = 50;
-                setSnapGuides({ x: false, y: snapY });
+                setSnapGuides({ xPct: null, yPct: snapY ? 50 : null });
                 updateCaptionConfig({ verticalPosition: next });
               },
               (_dx, dy) => {

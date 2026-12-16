@@ -21,6 +21,7 @@ export function StageViewport({
 }: StageViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const aspectRatio = useProjectStore((s) => s.project?.canvasStyle.aspectRatio ?? '16:9');
+  const customAspectRatio = useProjectStore((s) => s.project?.canvasStyle.customAspectRatio);
 
   const [stageDims, setStageDims] = useState<{
     width: number;
@@ -45,7 +46,8 @@ export function StageViewport({
       aspectRatio,
       bufW,
       bufH,
-      '720p'
+      '720p',
+      customAspectRatio
     );
     const aspect = bufW > 0 && bufH > 0 ? bufW / bufH : fallbackLogical.width / fallbackLogical.height;
 
@@ -78,7 +80,7 @@ export function StageViewport({
     });
 
     onStageResize?.({ width: nextW, height: nextH, zoomPercent });
-  }, [aspectRatio, canvasRef, onStageResize, viewMode]);
+  }, [aspectRatio, canvasRef, customAspectRatio, onStageResize, viewMode]);
 
   useLayoutEffect(() => {
     measure();

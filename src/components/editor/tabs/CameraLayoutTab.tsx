@@ -316,6 +316,22 @@ export function CameraLayoutTab() {
 
                 {placement.corner === 'custom' && (
                   <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateWebcamConfig({ corner: 'custom', customX: 0.5 })}
+                        className="h-7 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        Center H
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateWebcamConfig({ corner: 'custom', customY: 0.5 })}
+                        className="h-7 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        Center V
+                      </button>
+                    </div>
                     <SliderField
                       label="Custom X"
                       value={Math.round(placement.customX * 100)}
@@ -366,6 +382,24 @@ export function CameraLayoutTab() {
                   max={MAX_WEBCAM_SIZE_PERCENT}
                   unit="%"
                   onChange={(v) => updateWebcamConfig({ sizePercent: v })}
+                />
+
+                <SliderField
+                  label="Camera Opacity"
+                  value={Math.round((webcamConfig.opacity ?? 1) * 100)}
+                  min={15}
+                  max={100}
+                  unit="%"
+                  onChange={(v) => updateWebcamConfig({ opacity: v / 100 })}
+                />
+
+                <SliderField
+                  label="Camera Rotation"
+                  value={Math.round(webcamConfig.rotationDeg ?? 0)}
+                  min={-45}
+                  max={45}
+                  unit="°"
+                  onChange={(v) => updateWebcamConfig({ rotationDeg: Math.abs(v) <= 2 ? 0 : v })}
                 />
 
                 {(placement.shape === 'rounded' || placement.shape === 'vertical') && (

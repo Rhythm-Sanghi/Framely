@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Play,
   Pause,
   SkipBack,
@@ -13,7 +15,9 @@ import { IconButton, ToolbarButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
 import {
   buildVoiceProcessingGraph,
+  computeClipTransitionAudioGain,
   computeEnvelopeGain,
+  resolveAudioTrackState,
 } from '../../engine/audio/audioProcessor';
 import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
 import {
@@ -24,6 +28,9 @@ import { captureLookThumbnailSource } from '../../engine/compositor/lookThumbnai
 import { applyLookRecipe, findLookRecipe } from '../../engine/presets/lookRecipes';
 import {
   getCanvasDimensions,
+  getClipDurationMs,
+  getClipTimelineBounds,
+  getEditBoundariesMs,
   mapTimelineToSource,
 } from '../../engine/compositor/timelineMath';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
@@ -38,9 +45,21 @@ function formatTimecode(ms: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${tenths}`;
 }
 
-function TransportCurrentTime() {
+function TransportCurrentTime({ fps }: { fps: number }) {
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
-  return <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>;
+  const frameIdx = Math.floor(((Math.max(0, currentTimeMs) % 1000) / 1000) * fps);
+  return (
+    <>
+      <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>
+      <span
+        data-testid="transport-frame-badge"
+        className="hidden sm:inline ml-1 text-[10px] text-[var(--text-muted)]"
+        title={`Output frame index (${fps} fps output stepping)`}
+      >
+        f{frameIdx.toString().padStart(2, '0')}
+      </span>
+    </>
+  );
 }
 
 export function PreviewStage({
@@ -54,6 +73,7 @@ export function PreviewStage({
 }) {
   const project = useProjectStore((s) => s.project);
   const isPlaying = useProjectStore((s) => s.isPlaying);
+  const shuttleSpeed = useProjectStore((s) => s.shuttleSpeed);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
   const previewQuality = useProjectStore((s) => s.previewQuality);
@@ -76,6 +96,8 @@ export function PreviewStage({
   const schedulePausedDrawRef = useRef<(() => void) | null>(null);
   const customBgRef = useRef<HTMLImageElement | null>(null);
   const brandLogoRef = useRef<HTMLImageElement | null>(null);
+  const outgoingFrameRef = useRef<HTMLCanvasElement | null>(null);
+  const lastScreenElRef = useRef<HTMLVideoElement | null>(null);
   const voiceGraphRef = useRef<{
     ctx: AudioContext;
     updateConfig: (cfg: NonNullable<typeof project>['audioConfig']) => void;
@@ -431,18 +453,22 @@ export function PreviewStage({
       }
     }
 
+    const { speechAudible } = resolveAudioTrackState(project);
+    const reverseMuted = shuttleSpeed < 0;
+    const isMutedNow = !speechAudible || reverseMuted;
+
     if (voiceGraphRef.current) {
       if (isPlaying && voiceGraphRef.current.ctx.state === 'suspended') {
         void voiceGraphRef.current.ctx.resume().catch(() => {});
       }
-      voiceGraphRef.current.updateConfig(project.audioConfig);
-      sv.muted = project.audioConfig.muted;
+      voiceGraphRef.current.updateConfig({ ...project.audioConfig, muted: isMutedNow });
+      sv.muted = isMutedNow;
       sv.volume = 1;
     } else {
-      sv.muted = project.audioConfig.muted;
+      sv.muted = isMutedNow;
       sv.volume = Math.max(0, Math.min(1, project.audioConfig.volume));
     }
-  }, [project?.audioConfig, mediaReady, isPlaying]);
+  }, [project?.audioConfig, project?.trackSettings?.audio, shuttleSpeed, mediaReady, isPlaying]);
 
   // Keep canvas intrinsic pixel dimensions synchronized immediately on mount, aspect-ratio, and preview-quality changes
   useLayoutEffect(() => {
@@ -452,7 +478,8 @@ export function PreviewStage({
       project.canvasStyle.aspectRatio,
       project.media.width,
       project.media.height,
-      '720p'
+      '720p',
+      project.canvasStyle.customAspectRatio
     );
     const qualityScale = previewQuality === '480p' ? 480 / 720 : 1;
     const dpr =
@@ -468,6 +495,8 @@ export function PreviewStage({
   }, [
     project?.id,
     project?.canvasStyle.aspectRatio,
+    project?.canvasStyle.customAspectRatio?.width,
+    project?.canvasStyle.customAspectRatio?.height,
     project?.media.width,
     project?.media.height,
     previewQuality,
@@ -488,7 +517,8 @@ export function PreviewStage({
       initialProject.canvasStyle.aspectRatio,
       initialProject.media.width,
       initialProject.media.height,
-      '720p'
+      '720p',
+      initialProject.canvasStyle.customAspectRatio
     );
     const qualityScale = previewQuality === '480p' ? 480 / 720 : 1;
     const dpr =
@@ -548,8 +578,16 @@ export function PreviewStage({
       const totalDuration = getEditedDurationMs(latestProject.clips);
 
       if (isPlaying) {
-        activeTimeMs += dtMs;
+        const shuttle = useProjectStore.getState().shuttleSpeed || 1;
+        activeTimeMs += dtMs * shuttle;
         if (activeTimeMs >= totalDuration) {
+          activeTimeMs = 0;
+          lastClickKey = '';
+          setCurrentTimeMs(0);
+          setIsPlaying(false);
+          return;
+        }
+        if (activeTimeMs <= 0 && shuttle < 0) {
           activeTimeMs = 0;
           lastClickKey = '';
           setCurrentTimeMs(0);
@@ -559,8 +597,11 @@ export function PreviewStage({
 
         const mapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
         if (mapping) {
+          const { musicAndSfxAudible } = resolveAudioTrackState(latestProject);
           const deltaSrcMs = mapping.sourceTimeMs - prevSourceMs;
           if (
+            shuttle > 0 &&
+            musicAndSfxAudible &&
             !mapping.clip.isFreeze &&
             deltaSrcMs > 0 &&
             deltaSrcMs <= 250 &&
@@ -587,16 +628,37 @@ export function PreviewStage({
           }
           prevSourceMs = mapping.sourceTimeMs;
           if (mapping.clip.id !== prevClipId) {
+            const prevEl = lastScreenElRef.current;
+            if (prevEl && mapping.clip.transition === 'crossfade') {
+              const sw = prevEl.videoWidth || latestProject.media.width || 1280;
+              const sh = prevEl.videoHeight || latestProject.media.height || 720;
+              if (!outgoingFrameRef.current) {
+                outgoingFrameRef.current = document.createElement('canvas');
+              }
+              outgoingFrameRef.current.width = sw;
+              outgoingFrameRef.current.height = sh;
+              outgoingFrameRef.current.getContext('2d')?.drawImage(prevEl, 0, 0, sw, sh);
+            } else if (mapping.clip.transition !== 'crossfade') {
+              outgoingFrameRef.current = null;
+            }
             prevClipId = mapping.clip.id;
             voiceGraphRef.current?.pulseCutFade();
           }
 
-          const envGain = computeEnvelopeGain(
-            activeTimeMs,
-            totalDuration,
-            latestProject.audioConfig,
-            mapping.clip.volume ?? 1
+          const clipBounds = getClipTimelineBounds(latestProject.clips, mapping.clipIndex);
+          const transGain = computeClipTransitionAudioGain(
+            latestProject.clips,
+            mapping.clipIndex,
+            activeTimeMs - clipBounds.startMs,
+            getClipDurationMs(mapping.clip)
           );
+          const envGain =
+            computeEnvelopeGain(
+              activeTimeMs,
+              totalDuration,
+              latestProject.audioConfig,
+              mapping.clip.volume ?? 1
+            ) * transGain;
           if (voiceGraphRef.current) {
             voiceGraphRef.current.setEnvelopeScale(envGain);
           } else {
@@ -604,18 +666,24 @@ export function PreviewStage({
           }
 
           const expectedSec = mapping.sourceTimeMs / 1000;
-          if (mapping.clip.isFreeze) {
+          if (mapping.clip.isFreeze || shuttle < 0) {
             if (!wasFreeze) {
               wasFreeze = true;
               sv.pause();
               webcamVideoRef.current?.pause();
             }
-            if (Math.abs(sv.currentTime - expectedSec) > 0.04) {
-              sv.currentTime = expectedSec;
-            }
-            const wv = webcamVideoRef.current;
-            if (wv && Math.abs(wv.currentTime - expectedSec) > 0.06) {
-              wv.currentTime = expectedSec;
+            if (shuttle < 0) {
+              requestCoalescedSeek(sv, expectedSec);
+              const wv = webcamVideoRef.current;
+              if (wv) requestCoalescedSeek(wv, expectedSec);
+            } else {
+              if (Math.abs(sv.currentTime - expectedSec) > 0.04) {
+                sv.currentTime = expectedSec;
+              }
+              const wv = webcamVideoRef.current;
+              if (wv && Math.abs(wv.currentTime - expectedSec) > 0.06) {
+                wv.currentTime = expectedSec;
+              }
             }
           } else {
             if (wasFreeze) {
@@ -623,15 +691,16 @@ export function PreviewStage({
               void sv.play().catch(() => {});
               void webcamVideoRef.current?.play().catch(() => {});
             }
+            const effRate = Math.max(0.25, Math.min(4, mapping.speed * shuttle));
             sv.preservesPitch = true;
-            if (sv.playbackRate !== mapping.speed) sv.playbackRate = mapping.speed;
-            if (Math.abs(sv.currentTime - expectedSec) > 0.09) {
+            if (sv.playbackRate !== effRate) sv.playbackRate = effRate;
+            if (Math.abs(sv.currentTime - expectedSec) > 0.12) {
               sv.currentTime = expectedSec;
             }
             const wv = webcamVideoRef.current;
             if (wv) {
-              if (wv.playbackRate !== mapping.speed) wv.playbackRate = mapping.speed;
-              if (Math.abs(wv.currentTime - expectedSec) > 0.11) {
+              if (wv.playbackRate !== effRate) wv.playbackRate = effRate;
+              if (Math.abs(wv.currentTime - expectedSec) > 0.14) {
                 wv.currentTime = expectedSec;
               }
             }
@@ -708,6 +777,14 @@ export function PreviewStage({
       const previewRecipe = previewLookId ? findLookRecipe(previewLookId) : undefined;
       const renderTarget = previewRecipe ? applyLookRecipe(latestProject, previewRecipe) : latestProject;
       const guidesOn = useProjectStore.getState().showSafeAreaGuides;
+      lastScreenElRef.current = activeScreenVideoEl;
+      const activeBounds = activeMapping
+        ? getClipTimelineBounds(renderTarget.clips, activeMapping.clipIndex)
+        : null;
+      const transDur = Math.max(120, Math.min(2000, activeMapping?.clip.transitionDurationMs ?? 350));
+      const inCrossfadeWindow =
+        Boolean(activeMapping && activeBounds && activeMapping.clip.transition === 'crossfade') &&
+        activeTimeMs - (activeBounds?.startMs ?? 0) < transDur;
 
       renderFrame(
         ctx,
@@ -715,6 +792,7 @@ export function PreviewStage({
         activeTimeMs,
         {
           screenVideo: activeScreenVideoEl,
+          outgoingScreenVideo: inCrossfadeWindow ? outgoingFrameRef.current : null,
           webcamVideo: webcamVideoRef.current,
           segmentedWebcam: segmentedWebcamRef.current,
           customBgImage: customBgRef.current,
@@ -918,6 +996,18 @@ export function PreviewStage({
 
   if (!project) return null;
   const totalDurationMs = getEditedDurationMs(project.clips);
+  const projectFps = project.fps ?? 60;
+  const jumpBoundary = (dir: -1 | 1) => {
+    const boundaries = getEditBoundariesMs(project);
+    const cur = useProjectStore.getState().currentTimeMs;
+    if (dir < 0) {
+      const prev = [...boundaries].reverse().find((b) => b < cur - 40);
+      setCurrentTimeMs(prev ?? 0);
+    } else {
+      const next = boundaries.find((b) => b > cur + 40);
+      setCurrentTimeMs(next ?? totalDurationMs);
+    }
+  };
 
   // Compute crosshair CSS position over the rendered canvas element
   let crosshairStyle: { left: string; top: string } | null = null;
@@ -926,7 +1016,8 @@ export function PreviewStage({
       project.canvasStyle.aspectRatio,
       project.media.width,
       project.media.height,
-      '720p'
+      '720p',
+      project.canvasStyle.customAspectRatio
     );
     const frameRect = computeScreenFrameRect(
       dims.width,
@@ -1015,33 +1106,52 @@ export function PreviewStage({
 
       {/* Integrated Studio Transport Bar */}
       <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-3">
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="font-mono whitespace-nowrap text-xs text-[var(--text-primary)] tabular-nums">
-            <TransportCurrentTime />
+            <TransportCurrentTime fps={projectFps} />
             <span className="text-[var(--text-muted)] mx-1">/</span>
             <span data-testid="transport-total-time" className="text-[var(--text-secondary)]">
               {formatTimecode(totalDurationMs)}
             </span>
           </div>
+          {isPlaying && shuttleSpeed !== 1 && (
+            <span
+              data-testid="shuttle-rate-badge"
+              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-selected)] border border-[var(--border-subtle)] text-[10px] font-mono tabular-nums text-[var(--text-accent)]"
+            >
+              {shuttleSpeed > 0 ? `${shuttleSpeed}×` : `${shuttleSpeed}× Rev`}
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           <IconButton
             variant="ghost"
             size="sm"
             className="max-[359px]:hidden"
             onClick={() => setCurrentTimeMs(0)}
             aria-label="Jump to start"
-            title="Jump to start"
+            title="Jump to start (Home)"
           >
             <SkipBack className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+
+          <IconButton
+            variant="ghost"
+            size="sm"
+            className="hidden sm:inline-flex"
+            onClick={() => jumpBoundary(-1)}
+            aria-label="Previous edit boundary"
+            title="Previous edit point ([)"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
 
           <button
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            title="Play / Pause (Space)"
+            title="Play / Pause (Space or K)"
             className="w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Play className="w-3.5 h-3.5 ml-0.5" strokeWidth={1.75} />}
@@ -1050,10 +1160,21 @@ export function PreviewStage({
           <IconButton
             variant="ghost"
             size="sm"
+            className="hidden sm:inline-flex"
+            onClick={() => jumpBoundary(1)}
+            aria-label="Next edit boundary"
+            title="Next edit point (])"
+          >
+            <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+
+          <IconButton
+            variant="ghost"
+            size="sm"
             className="max-[359px]:hidden"
             onClick={() => setCurrentTimeMs(totalDurationMs)}
             aria-label="Jump to end"
-            title="Jump to end"
+            title="Jump to end (End)"
           >
             <SkipForward className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>

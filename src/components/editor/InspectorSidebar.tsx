@@ -17,8 +17,10 @@ import { LookBrowser } from './LookBrowser';
 import { useProjectStore } from '../../store/useProjectStore';
 import {
   DEFAULT_CANVAS_STYLE,
+  DEFAULT_CUSTOM_ASPECT_RATIO,
   DEFAULT_SOURCE_CROP,
   DEFAULT_SPRING_PHYSICS,
+  DEFAULT_STAGE_TRANSFORM,
   type DeviceFrameType,
   type SpringPreset,
   type WindowChromeTone,
@@ -82,6 +84,11 @@ export function InspectorSidebar({
   const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const isCroppingSource = useProjectStore((s) => s.isCroppingSource);
   const setIsCroppingSource = useProjectStore((s) => s.setIsCroppingSource);
+  const copiedProperties = useProjectStore((s) => s.copiedProperties);
+  const copyProperties = useProjectStore((s) => s.copyProperties);
+  const pasteProperties = useProjectStore((s) => s.pasteProperties);
+  const resetStageTransform = useProjectStore((s) => s.resetStageTransform);
+  const setProjectFps = useProjectStore((s) => s.setProjectFps);
   const addToast = useProjectStore((s) => s.addToast);
 
   const bgInputRef = useRef<HTMLInputElement>(null);
@@ -297,16 +304,64 @@ export function InspectorSidebar({
 
         {activeTab === 'frame' && (
           <div className="space-y-5">
+            {canvasStyle.aspectRatio === 'custom' && (
+              <InspectorSection title="Custom Output Dimensions" noBorder>
+                <PropertyRow label="Size (px)">
+                  <ScrubNumberField
+                    label="W"
+                    ariaLabel="Custom aspect width"
+                    value={canvasStyle.customAspectRatio?.width ?? DEFAULT_CUSTOM_ASPECT_RATIO.width}
+                    min={320}
+                    max={3840}
+                    step={2}
+                    unit="px"
+                    onChange={(w) =>
+                      updateCanvasStyle({
+                        customAspectRatio: {
+                          width: w,
+                          height:
+                            canvasStyle.customAspectRatio?.height ??
+                            DEFAULT_CUSTOM_ASPECT_RATIO.height,
+                        },
+                      })
+                    }
+                  />
+                  <ScrubNumberField
+                    label="H"
+                    ariaLabel="Custom aspect height"
+                    value={canvasStyle.customAspectRatio?.height ?? DEFAULT_CUSTOM_ASPECT_RATIO.height}
+                    min={320}
+                    max={3840}
+                    step={2}
+                    unit="px"
+                    onChange={(h) =>
+                      updateCanvasStyle({
+                        customAspectRatio: {
+                          width:
+                            canvasStyle.customAspectRatio?.width ??
+                            DEFAULT_CUSTOM_ASPECT_RATIO.width,
+                          height: h,
+                        },
+                      })
+                    }
+                  />
+                </PropertyRow>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Validated even dimensions (320–3840px) synced between preview and export.
+                </p>
+              </InspectorSection>
+            )}
+
             <InspectorSection
-              title="Stage Geometry"
-              noBorder
+              title="Stage Geometry & Timing"
+              noBorder={canvasStyle.aspectRatio !== 'custom'}
               action={
                 <IconButton
                   variant="ghost"
                   size="sm"
                   data-testid="reset-frame-defaults-btn"
                   aria-label="Reset frame defaults"
-                  title="Reset padding, corner radius, shadow, and window chrome"
+                  title="Reset padding, corner radius, shadow, transform, and window chrome"
                   onClick={() =>
                     updateCanvasStyle({
                       paddingPercent: DEFAULT_CANVAS_STYLE.paddingPercent,
@@ -317,6 +372,7 @@ export function InspectorSidebar({
                       macWindowChrome: DEFAULT_CANVAS_STYLE.macWindowChrome,
                       chromeTone: DEFAULT_CANVAS_STYLE.chromeTone,
                       tiltIntensity: 0,
+                      stageTransform: { ...DEFAULT_STAGE_TRANSFORM },
                     })
                   }
                 >
@@ -324,6 +380,19 @@ export function InspectorSidebar({
                 </IconButton>
               }
             >
+              <div className="space-y-1">
+                <span className="block text-xs text-[var(--text-secondary)]">Project Frame Rate (Step Precision)</span>
+                <SegmentedControl
+                  ariaLabel="Project frame rate"
+                  className="w-full grid grid-cols-2"
+                  value={String(project.fps ?? 60)}
+                  onChange={(val) => setProjectFps(val === '30' ? 30 : 60)}
+                  options={[
+                    { value: '30', label: '30 fps' },
+                    { value: '60', label: '60 fps' },
+                  ]}
+                />
+              </div>
               <SliderField
                 label="Canvas Padding"
                 value={canvasStyle.paddingPercent}
@@ -431,6 +500,165 @@ export function InspectorSidebar({
                 unit="%"
                 onChange={(v) => updateCanvasStyle({ tiltIntensity: v / 100 })}
               />
+            </InspectorSection>
+
+            <InspectorSection
+              title="Canvas Transform"
+              action={
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  data-testid="reset-transform-btn"
+                  aria-label="Reset transform"
+                  title="Reset scale, position, rotation, and opacity"
+                  onClick={resetStageTransform}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              }
+            >
+              {(() => {
+                const st = { ...DEFAULT_STAGE_TRANSFORM, ...canvasStyle.stageTransform };
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            paddingPercent: 6.5,
+                            stageTransform: { ...st, scale: 1, offsetX: 0, offsetY: 0 },
+                          })
+                        }
+                      >
+                        Fit
+                      </Button>
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            paddingPercent: 0,
+                            stageTransform: { ...st, scale: 1.08, offsetX: 0, offsetY: 0 },
+                          })
+                        }
+                      >
+                        Fill
+                      </Button>
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, offsetX: 0, offsetY: 0 },
+                          })
+                        }
+                      >
+                        Center
+                      </Button>
+                    </div>
+                    <PropertyRow label="Position">
+                      <ScrubNumberField
+                        label="X"
+                        ariaLabel="Stage X offset percent"
+                        value={Math.round(st.offsetX * 100)}
+                        min={-40}
+                        max={40}
+                        unit="%"
+                        onChange={(v) =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, offsetX: v / 100 },
+                          })
+                        }
+                      />
+                      <ScrubNumberField
+                        label="Y"
+                        ariaLabel="Stage Y offset percent"
+                        value={Math.round(st.offsetY * 100)}
+                        min={-40}
+                        max={40}
+                        unit="%"
+                        onChange={(v) =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, offsetY: v / 100 },
+                          })
+                        }
+                      />
+                    </PropertyRow>
+                    <PropertyRow label="Scale & Rot">
+                      <ScrubNumberField
+                        label="Scale"
+                        ariaLabel="Stage scale percent"
+                        value={Math.round(st.scale * 100)}
+                        min={40}
+                        max={160}
+                        unit="%"
+                        onChange={(v) =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, scale: v / 100 },
+                          })
+                        }
+                      />
+                      <ScrubNumberField
+                        label="Rot"
+                        ariaLabel="Stage rotation degrees"
+                        value={Math.round(st.rotationDeg)}
+                        min={-45}
+                        max={45}
+                        unit="°"
+                        onChange={(v) =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, rotationDeg: v },
+                          })
+                        }
+                      />
+                    </PropertyRow>
+                    <SliderField
+                      label="Stage Opacity"
+                      value={Math.round(st.opacity * 100)}
+                      min={10}
+                      max={100}
+                      unit="%"
+                      onChange={(v) =>
+                        updateCanvasStyle({
+                          stageTransform: { ...st, opacity: v / 100 },
+                        })
+                      }
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--divider-subtle)]">
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        data-testid="copy-transform-btn"
+                        onClick={() => copyProperties('all-style')}
+                      >
+                        Copy Style
+                      </Button>
+                      {copiedProperties && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="paste-transform-btn"
+                            onClick={() => pasteProperties(['transform'])}
+                          >
+                            Paste Transform
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="paste-appearance-btn"
+                            onClick={() => pasteProperties(['appearance', 'crop'])}
+                          >
+                            Paste Appearance
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </InspectorSection>
 
             <InspectorSection
@@ -688,24 +916,83 @@ export function InspectorSidebar({
                     </PropertyRow>
                   </InspectorSection>
 
-                  <InspectorSection title="Zoom easing" collapsible defaultOpen={false}>
-                    <div className="grid grid-cols-4 gap-1">
-                      {(['snappy', 'smooth', 'bouncy', 'custom'] as SpringPreset[]).map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          aria-pressed={selectedZoom.preset === preset}
-                          onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
-                          className={`h-7 rounded-[var(--radius-xs)] capitalize text-xs font-medium border transition-colors cursor-pointer ${
-                            selectedZoom.preset === preset
-                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
-                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {preset}
-                        </button>
-                      ))}
+                  <InspectorSection
+                    title="Motion & Easing"
+                    collapsible
+                    defaultOpen={true}
+                    action={
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Reset motion easing"
+                        title="Reset easing curve to snappy default"
+                        onClick={() =>
+                          updateZoomSegment(selectedZoom.id, {
+                            preset: 'snappy',
+                            transitionDurationMs: 420,
+                          })
+                        }
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    }
+                  >
+                    <div className="space-y-2">
+                      <span className="block text-[11px] text-[var(--text-muted)]">Spring Physics</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(['snappy', 'smooth', 'bouncy', 'custom'] as SpringPreset[]).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={selectedZoom.preset === preset}
+                            onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
+                            className={`h-7 rounded-[var(--radius-xs)] capitalize text-xs font-medium border transition-colors cursor-pointer ${
+                              selectedZoom.preset === preset
+                                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="block text-[11px] text-[var(--text-muted)]">Easing Curves</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            ['linear', 'Linear'],
+                            ['ease-in', 'Ease In'],
+                            ['ease-out', 'Ease Out'],
+                            ['ease-in-out', 'In-Out'],
+                          ] as [SpringPreset, string][]
+                        ).map(([preset, label]) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={selectedZoom.preset === preset}
+                            onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
+                            className={`h-7 rounded-[var(--radius-xs)] text-[11px] font-medium border transition-colors cursor-pointer ${
+                              selectedZoom.preset === preset
+                                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    <SliderField
+                      label="Transition Duration"
+                      value={selectedZoom.transitionDurationMs ?? 420}
+                      min={150}
+                      max={1200}
+                      step={20}
+                      unit="ms"
+                      onChange={(ms) =>
+                        updateZoomSegment(selectedZoom.id, { transitionDurationMs: ms })
+                      }
+                    />
                     <SpringCurvePreview
                       preset={selectedZoom.preset}
                       customPhysics={canvasStyle.springPhysics}

@@ -34,6 +34,7 @@ export function LookBrowser() {
   const previewLookId = useProjectStore((s) => s.previewLookId);
   const setPreviewLookId = useProjectStore((s) => s.setPreviewLookId);
   const applyLook = useProjectStore((s) => s.applyLook);
+  const removeLook = useProjectStore((s) => s.removeLook);
   const restorePreviousAppearance = useProjectStore((s) => s.restorePreviousAppearance);
   const resetVisualAppearance = useProjectStore((s) => s.resetVisualAppearance);
   const frameKey = useSyncExternalStore(subscribeToLookThumbnailSource, getLookThumbnailSourceId);
@@ -122,6 +123,12 @@ export function LookBrowser() {
         Original removes Look styling. Undo reverses the last edit.
       </p>
       <div className="flex flex-wrap items-center gap-1">
+        {applied && (
+          <Button variant="subtle" size="sm" data-testid="remove-look-btn"
+            onClick={removeLook}>
+            Remove Look
+          </Button>
+        )}
         {applied?.previousAppearance && (
           <Button variant="subtle" size="sm" data-testid="restore-previous-appearance-btn"
             iconLeft={<Undo2 className="size-3.5" />} onClick={restorePreviousAppearance}>

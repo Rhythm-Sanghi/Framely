@@ -2,17 +2,24 @@ import { useProjectStore } from '../../store/useProjectStore';
 import { Dialog } from '../ui';
 
 const SHORTCUTS = [
-  { keys: ['Space'], desc: 'Play / Pause preview' },
-  { keys: ['←', '→'], desc: 'Step backward / forward 1 frame' },
-  { keys: ['Ctrl/Cmd', 'S'], desc: 'Save project locally' },
-  { keys: ['Ctrl/Cmd', 'K'], desc: 'Open Command Palette' },
+  { keys: ['Space', 'K'], desc: 'Play / Pause preview' },
+  { keys: ['J', 'L'], desc: 'Shuttle reverse (-1×/-2×) / forward (1×/2×/4×)' },
+  { keys: ['←', '→'], desc: 'Step backward / forward 1 output frame (Shift: 10 frames)' },
+  { keys: ['[', ']'], desc: 'Jump to previous / next edit boundary' },
+  { keys: ['Home', 'End'], desc: 'Jump to project start / end' },
+  { keys: ['\\'], desc: 'Fit timeline to window' },
   { keys: ['S'], desc: 'Split clip at playhead' },
+  { keys: ['Ctrl/Cmd', 'D'], desc: 'Duplicate selected clip(s)' },
   { keys: ['Z'], desc: 'Add zoom keyframe at playhead' },
   { keys: ['F'], desc: 'Insert 2s Freeze Frame at playhead' },
   { keys: ['M'], desc: 'Mark chapter at playhead' },
-  { keys: ['Backspace', 'Del'], desc: 'Delete selected item or clip' },
-  { keys: ['Ctrl/Cmd', 'Z'], desc: 'Undo last timeline edit' },
-  { keys: ['Ctrl/Cmd', 'Shift', 'Z'], desc: 'Redo timeline edit' },
+  { keys: ['Del'], desc: 'Delete selected item or clip (keep overlays)' },
+  { keys: ['Shift', 'Del'], desc: 'Ripple Delete selected clip(s) & shift overlays' },
+  { keys: ['Ctrl/Cmd', 'C / V'], desc: 'Copy / Paste compatible properties' },
+  { keys: ['Ctrl/Cmd', 'S'], desc: 'Save project locally' },
+  { keys: ['Ctrl/Cmd', 'E'], desc: 'Open Export modal (also Shift+E)' },
+  { keys: ['Ctrl/Cmd', 'K'], desc: 'Open Command Palette' },
+  { keys: ['Ctrl/Cmd', 'Z'], desc: 'Undo last edit (Ctrl/Cmd+Shift+Z Redo)' },
   { keys: ['?'], desc: 'Toggle keyboard shortcuts' },
 ];
 
@@ -26,9 +33,9 @@ export function ShortcutsModal() {
       onClose={() => setOpen(false)}
       title="Keyboard Shortcuts"
       description="Editor navigation, timeline actions, and quick commands"
-      maxWidthClass="max-w-md"
+      maxWidthClass="max-w-lg"
     >
-      <div className="space-y-2.5">
+      <div className="space-y-2.5 max-h-[68vh] overflow-y-auto pr-1">
         {SHORTCUTS.map((item) => (
           <div key={item.desc} className="flex items-center justify-between gap-4 text-sm">
             <span className="text-[var(--text-secondary)]">{item.desc}</span>

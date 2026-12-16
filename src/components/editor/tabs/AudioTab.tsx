@@ -19,6 +19,7 @@ import {
   detectSilences,
   downsampleToMono16k,
 } from '../../../engine/analysis/audioAnalyzer';
+import { measureWaveformPeakDb } from '../../../engine/audio/audioProcessor';
 import { VoiceoverRecorder } from '../../../engine/capture/voiceoverRecorder';
 import { probeVideoMetadata } from '../../../engine/capture/webmDurationFix';
 import { useProjectStore } from '../../../store/useProjectStore';
@@ -39,9 +40,13 @@ export function AudioTab() {
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const detectedSilences = useProjectStore((s) => s.detectedSilences);
+  const waveformPeaks = useProjectStore((s) => s.waveformPeaks);
+  const copiedProperties = useProjectStore((s) => s.copiedProperties);
 
   const updateAudioConfig = useProjectStore((s) => s.updateAudioConfig);
   const setClipVolume = useProjectStore((s) => s.setClipVolume);
+  const copyProperties = useProjectStore((s) => s.copyProperties);
+  const pasteProperties = useProjectStore((s) => s.pasteProperties);
   const setDetectedSilences = useProjectStore((s) => s.setDetectedSilences);
   const removeSilenceRegions = useProjectStore((s) => s.removeSilenceRegions);
   const updateMusicTrack = useProjectStore((s) => s.updateMusicTrack);
@@ -67,6 +72,10 @@ export function AudioTab() {
   const music = project.musicTrack ?? DEFAULT_MUSIC_TRACK;
   const voiceovers = project.voiceoverClips ?? [];
   const titleCards = project.titleCards ?? [];
+  const peakStats = measureWaveformPeakDb(
+    waveformPeaks,
+    audioConfig.muted || project.trackSettings?.audio?.muted ? 0 : audioConfig.volume
+  );
 
   const handleScanSilences = async () => {
     if (!project.media.hasAudio) {
@@ -242,6 +251,43 @@ export function AudioTab() {
             onChange={(v) => setClipVolume(selectedClip.id, v / 100)}
           />
         )}
+        {waveformPeaks.length > 0 && (
+          <div
+            data-testid="audio-peak-readout"
+            className={`px-2.5 py-1.5 rounded-[var(--radius-xs)] border text-[11px] flex items-center justify-between ${
+              peakStats.isClipping
+                ? 'bg-[var(--status-danger)]/10 border-[var(--status-danger)]/35 text-[var(--status-danger-text)]'
+                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+            }`}
+          >
+            <span>Estimated Peak Output</span>
+            <span className="font-mono tabular-nums font-medium">
+              {peakStats.peakLinear <= 0.0001
+                ? 'Muted / -∞ dBFS'
+                : `${peakStats.peakDb > 0 ? '+' : ''}${peakStats.peakDb.toFixed(1)} dBFS${
+                    peakStats.isClipping ? ' (Clipping risk)' : ''
+                  }`}
+            </span>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <Button
+            variant="subtle"
+            size="sm"
+            onClick={() => copyProperties('audio')}
+          >
+            Copy Audio
+          </Button>
+          {copiedProperties?.audio && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => pasteProperties(['audio'])}
+            >
+              Paste Audio
+            </Button>
+          )}
+        </div>
       </InspectorSection>
 
       {/* Silence Detection & Review */}

@@ -317,7 +317,13 @@ export function EditorWorkspace({
     await executeSaveArchive();
   };
 
-  const output = getCanvasDimensions(project.canvasStyle.aspectRatio, project.media.width, project.media.height, '1080p');
+  const output = getCanvasDimensions(
+    project.canvasStyle.aspectRatio,
+    project.media.width,
+    project.media.height,
+    '1080p',
+    project.canvasStyle.customAspectRatio
+  );
 
   return (
     <div ref={workspaceRef} data-portrait-focused={portraitFocused} className="min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { resolveAspectCameraPlacement } from '../engine/compositor/cameraLayout';
-import { useProjectStore } from '../store/useProjectStore';
+import { getEditBoundariesMs } from '../engine/compositor/timelineMath';
+import { getEditedDurationMs, useProjectStore } from '../store/useProjectStore';
 
 export function useKeyboardShortcuts() {
   const view = useProjectStore((s) => s.view);
@@ -10,6 +11,9 @@ export function useKeyboardShortcuts() {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      // IME composition & AltGr protection
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.ctrlKey && e.altKey) return;
       const state = useProjectStore.getState();
 
       // Command Palette toggle (works everywhere in editor, including inputs)
@@ -29,6 +33,13 @@ export function useKeyboardShortcuts() {
         void state.flushPendingSave().then((ok) => {
           if (ok) state.addToast('Saved project locally', 'success');
         });
+        return;
+      }
+
+      // Export modal shortcut (Ctrl/Cmd+E)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        state.setExportModalOpen(!state.isExportModalOpen);
         return;
       }
 
@@ -53,6 +64,13 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Shift+E quick export outside text inputs
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        state.setExportModalOpen(!state.isExportModalOpen);
+        return;
+      }
+
       // Undo / Redo
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -66,6 +84,30 @@ export function useKeyboardShortcuts() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         useProjectStore.temporal.getState().redo();
+        return;
+      }
+
+      // Duplicate selected clips (Ctrl/Cmd+D)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        state.duplicateSelectedClips();
+        return;
+      }
+
+      // Copy / Paste editing properties (respect native text selection copy first)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'c') {
+        const selectedText = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';
+        if (!selectedText) {
+          e.preventDefault();
+          state.copyProperties('all-style');
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v') {
+        if (state.copiedProperties) {
+          e.preventDefault();
+          state.pasteProperties();
+        }
         return;
       }
 
@@ -118,23 +160,93 @@ export function useKeyboardShortcuts() {
         return false;
       };
 
+      const frameStepMs = 1000 / (state.project?.fps ?? 60);
+      const stepDeltaMs = e.shiftKey ? frameStepMs * 10 : frameStepMs;
+      const totalDurationMs = state.project ? getEditedDurationMs(state.project.clips) : 0;
+
       switch (e.key) {
         case ' ':
           e.preventDefault();
           state.togglePlay();
           break;
+        case 'k':
+        case 'K':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
+          e.preventDefault();
+          if (state.isPlaying) {
+            state.setIsPlaying(false);
+          } else {
+            state.setShuttleSpeed(1);
+            state.setIsPlaying(true);
+          }
+          break;
+        case 'j':
+        case 'J':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
+          e.preventDefault();
+          state.setShuttleSpeed(state.isPlaying && state.shuttleSpeed === -1 ? -2 : -1);
+          state.setIsPlaying(true);
+          break;
+        case 'l':
+        case 'L':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
+          e.preventDefault();
+          state.setShuttleSpeed(
+            state.isPlaying && state.shuttleSpeed === 1
+              ? 2
+              : state.isPlaying && state.shuttleSpeed === 2
+              ? 4
+              : 1
+          );
+          state.setIsPlaying(true);
+          break;
+        case 'Home':
+          e.preventDefault();
+          state.setIsPlaying(false);
+          state.setCurrentTimeMs(0);
+          break;
+        case 'End':
+          e.preventDefault();
+          state.setIsPlaying(false);
+          state.setCurrentTimeMs(totalDurationMs);
+          break;
+        case '[':
+          if (e.ctrlKey || e.metaKey || e.altKey || !state.project) break;
+          e.preventDefault();
+          {
+            const boundaries = getEditBoundariesMs(state.project);
+            const prev = [...boundaries].reverse().find((b) => b < state.currentTimeMs - 40);
+            state.setIsPlaying(false);
+            state.setCurrentTimeMs(prev ?? 0);
+          }
+          break;
+        case ']':
+          if (e.ctrlKey || e.metaKey || e.altKey || !state.project) break;
+          e.preventDefault();
+          {
+            const boundaries = getEditBoundariesMs(state.project);
+            const next = boundaries.find((b) => b > state.currentTimeMs + 40);
+            state.setIsPlaying(false);
+            state.setCurrentTimeMs(next ?? totalDurationMs);
+          }
+          break;
+        case '\\':
+          if (e.ctrlKey || e.metaKey || e.altKey) break;
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('framely:fit-timeline'));
+          break;
         case 'ArrowLeft':
           e.preventDefault();
           if (!tryNudgeCanvas(-nudgeDelta, 0)) {
             state.setIsPlaying(false);
-            state.setCurrentTimeMs(state.currentTimeMs - 33.33);
+            state.setCurrentTimeMs(state.currentTimeMs - stepDeltaMs);
           }
           break;
         case 'ArrowRight':
           e.preventDefault();
           if (!tryNudgeCanvas(nudgeDelta, 0)) {
             state.setIsPlaying(false);
-            state.setCurrentTimeMs(state.currentTimeMs + 33.33);
+            state.setCurrentTimeMs(state.currentTimeMs + stepDeltaMs);
           }
           break;
         case 'ArrowUp':
@@ -206,9 +318,9 @@ export function useKeyboardShortcuts() {
             e.preventDefault();
             state.updateLowerThird({ enabled: false });
             state.setSelectedCanvasItem(null);
-          } else if (state.selectedClipId && (state.project?.clips.length ?? 0) > 1) {
+          } else if ((state.selectedClipIds.length > 0 || state.selectedClipId) && (state.project?.clips.length ?? 0) > 1) {
             e.preventDefault();
-            state.deleteClip(state.selectedClipId);
+            state.deleteSelectedClips({ ripple: e.shiftKey });
           }
           break;
         case '?':

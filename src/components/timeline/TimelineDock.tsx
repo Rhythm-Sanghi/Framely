@@ -7,15 +7,26 @@ import {
   AudioLines,
   LocateFixed,
   Maximize2,
+  Volume2,
   VolumeX,
   Gauge,
   Flag,
   Snowflake,
   Search,
   MoreHorizontal,
+  Copy,
+  Magnet,
+  Lock,
+  Unlock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { DropdownMenu, IconButton, ToolbarButton, type MenuItem } from '../ui';
 import { loadMediaBlob } from '../../db/database';
+import {
+  computeEnvelopeGain,
+  resolveAudioTrackState,
+} from '../../engine/audio/audioProcessor';
 import {
   decodeAudioFromBlob,
   detectSilences,
@@ -32,7 +43,7 @@ import {
 } from '../../engine/analysis/thumbnailStrip';
 import { getClipTimelineBounds } from '../../engine/compositor/timelineMath';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
-import type { ClipTransition, PlaybackSpeed } from '../../types/project';
+import type { ClipTransition, PlaybackSpeed, TrackId } from '../../types/project';
 
 const SPEEDS: PlaybackSpeed[] = [0.5, 1, 1.25, 1.5, 2];
 
@@ -72,6 +83,7 @@ function TimelinePlayhead({ pxPerMs }: { pxPerMs: number }) {
 export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'overlays') => void }) {
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
+  const selectedClipIds = useProjectStore((s) => s.selectedClipIds);
   const selectedZoomId = useProjectStore((s) => s.selectedZoomId);
   const selectedLayoutId = useProjectStore((s) => s.selectedLayoutId);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
@@ -81,7 +93,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
   const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
-  const setSelectedClipId = useProjectStore((s) => s.setSelectedClipId);
+  const selectClipInStore = useProjectStore((s) => s.selectClip);
   const setSelectedZoomId = useProjectStore((s) => s.setSelectedZoomId);
   const setActiveInspectorTab = useProjectStore((s) => s.setActiveInspectorTab);
   const setSelectedLayoutId = useProjectStore((s) => s.setSelectedLayoutId);
@@ -95,10 +107,14 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
   const splitClipAt = useProjectStore((s) => s.splitClipAt);
   const insertFreezeFrameAt = useProjectStore((s) => s.insertFreezeFrameAt);
-  const deleteClip = useProjectStore((s) => s.deleteClip);
+  const deleteSelectedClips = useProjectStore((s) => s.deleteSelectedClips);
+  const duplicateSelectedClips = useProjectStore((s) => s.duplicateSelectedClips);
+  const moveSelectedClips = useProjectStore((s) => s.moveSelectedClips);
   const trimClip = useProjectStore((s) => s.trimClip);
   const setClipSpeed = useProjectStore((s) => s.setClipSpeed);
   const setClipTransition = useProjectStore((s) => s.setClipTransition);
+  const updateTrackSetting = useProjectStore((s) => s.updateTrackSetting);
+  const setSnappingEnabled = useProjectStore((s) => s.setSnappingEnabled);
   const deleteLayoutSegment = useProjectStore((s) => s.deleteLayoutSegment);
   const deleteAnnotation = useProjectStore((s) => s.deleteAnnotation);
   const removeSilenceRegions = useProjectStore((s) => s.removeSilenceRegions);
@@ -119,6 +135,8 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   const [motionPct, setMotionPct] = useState(0);
   const [isDetectingSilence, setIsDetectingSilence] = useState(false);
   const [activeSnapMs, setActiveSnapMs] = useState<number | null>(null);
+  const [dropInsertPx, setDropInsertPx] = useState<number | null>(null);
+  const [rippleMode, setRippleMode] = useState(true);
   const [filmstrips, setFilmstrips] = useState<Record<string, FilmstripFrame[]>>({});
   const [filmstripStatus, setFilmstripStatus] = useState<Record<string, FilmstripStatus>>({});
   const [tracksViewportW, setTracksViewportW] = useState(0);
@@ -306,6 +324,21 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     return () => el.removeEventListener('wheel', onWheel);
   }, [timelineZoom, setTimelineZoom]);
 
+  useEffect(() => {
+    const onFit = () => {
+      const proj = useProjectStore.getState().project;
+      const el = tracksScrollRef.current;
+      if (!proj || !el) return;
+      const total = Math.max(500, getEditedDurationMs(proj.clips));
+      const vw = el.clientWidth || 800;
+      const fitZoom = Math.max(20, Math.min(360, Math.round((vw - 44) / Math.max(1, total / 1000))));
+      setTimelineZoom(fitZoom);
+      el.scrollLeft = 0;
+    };
+    window.addEventListener('framely:fit-timeline', onFit);
+    return () => window.removeEventListener('framely:fit-timeline', onFit);
+  }, [setTimelineZoom]);
+
   // Paint peak-normalized waveform onto canvas (preserving genuinely silent regions)
   useEffect(() => {
     const canvas = waveformCanvasRef.current;
@@ -346,19 +379,39 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
     const slotW = widthPx / waveformPeaks.length;
     const barW = Math.max(1.5, Math.min(3, slotW * 0.72));
-    ctx.fillStyle = project.audioConfig.muted
-      ? 'rgba(113, 113, 122, 0.45)'
-      : 'rgba(143, 162, 242, 0.85)';
+    const { speechAudible } = resolveAudioTrackState(project);
+    const masterGain = Math.max(0, Math.min(2, project.audioConfig.volume));
 
     for (let i = 0; i < waveformPeaks.length; i++) {
       const raw = waveformPeaks[i];
       if (raw <= 0.0035) continue; // Preserve genuine silence
-      const normalized = Math.pow(Math.min(1, raw / maxPeak), 0.72);
-      const barH = Math.max(2, normalized * (heightPx - 10));
+      const sampleMs = (i / waveformPeaks.length) * totalMs;
+      const envGain = computeEnvelopeGain(sampleMs, totalMs, project.audioConfig, 1);
+      const effectiveLevel = raw * masterGain * envGain;
+      const isClipPeak = speechAudible && effectiveLevel >= 0.99;
+      ctx.fillStyle = !speechAudible
+        ? 'rgba(113, 113, 122, 0.40)'
+        : isClipPeak
+        ? 'rgba(239, 68, 68, 0.92)'
+        : 'rgba(143, 162, 242, 0.85)';
+      const normalized = Math.pow(
+        Math.min(1.15, (raw / maxPeak) * (speechAudible ? Math.max(0.15, masterGain * envGain) : 0.75)),
+        0.72
+      );
+      const barH = Math.max(2, Math.min(heightPx - 6, normalized * (heightPx - 10)));
       const x = (i / waveformPeaks.length) * widthPx;
       ctx.fillRect(x, midY - barH / 2, barW, barH);
     }
-  }, [waveformPeaks, timelineZoom, project?.clips, project?.audioConfig.muted]);
+  }, [
+    waveformPeaks,
+    timelineZoom,
+    project?.clips,
+    project?.audioConfig.muted,
+    project?.audioConfig.volume,
+    project?.audioConfig.fadeInMs,
+    project?.audioConfig.fadeOutMs,
+    project?.trackSettings?.audio?.muted,
+  ]);
 
   if (!project) return null;
 
@@ -401,23 +454,25 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     return `${min}:${sec.toString().padStart(2, '0')}.${tenths}`;
   };
 
-  /** Snap a candidate timestamp to playhead, clip cuts, or chapters unless Alt is held. */
+  /** Snap a candidate timestamp to playhead, clip cuts, chapters, zooms, layouts, or overlays unless snapping disabled or Alt held. */
+  const snappingEnabled = project.snappingEnabled ?? true;
   const snapCandidateMs = (
     candidateMs: number,
     altPressed: boolean,
     includePlayhead = true
   ): { snappedMs: number; guideMs: number | null } => {
-    if (altPressed) return { snappedMs: candidateMs, guideMs: null };
-    const thresholdMs = Math.max(60, 10 / pxPerMs);
+    if (!snappingEnabled || altPressed) return { snappedMs: candidateMs, guideMs: null };
+    const thresholdMs = Math.max(55, 10 / pxPerMs);
     const targets: number[] = [0, totalDurationMs];
     if (includePlayhead) targets.push(useProjectStore.getState().currentTimeMs);
     for (let i = 0; i < project.clips.length; i++) {
       const b = getClipTimelineBounds(project.clips, i);
       targets.push(b.startMs, b.endMs);
     }
-    for (const ch of chapters) {
-      targets.push(ch.timeMs);
-    }
+    for (const ch of chapters) targets.push(ch.timeMs);
+    for (const z of project.zoomSegments) targets.push(z.startTimeMs, z.endTimeMs);
+    for (const l of project.layoutSegments ?? []) targets.push(l.startTimeMs, l.endTimeMs);
+    for (const a of project.annotations ?? []) targets.push(a.startTimeMs, a.endTimeMs);
 
     let bestTarget: number | null = null;
     let bestDist = thresholdMs;
@@ -627,9 +682,83 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     select();
   };
 
-  const selectClip = (id: string) => {
-    setSelectedClipId(id);
+  const selectClip = (id: string, mode: 'replace' | 'toggle' | 'range' = 'replace') => {
+    selectClipInStore(id, mode);
     setSelectedZoomId(null);
+    setSelectedLayoutId(null);
+    setSelectedAnnotationId(null);
+  };
+
+  const startClipReorderDrag = (e: React.PointerEvent, clipId: string) => {
+    if (e.button !== 0 || project.clips.length <= 1 || project.trackSettings?.video?.locked) return;
+    const startX = e.clientX;
+    let dragging = false;
+    let finalTargetIdx: number | null = null;
+
+    const computeDropTarget = (clientX: number) => {
+      const trackEl = tracksScrollRef.current;
+      if (!trackEl) return null;
+      const rect = trackEl.getBoundingClientRect();
+      const pointerContentX = clientX - rect.left + trackEl.scrollLeft;
+      let cursorMs = 0;
+      const clipCenters: { midPx: number; startPx: number; endPx: number; idx: number }[] = [];
+      for (let i = 0; i < project.clips.length; i++) {
+        const dur = getClipTimelineBounds(project.clips, i);
+        const startPx = dur.startMs * pxPerMs;
+        const endPx = dur.endMs * pxPerMs;
+        clipCenters.push({ midPx: (startPx + endPx) / 2, startPx, endPx, idx: i });
+        cursorMs = dur.endMs;
+      }
+      void cursorMs;
+      let insertSlot = project.clips.length;
+      let guidePx = clipCenters[clipCenters.length - 1]?.endPx ?? 0;
+      for (const c of clipCenters) {
+        if (pointerContentX < c.midPx) {
+          insertSlot = c.idx;
+          guidePx = c.startPx;
+          break;
+        }
+      }
+      return { insertSlot, guidePx };
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 8) return;
+        dragging = true;
+        if (!selectedClipIds.includes(clipId)) {
+          selectClip(clipId, 'replace');
+        }
+      }
+      const res = computeDropTarget(ev.clientX);
+      if (res) {
+        finalTargetIdx = res.insertSlot;
+        setDropInsertPx(res.guidePx);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      setDropInsertPx(null);
+      if (dragging && finalTargetIdx !== null) {
+        // Adjust target index relative to remaining unmoved clips
+        const movingSet = new Set(
+          useProjectStore.getState().selectedClipIds.length > 0
+            ? useProjectStore.getState().selectedClipIds
+            : [clipId]
+        );
+        const skippedBefore = project.clips
+          .slice(0, finalTargetIdx)
+          .filter((c) => movingSet.has(c.id)).length;
+        moveSelectedClips(finalTargetIdx - skippedBefore);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
   };
 
   const startAnnotationDrag = (e: React.PointerEvent, annId: string, mode: 'move' | 'left' | 'right') => {
@@ -677,7 +806,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
       } else {
         latestBounds = { startMs: origStart, endMs: Math.round(origEnd + deltaSourceMs) };
       }
-      trimClip(clipId, latestBounds.startMs, latestBounds.endMs);
+      trimClip(clipId, latestBounds.startMs, latestBounds.endMs, { ripple: rippleMode });
     };
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
@@ -685,12 +814,12 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
       window.removeEventListener('pointercancel', cleanup);
       if (temporalPaused) {
         if (latestBounds) {
-          trimClip(clipId, origStart, origEnd);
+          trimClip(clipId, origStart, origEnd, { ripple: rippleMode });
         }
         useProjectStore.temporal.getState().resume();
         temporalPaused = false;
         if (latestBounds) {
-          trimClip(clipId, latestBounds.startMs, latestBounds.endMs);
+          trimClip(clipId, latestBounds.startMs, latestBounds.endMs, { ripple: rippleMode });
         }
       }
       if (activeDragCleanupRef.current === cleanup) activeDragCleanupRef.current = null;
@@ -732,10 +861,20 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     if (selectedZoomId) deleteZoomSegment(selectedZoomId);
     else if (selectedLayoutId) deleteLayoutSegment(selectedLayoutId);
     else if (selectedAnnotationId) deleteAnnotation(selectedAnnotationId);
-    else if (selectedClipId && project.clips.length > 1) deleteClip(selectedClipId);
+    else if ((selectedClipIds.length > 0 || selectedClipId) && project.clips.length > 1) {
+      deleteSelectedClips({ ripple: rippleMode });
+    }
   };
-  const canDeleteSelection = Boolean(selectedZoomId || selectedLayoutId || selectedAnnotationId ||
-    (selectedClipId && project.clips.length > 1));
+  const removableClipCount =
+    selectedClipIds.length > 0 ? Math.min(selectedClipIds.length, project.clips.length - 1) : 1;
+  const canDeleteSelection = Boolean(
+    selectedZoomId ||
+      selectedLayoutId ||
+      selectedAnnotationId ||
+      ((selectedClipIds.length > 0 || selectedClipId) &&
+        project.clips.length > removableClipCount &&
+        !project.trackSettings?.video?.locked)
+  );
 
   const removeDetectedSilences = () => {
     removeSilenceRegions(detectedSilences);
@@ -779,6 +918,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     moreItems.push({ id: 'playhead', label: 'Scroll to playhead', onSelect: handleScrollToPlayhead });
   }
   moreItems.push(
+    { id: 'duplicate-clip', label: 'Duplicate selected clip(s)', shortcut: 'Ctrl+D', disabled: !selectedClip || Boolean(project.trackSettings?.video?.locked), onSelect: duplicateSelectedClips },
+    { id: 'toggle-snap', label: snappingEnabled ? 'Disable magnetic snapping' : 'Enable magnetic snapping', onSelect: () => setSnappingEnabled(!snappingEnabled) },
+    { id: 'toggle-ripple', label: rippleMode ? 'Ripple mode: ON' : 'Ripple mode: OFF', onSelect: () => setRippleMode((r) => !r) },
     { id: 'zoom-in', label: 'Zoom in on timeline', disabled: timelineZoom >= 360, onSelect: () => setTimelineZoom(timelineZoom * 1.25) },
     { id: 'zoom-out', label: 'Zoom out on timeline', disabled: timelineZoom <= 20, onSelect: () => setTimelineZoom(timelineZoom / 1.25) },
     { id: 'delete', label: 'Delete selected item', shortcut: 'Del', danger: true, disabled: !canDeleteSelection, onSelect: deleteSelectedItem }
@@ -794,7 +936,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     }
     const transitions: { value: ClipTransition; label: string }[] = [
       { value: 'cut', label: 'Cut' },
-      { value: 'crossfade', label: 'Crossfade' },
+      { value: 'crossfade', label: 'Cross Dissolve' },
+      { value: 'fade-black', label: 'Fade to Black' },
+      { value: 'fade-from-black', label: 'Fade from Black' },
       { value: 'zoom-blur', label: 'Zoom Blur' },
     ];
     for (const { value, label } of transitions) {
@@ -857,18 +1001,40 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
           </div>
 
           {showDeleteBtn && (
-            <div role="group" aria-label="Selected timeline item" className="flex items-center gap-1.5 border-l border-[var(--divider-subtle)] pl-1.5 sm:pl-2 shrink-0">
+            <div role="group" aria-label="Selected timeline item" className="flex items-center gap-1 border-l border-[var(--divider-subtle)] pl-1.5 sm:pl-2 shrink-0">
               <IconButton
                 variant="subtle"
                 size="sm"
+                data-testid="duplicate-clip-btn"
+                onClick={duplicateSelectedClips}
+                disabled={!selectedClip || Boolean(project.trackSettings?.video?.locked)}
+                aria-label="Duplicate selected clips"
+                title="Duplicate selected clip(s) (Ctrl/Cmd+D)"
+                className="max-sm:!size-9"
+              >
+                <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+              <IconButton
+                variant="subtle"
+                size="sm"
+                data-testid="delete-selected-btn"
                 onClick={deleteSelectedItem}
                 disabled={!canDeleteSelection}
                 aria-label="Delete selected timeline item"
                 className="text-[var(--status-error-text)] max-sm:!size-9"
-                title={canDeleteSelection ? 'Delete selected item (Backspace)' : 'Select a zoom, layout, overlay, or extra clip to delete'}
+                title={canDeleteSelection ? (rippleMode ? 'Ripple Delete selected item (Shift+Del or Backspace)' : 'Delete selected item without shifting overlays') : 'Select a zoom, layout, overlay, or extra clip to delete'}
               >
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
+
+              {selectedClipIds.length > 1 && !selectedZoomId && !selectedLayoutId && !selectedAnnotationId && (
+                <span
+                  data-testid="multi-clip-badge"
+                  className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-selected)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-accent)] whitespace-nowrap"
+                >
+                  {selectedClipIds.length} clips
+                </span>
+              )}
 
               {showClipControlsInline && selectedClip && (
                 <div className="flex items-center gap-1.5">
@@ -898,9 +1064,25 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     title="Clip entrance transition"
                   >
                     <option value="cut">Cut</option>
-                    <option value="crossfade">Crossfade</option>
+                    <option value="crossfade">Cross Dissolve</option>
+                    <option value="fade-black">Fade to Black</option>
+                    <option value="fade-from-black">Fade from Black</option>
                     <option value="zoom-blur">Zoom Blur</option>
                   </select>
+                  <button
+                    type="button"
+                    data-testid="timeline-ripple-toggle"
+                    aria-pressed={rippleMode}
+                    onClick={() => setRippleMode((r) => !r)}
+                    title={rippleMode ? 'Ripple mode ON — deletes & trims shift downstream overlays in sync' : 'Ripple mode OFF — leave downstream overlays in place'}
+                    className={`h-7 px-2 rounded-[var(--radius-xs)] border text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                      rippleMode
+                        ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)]/60 text-[var(--text-accent)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    Ripple
+                  </button>
                 </div>
               )}
             </div>
@@ -955,6 +1137,14 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
           )}
 
           <div className="flex items-center gap-1 sm:gap-1.5 pl-1.5 border-l border-[var(--divider-subtle)]">
+            <ToolbarButton
+              data-testid="timeline-snap-toggle"
+              active={snappingEnabled}
+              onClick={() => setSnappingEnabled(!snappingEnabled)}
+              aria-label="Toggle magnetic snapping"
+              title={snappingEnabled ? 'Magnetic snapping ON (hold Alt while dragging to override)' : 'Magnetic snapping OFF'}
+              icon={<Magnet className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            />
             {showLocateBtn && (
               <ToolbarButton
                 data-testid="timeline-scroll-playhead-btn"
@@ -1019,7 +1209,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
         {/* Track Labels */}
         <div
           data-testid="timeline-track-labels"
-          className="w-[88px] sm:w-[112px] shrink-0 border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex flex-col self-start min-h-full pb-3 text-xs font-medium text-[var(--text-secondary)] select-none"
+          className="w-[108px] sm:w-[144px] shrink-0 border-r border-[var(--divider-subtle)] bg-[var(--bg-chrome)] flex flex-col self-start min-h-full pb-3 text-[11px] sm:text-xs font-medium text-[var(--text-secondary)] select-none"
         >
           <div className="h-6 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center text-[11px] text-[var(--text-muted)]">
             Time
@@ -1027,62 +1217,198 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
           <div className="h-5 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center text-[11px] text-[var(--text-muted)]">
             Markers
           </div>
-          <div className="h-11 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center gap-1.5 sm:gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-secondary)] shrink-0" />
-            <span className="truncate">Video</span>
-          </div>
-          <div className="h-8 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
+          {(['video'] as TrackId[]).map((tid) => {
+            const ts = project.trackSettings?.[tid];
+            return (
+              <div
+                key={tid}
+                className="h-11 shrink-0 border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-secondary)] shrink-0" />
+                  <span className="truncate">Video</span>
+                </span>
+                <span className="inline-flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="track-lock-video"
+                    aria-label={ts?.locked ? 'Unlock Video track' : 'Lock Video track'}
+                    aria-pressed={Boolean(ts?.locked)}
+                    title={ts?.locked ? 'Unlock Video track' : 'Lock Video track'}
+                    onClick={() => updateTrackSetting('video', { locked: !ts?.locked })}
+                    className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${ts?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                  >
+                    {ts?.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="track-hide-video"
+                    aria-label={ts?.hidden ? 'Show Video track' : 'Hide Video track'}
+                    aria-pressed={Boolean(ts?.hidden)}
+                    title={ts?.hidden ? 'Show screen layer in preview & export' : 'Hide screen layer in preview & export'}
+                    onClick={() => updateTrackSetting('video', { hidden: !ts?.hidden })}
+                    className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${ts?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+                  >
+                    {ts?.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+          <div className="h-8 shrink-0 border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-0.5">
+            <span className="inline-flex items-center gap-1 min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-accent)] shrink-0" />
               <span className="truncate">Audio</span>
             </span>
-            {project.audioConfig.muted && <VolumeX className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />}
+            <span className="inline-flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                data-testid="track-lock-audio"
+                aria-label={project.trackSettings?.audio?.locked ? 'Unlock Audio track' : 'Lock Audio track'}
+                aria-pressed={Boolean(project.trackSettings?.audio?.locked)}
+                title={project.trackSettings?.audio?.locked ? 'Unlock Audio track' : 'Lock Audio track'}
+                onClick={() => updateTrackSetting('audio', { locked: !project.trackSettings?.audio?.locked })}
+                className={`p-0.5 sm:p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.audio?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.audio?.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              </button>
+              <button
+                type="button"
+                data-testid="track-mute-audio"
+                aria-label={project.trackSettings?.audio?.muted ? 'Unmute Audio track' : 'Mute Audio track'}
+                aria-pressed={Boolean(project.trackSettings?.audio?.muted)}
+                title="Mute Audio track (clip audio & voiceovers in preview & export)"
+                onClick={() => updateTrackSetting('audio', { muted: !project.trackSettings?.audio?.muted })}
+                className={`p-0.5 sm:p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.audio?.muted || project.audioConfig.muted ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.audio?.muted || project.audioConfig.muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+              </button>
+              <button
+                type="button"
+                data-testid="track-solo-audio"
+                aria-label={project.trackSettings?.audio?.solo ? 'Unsolo Audio track' : 'Solo Audio track'}
+                aria-pressed={Boolean(project.trackSettings?.audio?.solo)}
+                title="Solo speech/audio track (silences background music & click SFX)"
+                onClick={() => updateTrackSetting('audio', { solo: !project.trackSettings?.audio?.solo })}
+                className={`w-4 h-4 rounded-[3px] text-[9px] font-bold cursor-pointer transition-colors flex items-center justify-center ${project.trackSettings?.audio?.solo ? 'bg-[var(--status-warning)] text-[#09090B]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'}`}
+              >
+                S
+              </button>
+            </span>
           </div>
-          <div className="h-7 shrink-0 border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center gap-1.5 sm:gap-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--action-primary)] shrink-0" />
-            <span className="truncate">Zoom</span>
+          <div className="h-7 shrink-0 border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1">
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--action-primary)] shrink-0" />
+              <span className="truncate">Zoom</span>
+            </span>
+            <span className="inline-flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                data-testid="track-lock-zoom"
+                aria-label={project.trackSettings?.zoom?.locked ? 'Unlock Zoom track' : 'Lock Zoom track'}
+                aria-pressed={Boolean(project.trackSettings?.zoom?.locked)}
+                onClick={() => updateTrackSetting('zoom', { locked: !project.trackSettings?.zoom?.locked })}
+                className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.zoom?.locked ? 'text-[var(--status-warning-text)] bg-[var(--status-warning)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.zoom?.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+              </button>
+              <button
+                type="button"
+                data-testid="track-hide-zoom"
+                aria-label={project.trackSettings?.zoom?.hidden ? 'Show Zoom track' : 'Bypass Zoom track'}
+                aria-pressed={Boolean(project.trackSettings?.zoom?.hidden)}
+                onClick={() => updateTrackSetting('zoom', { hidden: !project.trackSettings?.zoom?.hidden })}
+                className={`p-1 rounded-[var(--radius-xs)] cursor-pointer transition-colors ${project.trackSettings?.zoom?.hidden ? 'text-[var(--status-danger-text)] bg-[var(--status-danger)]/15' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.zoom?.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+              </button>
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              !hasLayouts && setExpandedEmptyTracks((prev) => ({ ...prev, layout: !prev.layout }))
-            }
+          <div
             className={`${
               layoutExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-            } border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1 text-left transition-all ${
-              !hasLayouts ? 'cursor-pointer hover:bg-[var(--bg-elevated)]/60 text-[var(--text-muted)]' : ''
-            }`}
-            title={hasLayouts ? 'Scene Layout keyframes' : 'Click to expand/collapse empty Layout track'}
+            } border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 text-left transition-all`}
           >
-            <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() =>
+                !hasLayouts && setExpandedEmptyTracks((prev) => ({ ...prev, layout: !prev.layout }))
+              }
+              className={`inline-flex items-center gap-1.5 min-w-0 flex-1 ${!hasLayouts ? 'cursor-pointer text-[var(--text-muted)]' : ''}`}
+              title={hasLayouts ? 'Scene Layout keyframes' : 'Click to expand/collapse empty Layout track'}
+            >
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-success)] shrink-0" />
               <span className={`truncate ${layoutExpanded ? '' : 'text-[11px]'}`}>Layout</span>
+              {!hasLayouts && (
+                <span className="text-[10px] text-[var(--text-muted)] shrink-0">{layoutExpanded ? '−' : '+'}</span>
+              )}
+            </button>
+            <span className="inline-flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                data-testid="track-lock-layout"
+                aria-label={project.trackSettings?.layout?.locked ? 'Unlock Layout track' : 'Lock Layout track'}
+                aria-pressed={Boolean(project.trackSettings?.layout?.locked)}
+                onClick={() => updateTrackSetting('layout', { locked: !project.trackSettings?.layout?.locked })}
+                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.layout?.locked ? 'text-[var(--status-warning-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.layout?.locked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+              </button>
+              <button
+                type="button"
+                data-testid="track-hide-layout"
+                aria-label={project.trackSettings?.layout?.hidden ? 'Show Layout track' : 'Bypass Layout track'}
+                aria-pressed={Boolean(project.trackSettings?.layout?.hidden)}
+                onClick={() => updateTrackSetting('layout', { hidden: !project.trackSettings?.layout?.hidden })}
+                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.layout?.hidden ? 'text-[var(--status-danger-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.layout?.hidden ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
+              </button>
             </span>
-            {!hasLayouts && (
-              <span className="text-[10px] text-[var(--text-muted)] shrink-0">{layoutExpanded ? '−' : '+'}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              !hasOverlays && setExpandedEmptyTracks((prev) => ({ ...prev, overlays: !prev.overlays }))
-            }
+          </div>
+          <div
             data-testid="timeline-overlays-label"
             className={`${
               overlaysExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-            } border-b border-[var(--divider-subtle)] px-2 sm:px-3 flex items-center justify-between gap-1 text-left transition-all ${
-              !hasOverlays ? 'cursor-pointer hover:bg-[var(--bg-elevated)]/60 text-[var(--text-muted)]' : ''
-            }`}
-            title={hasOverlays ? 'Overlays, Callouts & Privacy Masks' : 'Click to expand/collapse empty Overlays track'}
+            } border-b border-[var(--divider-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 text-left transition-all`}
           >
-            <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() =>
+                !hasOverlays && setExpandedEmptyTracks((prev) => ({ ...prev, overlays: !prev.overlays }))
+              }
+              className={`inline-flex items-center gap-1.5 min-w-0 flex-1 ${!hasOverlays ? 'cursor-pointer text-[var(--text-muted)]' : ''}`}
+              title={hasOverlays ? 'Overlays, Callouts & Privacy Masks' : 'Click to expand/collapse empty Overlays track'}
+            >
               <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)] shrink-0" />
               <span className={`truncate ${overlaysExpanded ? '' : 'text-[11px]'}`}>Overlays</span>
+              {!hasOverlays && (
+                <span className="text-[10px] text-[var(--text-muted)] shrink-0">{overlaysExpanded ? '−' : '+'}</span>
+              )}
+            </button>
+            <span className="inline-flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                data-testid="track-lock-overlays"
+                aria-label={project.trackSettings?.overlays?.locked ? 'Unlock Overlays track' : 'Lock Overlays track'}
+                aria-pressed={Boolean(project.trackSettings?.overlays?.locked)}
+                onClick={() => updateTrackSetting('overlays', { locked: !project.trackSettings?.overlays?.locked })}
+                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.overlays?.locked ? 'text-[var(--status-warning-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.overlays?.locked ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
+              </button>
+              <button
+                type="button"
+                data-testid="track-hide-overlays"
+                aria-label={project.trackSettings?.overlays?.hidden ? 'Show Overlays track' : 'Hide Overlays track'}
+                aria-pressed={Boolean(project.trackSettings?.overlays?.hidden)}
+                onClick={() => updateTrackSetting('overlays', { hidden: !project.trackSettings?.overlays?.hidden })}
+                className={`p-0.5 rounded-[var(--radius-xs)] cursor-pointer ${project.trackSettings?.overlays?.hidden ? 'text-[var(--status-danger-text)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'}`}
+              >
+                {project.trackSettings?.overlays?.hidden ? <EyeOff className="w-2.5 h-2.5" /> : <Eye className="w-2.5 h-2.5" />}
+              </button>
             </span>
-            {!hasOverlays && (
-              <span className="text-[10px] text-[var(--text-muted)] shrink-0">{overlaysExpanded ? '−' : '+'}</span>
-            )}
-          </button>
+          </div>
         </div>
 
         {/* Tracks Area */}
@@ -1176,13 +1502,25 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             {/* Track 1: Video Clips */}
             <div
               onPointerDown={handleScrubPointer}
-              className="h-11 shrink-0 border-b border-[var(--divider-subtle)] relative flex items-center py-1.5"
+              className={`h-11 shrink-0 border-b border-[var(--divider-subtle)] relative flex items-center py-1.5 transition-opacity ${
+                project.trackSettings?.video?.hidden ? 'opacity-45' : ''
+              }`}
             >
+              {dropInsertPx !== null && (
+                <div
+                  style={{ left: `${dropInsertPx}px` }}
+                  className="absolute top-0.5 bottom-0.5 w-0.5 bg-[var(--brand-periwinkle)] z-30 pointer-events-none shadow-[0_0_8px_rgba(89,111,201,0.8)]"
+                />
+              )}
               {project.clips.map((clip, idx) => {
                 const bounds = getClipTimelineBounds(project.clips, idx);
                 const leftPx = bounds.startMs * pxPerMs;
                 const widthPx = Math.max(18, (bounds.endMs - bounds.startMs) * pxPerMs);
-                const isSelected = clip.id === selectedClipId && !selectedZoomId && !selectedLayoutId && !selectedAnnotationId;
+                const inMultiSel =
+                  selectedClipIds.length > 0
+                    ? selectedClipIds.includes(clip.id)
+                    : clip.id === selectedClipId;
+                const isSelected = inMultiSel && !selectedZoomId && !selectedLayoutId && !selectedAnnotationId;
 
                 const blobId = clip.sourceBlobId ?? project.media.screenBlobId;
                 const status = filmstripStatus[blobId] ?? 'loading';
@@ -1223,10 +1561,18 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     aria-label={clip.isFreeze ? `Freeze clip ${idx + 1}` : `Clip ${idx + 1}`}
                     aria-pressed={isSelected}
                     data-range-selected={isSelected}
-                    onKeyDown={(event) => activateRange(event, () => selectClip(clip.id))}
+                    onKeyDown={(event) => activateRange(event, () => selectClip(clip.id, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace'))}
                     onPointerDown={(event) => {
                       event.stopPropagation();
-                      selectClip(clip.id);
+                      const mode = event.shiftKey
+                        ? 'range'
+                        : event.ctrlKey || event.metaKey
+                        ? 'toggle'
+                        : 'replace';
+                      selectClip(clip.id, mode);
+                      if (mode === 'replace') {
+                        startClipReorderDrag(event, clip.id);
+                      }
                     }}
                     style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
                     className={`group absolute top-1.5 bottom-1.5 rounded-[var(--radius-sm)] border overflow-hidden flex items-center justify-between px-2.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] ${
@@ -1317,7 +1663,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             {/* Track 3: Zoom Keyframes */}
             <div
               onPointerDown={handleScrubPointer}
-              className="h-7 shrink-0 border-b border-[var(--divider-subtle)] relative flex items-center"
+              className={`h-7 shrink-0 border-b border-[var(--divider-subtle)] relative flex items-center transition-opacity ${
+                project.trackSettings?.zoom?.hidden ? 'opacity-45' : ''
+              }`}
             >
               {project.zoomSegments.map((zoom) => {
                 const leftPx = zoom.startTimeMs * pxPerMs;
@@ -1369,7 +1717,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
               onPointerDown={handleScrubPointer}
               className={`${
                 layoutExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all`}
+              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all ${
+                project.trackSettings?.layout?.hidden ? 'opacity-45' : ''
+              }`}
             >
               {!hasLayouts && (
                 <button
@@ -1439,7 +1789,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
               data-testid="timeline-overlays-track"
               className={`${
                 overlaysExpanded ? 'h-7 shrink-0' : 'h-6 shrink-0'
-              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all`}
+              } border-b border-[var(--divider-subtle)] relative flex items-center transition-all ${
+                project.trackSettings?.overlays?.hidden ? 'opacity-45' : ''
+              }`}
             >
               {!hasOverlays && (
                 <button
@@ -1515,6 +1867,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
             {/* Magnetic Snap Guide */}
             {activeSnapMs !== null && (
               <div
+                data-testid="timeline-snap-guide"
                 style={{ left: `${activeSnapMs * pxPerMs}px` }}
                 className="absolute top-0 bottom-0 w-px bg-[var(--snap-guide-color)] pointer-events-none z-20"
               />
