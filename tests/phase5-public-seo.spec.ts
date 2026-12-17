@@ -15,6 +15,17 @@ const PUBLIC_VIEWPORTS = [
 ];
 
 const STATIC_PUBLIC_ROUTES = [
+  { path: '/screen-recorder/', canonical: 'https://framely.works/screen-recorder/', expectedHeading: /Free Browser Screen Recorder/i },
+  { path: '/video-editor/', canonical: 'https://framely.works/video-editor/', expectedHeading: /Multi-Track Browser Video Editor/i },
+  { path: '/webcam-recorder/', canonical: 'https://framely.works/webcam-recorder/', expectedHeading: /Webcam & Voice Recording/i },
+  { path: '/auto-captions/', canonical: 'https://framely.works/auto-captions/', expectedHeading: /Private On-Device Speech Captions/i },
+  { path: '/audio-cleanup/', canonical: 'https://framely.works/audio-cleanup/', expectedHeading: /Clean Spoken Audio/i },
+  { path: '/auto-zoom/', canonical: 'https://framely.works/auto-zoom/', expectedHeading: /Smooth Spring Zooms/i },
+  { path: '/for-developers/', canonical: 'https://framely.works/for-developers/', expectedHeading: /Screen Recording for Developers/i },
+  { path: '/for-educators/', canonical: 'https://framely.works/for-educators/', expectedHeading: /Screen & Lesson Recording for Educators/i },
+  { path: '/for-creators/', canonical: 'https://framely.works/for-creators/', expectedHeading: /Multi-Format Creator Studio/i },
+  { path: '/loom-alternative/', canonical: 'https://framely.works/loom-alternative/', expectedHeading: /Framely as a Free, Local-First Loom Alternative/i },
+  { path: '/screen-studio-alternative/', canonical: 'https://framely.works/screen-studio-alternative/', expectedHeading: /Framely vs\. Screen Studio/i },
   { path: '/docs/', canonical: 'https://framely.works/docs/', expectedHeading: /Framely User Documentation/i },
   { path: '/tools/', canonical: 'https://framely.works/tools/', expectedHeading: /Framely Tools/i },
   { path: '/compatibility/', canonical: 'https://framely.works/compatibility/', expectedHeading: /Browser Compatibility/i },
@@ -68,6 +79,17 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
     const locs = Array.from(sitemapXml.matchAll(/<loc>(.*?)<\/loc>/g)).map((m) => m[1]);
     expect(locs).toEqual([
       'https://framely.works/',
+      'https://framely.works/screen-recorder/',
+      'https://framely.works/video-editor/',
+      'https://framely.works/webcam-recorder/',
+      'https://framely.works/auto-captions/',
+      'https://framely.works/audio-cleanup/',
+      'https://framely.works/auto-zoom/',
+      'https://framely.works/for-developers/',
+      'https://framely.works/for-educators/',
+      'https://framely.works/for-creators/',
+      'https://framely.works/loom-alternative/',
+      'https://framely.works/screen-studio-alternative/',
       'https://framely.works/docs/',
       'https://framely.works/tools/',
       'https://framely.works/compatibility/',
