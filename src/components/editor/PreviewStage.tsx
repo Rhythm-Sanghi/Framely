@@ -53,7 +53,7 @@ function TransportCurrentTime({ fps }: { fps: number }) {
       <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>
       <span
         data-testid="transport-frame-badge"
-        className="hidden sm:inline ml-1 text-[10px] text-[var(--text-muted)]"
+        className="hidden xl:inline ml-1 text-[10px] text-[var(--text-muted)]"
         title={`Output frame index (${fps} fps output stepping)`}
       >
         f{frameIdx.toString().padStart(2, '0')}
@@ -66,10 +66,16 @@ export function PreviewStage({
   onScreenVideoReady,
   portraitFocused,
   onTogglePortraitFocus,
+  mobilePaneMode,
+  onCycleMobilePane,
+  compactTransport,
 }: {
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
   portraitFocused: boolean;
   onTogglePortraitFocus?: () => void;
+  mobilePaneMode?: 'split' | 'preview' | 'timeline';
+  onCycleMobilePane?: () => void;
+  compactTransport?: boolean;
 }) {
   const project = useProjectStore((s) => s.project);
   const isPlaying = useProjectStore((s) => s.isPlaying);
@@ -1158,12 +1164,12 @@ export function PreviewStage({
       </StageViewport>
 
       {/* Integrated Studio Transport Bar */}
-      <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-3">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3 flex items-center justify-between gap-1 sm:gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
           <div className="font-mono whitespace-nowrap text-xs text-[var(--text-primary)] tabular-nums">
             <TransportCurrentTime fps={projectFps} />
-            <span className="text-[var(--text-muted)] mx-1">/</span>
-            <span data-testid="transport-total-time" className="text-[var(--text-secondary)]">
+            <span className={`${compactTransport ? 'hidden' : 'hidden min-[360px]:inline'} text-[var(--text-muted)] mx-1`}>/</span>
+            <span data-testid="transport-total-time" className={`${compactTransport ? 'hidden' : 'hidden min-[360px]:inline'} text-[var(--text-secondary)]`}>
               {formatTimecode(totalDurationMs)}
             </span>
           </div>
@@ -1177,11 +1183,11 @@ export function PreviewStage({
           )}
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <IconButton
             variant="ghost"
             size="sm"
-            className="max-[359px]:hidden"
+            className={compactTransport ? 'hidden' : 'max-[420px]:hidden md:max-lg:hidden'}
             onClick={() => setCurrentTimeMs(0)}
             aria-label="Jump to start"
             title="Jump to start (Home)"
@@ -1192,7 +1198,7 @@ export function PreviewStage({
           <IconButton
             variant="ghost"
             size="sm"
-            className="hidden sm:inline-flex"
+            className={compactTransport ? 'hidden' : 'hidden sm:inline-flex'}
             onClick={() => jumpBoundary(-1)}
             aria-label="Previous edit boundary"
             title="Previous edit point ([)"
@@ -1205,7 +1211,7 @@ export function PreviewStage({
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             title="Play / Pause (Space or K)"
-            className="w-11 h-11 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="w-10 h-10 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             {isPlaying ? <Pause className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} /> : <Play className="w-4 h-4 sm:w-3.5 sm:h-3.5 ml-0.5" strokeWidth={1.75} />}
           </button>
@@ -1213,7 +1219,7 @@ export function PreviewStage({
           <IconButton
             variant="ghost"
             size="sm"
-            className="hidden sm:inline-flex"
+            className={compactTransport ? 'hidden' : 'hidden sm:inline-flex'}
             onClick={() => jumpBoundary(1)}
             aria-label="Next edit boundary"
             title="Next edit point (])"
@@ -1224,7 +1230,7 @@ export function PreviewStage({
           <IconButton
             variant="ghost"
             size="sm"
-            className="max-[359px]:hidden"
+            className={compactTransport ? 'hidden' : 'max-[420px]:hidden md:max-lg:hidden'}
             onClick={() => setCurrentTimeMs(totalDurationMs)}
             aria-label="Jump to end"
             title="Jump to end (End)"
@@ -1233,7 +1239,7 @@ export function PreviewStage({
           </IconButton>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             data-testid="safe-area-guides-toggle"
@@ -1241,14 +1247,14 @@ export function PreviewStage({
             onClick={() => setShowSafeAreaGuides(!showSafeAreaGuides)}
             title="Toggle preview safe-area guides (never exported)"
             aria-label="Guides"
-            className={`inline-flex items-center justify-center gap-1 h-10 min-w-10 md:w-auto md:h-7 md:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+            className={`${compactTransport ? 'hidden' : 'inline-flex'} items-center justify-center gap-1 h-9 w-9 md:w-7 md:h-7 xl:w-auto xl:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
               showSafeAreaGuides
                 ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Scan className="w-3.5 h-3.5 sm:w-3 sm:h-3" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Guides</span>
+            <Scan className="w-3.5 h-3.5 xl:w-3 xl:h-3" strokeWidth={1.75} />
+            <span className="hidden xl:inline">Guides</span>
           </button>
 
           {!portraitFocused && <button
@@ -1261,7 +1267,7 @@ export function PreviewStage({
             }
             title="Live preview canvas resolution (does not affect exported video quality)"
             aria-label={`Live preview quality: ${previewQuality}. Click to cycle`}
-            className="hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="hidden md:inline-flex items-center gap-1 h-7 px-1.5 lg:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <span>
               {previewQuality === 'auto' ? 'Auto' : previewQuality === '720p' ? '720p' : '480p'}
@@ -1274,15 +1280,28 @@ export function PreviewStage({
             aria-pressed={canvasViewMode === 'actual'}
             aria-label={canvasViewMode === 'fit' ? 'Fit' : '100%'}
             title={canvasViewMode === 'fit' ? 'Switch to 100% actual canvas pixels' : 'Fit canvas to workspace'}
-            className="inline-flex items-center justify-center gap-1 h-9 w-8 sm:w-auto sm:h-7 sm:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors"
+            className={`${compactTransport ? 'hidden' : 'inline-flex'} items-center justify-center gap-1 h-9 w-9 md:w-7 md:h-7 xl:w-auto xl:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors`}
           >
             {canvasViewMode === 'fit' ? (
-              <Maximize2 className="w-3 h-3" strokeWidth={1.75} />
+              <Maximize2 className="w-3.5 h-3.5 xl:w-3 xl:h-3" strokeWidth={1.75} />
             ) : (
-              <Minimize2 className="w-3 h-3" strokeWidth={1.75} />
+              <Minimize2 className="w-3.5 h-3.5 xl:w-3 xl:h-3" strokeWidth={1.75} />
             )}
-            <span className="hidden sm:inline">{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
+            <span className="hidden xl:inline">{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
           </button>}
+
+          {!portraitFocused && onCycleMobilePane && (
+            <button
+              type="button"
+              data-testid="mobile-pane-toggle"
+              onClick={onCycleMobilePane}
+              aria-label={`Layout view: ${mobilePaneMode ?? 'split'}. Tap to switch between Split, Preview, and Timeline`}
+              title="Switch layout: Split, Preview, or Timeline"
+              className="md:hidden inline-flex items-center justify-center h-9 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {mobilePaneMode === 'preview' ? 'Split' : 'Expand'}
+            </button>
+          )}
 
           {onTogglePortraitFocus && (
             <ToolbarButton

@@ -77,17 +77,29 @@ export function EditorWorkspace({
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 960 && window.innerHeight <= 520 : false
+  );
+  const [mobilePaneMode, setMobilePaneMode] = useState<'split' | 'preview' | 'timeline'>('split');
   const [inspectorWidthPx, setInspectorWidthPx] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 1340 ? 284 : 304
+    typeof window !== 'undefined' && window.innerWidth < 1340
+      ? window.innerWidth < 1024
+        ? 256
+        : 284
+      : 304
   );
   const [timelineHeightPx, setTimelineHeightPx] = useState(() => {
     if (typeof window === 'undefined') return 244;
     if (window.innerWidth < 768) {
-      return Math.min(180, Math.max(132, Math.round(window.innerHeight * 0.28)));
+      return Math.min(330, Math.max(200, Math.round(window.innerHeight * 0.36)));
     }
     if (window.innerHeight <= 740) return 224;
     return 244;
   });
+
+  const cycleMobilePaneMode = useCallback(() => {
+    setMobilePaneMode((m) => (m === 'split' ? 'preview' : m === 'preview' ? 'timeline' : 'split'));
+  }, []);
 
   const leavePortraitFocus = useCallback(() => {
     if (focusStartMs === null) return;
@@ -153,15 +165,20 @@ export function EditorWorkspace({
     let wasMobile = mobileQuery.matches;
     const syncViewportLayout = () => {
       const mobile = mobileQuery.matches;
+      const landscape = window.innerWidth < 960 && window.innerHeight <= 520;
       setIsMobileViewport(mobile);
+      setIsCompactLandscape(landscape);
       if (mobile && !wasMobile) {
         // When narrowing from desktop to mobile, dismiss desktop sidebar so mobile preview isn't occluded
         setInspectorOpen(false);
       }
+      if (!mobile && !landscape) {
+        setMobilePaneMode('split');
+      }
       wasMobile = mobile;
-      const minH = mobile ? 132 : 200;
+      const minH = mobile ? 140 : 200;
       const maxH = mobile
-        ? Math.max(132, Math.min(260, window.innerHeight - 270))
+        ? Math.max(160, Math.min(360, window.innerHeight - 250))
         : window.innerHeight <= 740
         ? 226
         : window.innerHeight <= 820
@@ -169,7 +186,7 @@ export function EditorWorkspace({
         : Math.min(460, Math.max(200, window.innerHeight - 350));
       setTimelineHeightPx((h) => Math.max(minH, Math.min(h, maxH)));
       if (!mobile && window.innerWidth < 1024) {
-        setInspectorWidthPx((w) => Math.min(w, 272));
+        setInspectorWidthPx((w) => Math.min(w, 256));
       }
     };
     syncViewportLayout();
@@ -398,17 +415,53 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {/* Main Editor Body: Contextual Tool Rail + Dominant Preview Stage + Collapsible Resizable Inspector */}
-      <div className="flex-1 flex flex-col md:flex-row min-h-0">
+      {/* Main Editor Body: Contextual Tool Rail + Preview Stage + Inspector (+ Side-by-Side Timeline on Compact Landscape) */}
+      <div className={`flex-1 flex flex-col ${isCompactLandscape ? '' : 'md:flex-row'} min-h-0`}>
         {!portraitFocused && <ToolRail
           inspectorOpen={inspectorOpen}
           onOpenInspector={() => setInspectorOpen(true)}
         />}
-        <PreviewStage
-          onScreenVideoReady={onScreenVideoReady}
-          portraitFocused={portraitFocused}
-          onTogglePortraitFocus={tightViewport && project.canvasStyle.aspectRatio === '9:16' ? togglePortraitFocus : undefined}
-        />
+        <div className={`flex-1 flex ${isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'} min-h-0 min-w-0`}>
+          {!(tightViewport && mobilePaneMode === 'timeline') && (
+            <div className={
+              isCompactLandscape
+                ? mobilePaneMode === 'preview'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0'
+                  : 'w-[44%] min-w-[240px] max-w-[380px] flex flex-col min-h-0 border-r border-[var(--divider-subtle)]'
+                : 'flex-1 flex flex-col min-h-0 min-w-0'
+            }>
+              <PreviewStage
+                onScreenVideoReady={onScreenVideoReady}
+                portraitFocused={portraitFocused}
+                onTogglePortraitFocus={tightViewport && project.canvasStyle.aspectRatio === '9:16' ? togglePortraitFocus : undefined}
+                mobilePaneMode={tightViewport ? mobilePaneMode : undefined}
+                onCycleMobilePane={tightViewport ? cycleMobilePaneMode : undefined}
+                compactTransport={isCompactLandscape && mobilePaneMode === 'split'}
+              />
+            </div>
+          )}
+          {tightViewport && mobilePaneMode === 'timeline' && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] shrink-0">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">Timeline Focus</span>
+              <button
+                type="button"
+                data-testid="mobile-pane-toggle"
+                onClick={cycleMobilePaneMode}
+                className="min-h-8 px-2.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+              >
+                Show Preview
+              </button>
+            </div>
+          )}
+          {isCompactLandscape && timelineSlot && !portraitFocused && mobilePaneMode !== 'preview' && (
+            <div className="flex-1 flex flex-col min-w-0 min-h-0">
+              {timelineSlot((tab) => {
+                setActiveInspectorTab(tab);
+                setInspectorOpen(true);
+              })}
+            </div>
+          )}
+        </div>
         {inspectorOpen && !isMobileViewport && (
           <>
             <div
@@ -456,8 +509,8 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {/* Resizable Split Drag Handle */}
-      {!portraitFocused && timelineSlot && (
+      {/* Resizable Split Drag Handle (hidden in compact landscape side-by-side or full preview focus) */}
+      {!portraitFocused && !isCompactLandscape && timelineSlot && !(tightViewport && mobilePaneMode === 'preview') && (
         <div
           onPointerDown={startResizeTimeline}
           role="separator"
@@ -479,8 +532,20 @@ export function EditorWorkspace({
       )}
 
       {/* Bottom Timeline Dock */}
-      {timelineSlot && (
-        <div hidden={portraitFocused} style={{ height: `${timelineHeightPx}px` }} className="shrink-0 min-h-0">
+      {!isCompactLandscape && timelineSlot && !(tightViewport && mobilePaneMode === 'preview') && (
+        <div
+          hidden={portraitFocused}
+          style={
+            tightViewport && mobilePaneMode === 'timeline'
+              ? undefined
+              : { height: `${timelineHeightPx}px` }
+          }
+          className={
+            tightViewport && mobilePaneMode === 'timeline'
+              ? 'flex-1 min-h-0 flex flex-col'
+              : 'shrink-0 min-h-0'
+          }
+        >
           {timelineSlot((tab) => {
             setActiveInspectorTab(tab);
             setInspectorOpen(true);

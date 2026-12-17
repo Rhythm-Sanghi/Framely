@@ -116,7 +116,7 @@ export function StageViewport({
       className={`relative flex-1 w-full min-h-0 flex ${
         viewMode === 'actual'
           ? 'overflow-auto p-3 xl:p-4 items-start justify-start'
-          : 'overflow-hidden p-2 sm:p-3 xl:p-4 items-center justify-center'
+          : 'overflow-hidden p-1.5 sm:p-2.5 xl:p-4 items-center justify-center'
       }`}
     >
       <div

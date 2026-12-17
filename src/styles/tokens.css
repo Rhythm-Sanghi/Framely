@@ -116,6 +116,8 @@
   --timeline-marker-height: 22px;
   --timeline-header-width: 108px;
   --statusbar-height: 26px;
+  --control-height-sm: 32px;
+  --control-height-touch: 44px;
 
   /* ── Corner Radius Scale ─────────────────────────────────────────────── */
   --radius-xs: 4px;    /* compact controls, numeric fields, keycaps */

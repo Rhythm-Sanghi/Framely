@@ -55,6 +55,22 @@ export interface ToastMessage {
   id: string;
   message: string;
   type: 'info' | 'success' | 'error';
+  count?: number;
+}
+
+const MAX_VISIBLE_TOASTS = 2;
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleToastDismiss(id: string, durationMs: number, removeToast: (id: string) => void) {
+  const prev = toastTimers.get(id);
+  if (prev) clearTimeout(prev);
+  toastTimers.set(
+    id,
+    setTimeout(() => {
+      toastTimers.delete(id);
+      removeToast(id);
+    }, durationMs)
+  );
 }
 
 export type CopiedPropertyKind = 'transform' | 'appearance' | 'crop' | 'audio' | 'clip' | 'all-style';
@@ -838,20 +854,46 @@ export const useProjectStoreBase = create<ProjectStore>()(
       setIsCroppingSource: (isCroppingSource) => set({ isCroppingSource }),
 
       addToast: (message, type = 'info') => {
-        const id = createId('toast');
-        set((state) => ({
-          toasts: [
-            ...state.toasts.filter((t) => !(t.message === message && t.type === type)),
-            { id, message, type },
-          ],
-        }));
-        setTimeout(() => {
-          get().removeToast(id);
-        }, 3500);
+        const cleanMessage = message.trim();
+        const existing = get().toasts.find((t) => t.message === cleanMessage && t.type === type);
+        const id = existing?.id ?? createId('toast');
+        const durationMs = type === 'error' ? 6000 : 3200;
+
+        set((state) => {
+          if (existing) {
+            return {
+              toasts: [
+                ...state.toasts.filter((t) => t.id !== existing.id),
+                { ...existing, count: (existing.count ?? 1) + 1 },
+              ],
+            };
+          }
+          const next = [...state.toasts, { id, message: cleanMessage, type, count: 1 }];
+          while (next.length > MAX_VISIBLE_TOASTS) {
+            // Prefer keeping unread errors visible over transient info/success toasts.
+            const dropIdx = next.findIndex((t) => t.type !== 'error');
+            const removed = next.splice(dropIdx >= 0 ? dropIdx : 0, 1)[0];
+            if (removed) {
+              const timer = toastTimers.get(removed.id);
+              if (timer) {
+                clearTimeout(timer);
+                toastTimers.delete(removed.id);
+              }
+            }
+          }
+          return { toasts: next };
+        });
+        scheduleToastDismiss(id, durationMs, get().removeToast);
       },
 
-      removeToast: (id) =>
-        set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+      removeToast: (id) => {
+        const timer = toastTimers.get(id);
+        if (timer) {
+          clearTimeout(timer);
+          toastTimers.delete(id);
+        }
+        set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+      },
 
       beginBusyOperation: (kind) =>
         set((state) => ({
