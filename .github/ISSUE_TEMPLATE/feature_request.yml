@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a local-first improvement that fits Framely without paid APIs or clutter
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow & Problem
+      description: What recording, editing, accessibility, or export workflow could work better?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Keep suggestions aligned with local-first browser APIs, free core usage, and no mandatory cloud accounts.
+    validations:
+      required: true

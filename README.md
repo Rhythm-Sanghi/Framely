@@ -76,15 +76,21 @@ npm run test:e2e
 
 ---
 
-## Documentation
+## Documentation & Resources
 
+- [Live Application](https://framely.works/) · [Screen Recorder](https://framely.works/screen-recorder/) · [Video Editor](https://framely.works/video-editor/)
 - [Getting Started Guide](./docs/GETTING_STARTED.md)
 - [Browser Compatibility & Known Limitations](./docs/COMPATIBILITY.md)
 - [Privacy & Local Storage Architecture](./docs/PRIVACY.md)
+- [Architecture Overview](./ARCHITECTURE.md)
+- [Contributing Guide](./CONTRIBUTING.md) & [Code of Conduct](./CODE_OF_CONDUCT.md)
 - [Security Policy](./SECURITY.md)
-- [Contributing Guide](./CONTRIBUTING.md)
 - [Frequently Asked Questions](./docs/FAQ.md)
 - [Changelog](./CHANGELOG.md)
+
+## Community & Official Channels
+
+- [X (`@framelyworks`)](https://x.com/framelyworks) · [Bluesky (`framely.bsky.social`)](https://bsky.app/profile/framely.bsky.social) · [YouTube (`@framelyworks`)](https://youtube.com/@framelyworks) · [Instagram (`@framelyworks`)](https://instagram.com/framelyworks) · [Threads (`@framelyworks`)](https://www.threads.com/@framelyworks) · [Reddit (`u/framelyworks`)](https://reddit.com/user/framelyworks/)
 
 ---
 
