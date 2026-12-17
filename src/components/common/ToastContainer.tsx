@@ -15,7 +15,7 @@ export function ToastContainer() {
       data-testid="toast-container"
       className={
         isEditor
-          ? 'fixed top-[98px] md:top-[52px] left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5 w-[min(calc(100vw-1.5rem),26rem)] pointer-events-none'
+          ? 'fixed top-[98px] left-1/2 -translate-x-1/2 md:top-[50px] md:left-auto md:right-4 md:translate-x-0 z-50 flex flex-col items-center md:items-end gap-1.5 w-[min(calc(100vw-1.5rem),24rem)] pointer-events-none'
           : 'fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 w-[min(calc(100vw-2rem),24rem)] pointer-events-none'
       }
     >

@@ -126,7 +126,8 @@ test.describe('Phase 7 Gate: Genuine On-Device Whisper Tiny Inference & Immutabl
     await page.getByTestId('open-ai-models-btn').click();
     const tinyCard = page.getByTestId('ai-model-card-whisper-tiny-en');
     await expect(tinyCard).toBeVisible();
-    await expect(tinyCard).toContainText(/rev 794207f/i);
+    await page.getByTestId('ai-technical-details').locator('summary').click();
+    await expect(page.getByTestId('ai-technical-details')).toContainText(/rev 794207f/i);
 
     // 1. Real HuggingFace download via Model Manager
     await page.getByTestId('install-ai-model-whisper-tiny-en').click();
@@ -175,6 +176,122 @@ test.describe('Phase 7 Gate: Genuine On-Device Whisper Tiny Inference & Immutabl
     await expect(tinyCard).not.toContainText(/Offline ready/i, { timeout: 15_000 });
     await page.getByRole('button', { name: 'Close local AI settings' }).click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible();
+    expect(uploadAttempts).toEqual([]);
+  });
+
+  test('real Whisper Base download, English speech captions, WER, offline reuse & clean removal', async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    test.skip(
+      process.env.RUN_REAL_AI_GATE !== '1' || browserName !== 'chromium',
+      'Set RUN_REAL_AI_GATE=1 to execute live HuggingFace Whisper Base verification in Chromium'
+    );
+    test.setTimeout(360_000);
+
+    const handoffBase =
+      process.env.FRAMELY_HANDOFF_DIR ||
+      path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase7-handoff');
+    const jfkPath =
+      process.env.FRAMELY_REAL_SPEECH_WAV || path.join(handoffBase, 'fixtures', 'jfk.wav');
+    const jfkBytes = await fs.readFile(jfkPath);
+
+    const hfUrls: string[] = [];
+    const uploadAttempts: string[] = [];
+    page.on('request', (req) => {
+      const url = req.url();
+      if (/huggingface\.co/i.test(url)) hfUrls.push(url);
+      if (req.method() !== 'GET' && !url.startsWith('http://localhost')) {
+        uploadAttempts.push(`${req.method()} ${url}`);
+      }
+    });
+
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.goto('/');
+
+    const fixture = path.resolve('tests', 'fixtures', 'export-with-audio.mp4');
+    await page.locator('input[type="file"][accept*=".framely"]').setInputFiles(fixture);
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+    await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 25_000 });
+
+    const b64 = jfkBytes.toString('base64');
+    await page.evaluate(async (wavB64) => {
+      const bin = atob(wavB64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const req = indexedDB.open('ScreenStudioWebDB');
+      await new Promise<void>((resolve, reject) => {
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['mediaBlobs', 'projects'], 'readwrite');
+          tx.objectStore('mediaBlobs').put({ id: 'vo_jfk_base', blob, mimeType: 'audio/wav' });
+          const pReq = tx.objectStore('projects').getAll();
+          pReq.onsuccess = () => {
+            for (const p of pReq.result) {
+              p.media.hasAudio = false;
+              p.voiceoverClips = [
+                { id: 'vo_base_1', blobId: 'vo_jfk_base', startTimeMs: 0, durationMs: 11000, volume: 1 },
+              ];
+              tx.objectStore('projects').put(p);
+            }
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      });
+    }, b64);
+
+    await page.reload();
+    await page.locator('[data-testid^="project-card-"]').first().click();
+    await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 25_000 });
+
+    await page.getByTestId('inspector-tab-captions').click();
+    await page.getByTestId('open-ai-models-btn').click();
+    await page.getByTestId('ai-technical-details').locator('summary').click();
+    await expect(page.getByTestId('ai-technical-details')).toContainText(/rev 27a07b4/i);
+
+    const baseCard = page.getByTestId('ai-model-card-whisper-base');
+    await page.getByTestId('install-ai-model-whisper-base').click();
+    await expect(baseCard).toContainText(/Offline ready/i, { timeout: 240_000 });
+    const cachedText = await page.getByTestId('ai-technical-details').innerText();
+    process.stderr.write(`[GATE BASE] technical=${cachedText.replace(/\s+/g, ' ')} HF requests=${hfUrls.length}\n`);
+    expect(hfUrls.some((u) => u.includes('27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c'))).toBe(true);
+    expect(hfUrls.some((u) => u.includes('/resolve/main/'))).toBe(false);
+    await page.getByRole('button', { name: 'Close local AI settings' }).click();
+
+    await page.getByLabel('Whisper transcription model').selectOption('onnx-community/whisper-base');
+    await page.getByRole('button', { name: 'Generate AI Captions' }).click();
+    await expect(page.getByTestId('transcript-word').first()).toBeVisible({ timeout: 150_000 });
+    const wordTexts = await page.getByTestId('transcript-word').allInnerTexts();
+    const hypothesis = wordTexts.join(' ');
+    const reference =
+      'And so my fellow Americans ask not what your country can do for you ask what you can do for your country';
+    const wer = computeWordErrorRate(reference, hypothesis);
+    process.stderr.write(`[REAL WHISPER BASE] cues=${wordTexts.length} wer=${wer.toFixed(4)} hyp=${hypothesis}\n`);
+    expect(wordTexts.length).toBeGreaterThanOrEqual(1);
+    expect(hypothesis.trim().split(/\s+/).length).toBeGreaterThanOrEqual(18);
+    expect(wer).toBeLessThan(0.25);
+
+    // Verify offline reuse
+    await context.setOffline(true);
+    const hfBefore = hfUrls.length;
+    await page.getByRole('button', { name: 'Generate AI Captions' }).click();
+    await expect(page.getByTestId('confirm-overwrite-captions')).toBeVisible();
+    await page.getByRole('button', { name: 'Replace Captions' }).click();
+    await expect(page.getByTestId('transcript-word').first()).toBeVisible({ timeout: 150_000 });
+    expect(hfUrls.length).toBe(hfBefore);
+    await context.setOffline(false);
+
+    // Clean removal
+    await page.getByTestId('open-ai-models-btn').click();
+    await page.getByTestId('remove-ai-model-whisper-base').click();
+    await expect(baseCard).not.toContainText(/Offline ready/i, { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Close local AI settings' }).click();
     expect(uploadAttempts).toEqual([]);
   });
 });

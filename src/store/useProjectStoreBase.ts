@@ -883,7 +883,15 @@ export const useProjectStoreBase = create<ProjectStore>()(
           }
           return { toasts: next };
         });
-        scheduleToastDismiss(id, durationMs, get().removeToast);
+        if (type !== 'error') {
+          scheduleToastDismiss(id, durationMs, get().removeToast);
+        } else {
+          const prev = toastTimers.get(id);
+          if (prev) {
+            clearTimeout(prev);
+            toastTimers.delete(id);
+          }
+        }
       },
 
       removeToast: (id) => {
