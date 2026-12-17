@@ -49,6 +49,13 @@ interface TranscribeRequest {
   language?: string;
 }
 
+interface PreloadRequest {
+  type: 'PRELOAD';
+  modelId: 'onnx-community/whisper-tiny.en' | 'onnx-community/whisper-base';
+}
+
+type WorkerRequest = TranscribeRequest | PreloadRequest;
+
 type AsrPipeline = (audio: Float32Array, options: Record<string, unknown>) => Promise<WhisperOutput>;
 
 let cachedPipe: AsrPipeline | null = null;
@@ -73,11 +80,15 @@ const ALLOWED_WHISPER_MODELS = new Set([
   'onnx-community/whisper-base',
 ]);
 
-self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
-  if (!msg || msg.type !== 'TRANSCRIBE') return;
+  if (!msg || (msg.type !== 'TRANSCRIBE' && msg.type !== 'PRELOAD')) return;
 
-  if (!ALLOWED_WHISPER_MODELS.has(msg.modelId) || !(msg.audio16k instanceof Float32Array)) {
+  if (!ALLOWED_WHISPER_MODELS.has(msg.modelId)) {
+    self.postMessage({ type: 'ERROR', error: 'Invalid transcription model request.' });
+    return;
+  }
+  if (msg.type === 'TRANSCRIBE' && !(msg.audio16k instanceof Float32Array)) {
     self.postMessage({ type: 'ERROR', error: 'Invalid transcription request payload.' });
     return;
   }
@@ -104,6 +115,11 @@ self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
       cachedPipe = created as unknown as AsrPipeline;
       cachedModelId = msg.modelId;
       cachedDevice = device;
+    }
+
+    if (msg.type === 'PRELOAD') {
+      self.postMessage({ type: 'PRELOAD_DONE', modelId: msg.modelId, device });
+      return;
     }
 
     self.postMessage({ type: 'STATUS', status: 'Transcribing audio locally...', device });

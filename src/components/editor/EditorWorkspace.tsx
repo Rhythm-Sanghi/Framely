@@ -21,6 +21,9 @@ const QuickTourModal = lazy(() =>
 const ArchiveDisclosureDialog = lazy(() =>
   import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
 );
+const LocalAiModal = lazy(() =>
+  import('../common/LocalAiModal').then((m) => ({ default: m.LocalAiModal }))
+);
 
 export function EditorWorkspace({
   timelineSlot,
@@ -47,6 +50,8 @@ export function EditorWorkspace({
   const keepDemo = useProjectStore((s) => s.keepDemo);
   const applyLook = useProjectStore((s) => s.applyLook);
   const isWalkthroughOpen = useProjectStore((s) => s.isWalkthroughOpen);
+  const isAiModelsModalOpen = useProjectStore((s) => s.isAiModelsModalOpen);
+  const setAiModelsModalOpen = useProjectStore((s) => s.setAiModelsModalOpen);
   const setActiveInspectorTab = useProjectStore((s) => s.setActiveInspectorTab);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
@@ -673,6 +678,15 @@ export function EditorWorkspace({
             loading={isArchiving}
             onCancel={() => setConfirmUnredactedArchive(false)}
             onConfirm={() => void executeSaveArchive()}
+          />
+        </Suspense>
+      )}
+
+      {isAiModelsModalOpen && (
+        <Suspense fallback={null}>
+          <LocalAiModal
+            open={isAiModelsModalOpen}
+            onClose={() => setAiModelsModalOpen(false)}
           />
         </Suspense>
       )}

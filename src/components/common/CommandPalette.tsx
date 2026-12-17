@@ -118,6 +118,17 @@ export function CommandPalette() {
         },
       },
       {
+        id: 'act-manage-local-ai',
+        category: 'Action',
+        label: 'Local AI Models & Capabilities',
+        description: 'Inspect WebGPU/WASM backends, download, or remove cached offline AI models',
+        keywords: 'ai models whisper mediapipe tesseract webgpu cache offline',
+        icon: Wand2,
+        run: () => {
+          useProjectStore.getState().setAiModelsModalOpen(true);
+        },
+      },
+      {
         id: 'act-split-clip',
         category: 'Action',
         label: 'Split Clip at Playhead',
