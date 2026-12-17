@@ -69,7 +69,7 @@ import {
 } from '../../engine/capture/desktopBridgeClient';
 import { acquireScreenWakeLock } from '../../engine/export/exportClock';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
-import { getFreeStorageStatus, listProjects, saveMediaBlob, saveProject } from '../../db/database';
+import { getFreeStorageStatus, listProjects, loadMediaBlob, saveMediaBlob, saveProject } from '../../db/database';
 import { getStoragePersistenceStatus, type StoragePersistenceStatus } from '../../engine/storage/storagePersistence';
 import { useStagedPresetStore } from '../../store/useStagedPresetStore';
 import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
@@ -1180,8 +1180,20 @@ export function RecordingStudio() {
         setFinalizationStage('preparing');
         const staged = useStagedPresetStore.getState().stagedSharedPreset;
         if (staged) {
-          project = applySharedPresetToProject(project, staged);
-          await saveProject(project);
+          const nextWithPreset = applySharedPresetToProject(project, staged);
+          try {
+            await saveProject(nextWithPreset);
+            project = nextWithPreset;
+          } catch (saveErr) {
+            const mediaRec = await loadMediaBlob(project.media.screenBlobId).catch(() => undefined);
+            if (mediaRec?.blob) {
+              throw new RecordingFinalizationError(
+                saveErr instanceof Error ? saveErr.message : 'Failed to save recording project with preset.',
+                { recoverableBlob: mediaRec.blob, recoverableMimeType: mediaRec.mimeType || project.media.mimeType }
+              );
+            }
+            throw saveErr;
+          }
           useStagedPresetStore.getState().setStagedSharedPreset(null);
         }
         sessionRef.current = null;

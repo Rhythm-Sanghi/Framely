@@ -301,6 +301,8 @@ export interface AnnotationSegment {
   text?: string;
   magnification?: number; // 1.5 - 3.0 for Glass Loupe
   blurStrength?: number; // 8 - 30 for privacy blur / mosaic pixel size
+  trackingUncertain?: boolean; // Flagged when automatic 2D mask tracking stopped early
+  trackingNote?: string;
 }
 
 export interface TitleCardSegment {

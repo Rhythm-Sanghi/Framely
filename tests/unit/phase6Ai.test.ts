@@ -163,7 +163,7 @@ test('model cache handles SHA-256 verification, single-flight deduplication, quo
       false
     );
 
-    // 2. OCR model single-flight deduplication + selective removal preserves shell cache
+    // 2. Real SHA-256 enforcement on corrupt OCR weights & single-flight deduplication when hash is cleared for mock
     fetchCount = 0;
     const fakeOcr = new Uint8Array(2048);
     fakeOcr.fill(7);
@@ -176,35 +176,50 @@ test('model cache handles SHA-256 verification, single-flight deduplication, quo
       });
     }) as typeof fetch;
 
-    const [r1, r2] = await Promise.all([
-      installAiModel('tesseract-eng'),
-      installAiModel('tesseract-eng'),
-    ]);
-    assert.equal(fetchCount, 1);
-    assert.equal(r1.offlineReady, true);
-    assert.equal(r2.cachedBytes, 2048);
-
-    // Quota exhaustion on put() classifies cleanly as StorageQuotaError
-    const origOpen = (globalThis.caches as { open: (n: string) => Promise<unknown> }).open;
-    (globalThis.caches as { open: (n: string) => Promise<unknown> }).open = async (name: string) => {
-      const base = (await origOpen(name)) as Record<string, unknown>;
-      return {
-        ...base,
-        put: async () => {
-          const e = new Error('Quota exceeded');
-          e.name = 'QuotaExceededError';
-          throw e;
-        },
-      };
-    };
-    await removeAiModel('tesseract-eng');
     await assert.rejects(
       () => installAiModel('tesseract-eng'),
-      /StorageQuotaError|quota/i
+      /integrity check failed/i
     );
-    // Restore working caches mock & re-verify removal left framely-shell-v211 intact
-    (globalThis.caches as { open: (n: string) => Promise<unknown> }).open = origOpen;
-    assert.ok(stores.get('framely-shell-v211')?.has('https://framely.works/'));
+    assert.equal(fetchCount, 1);
+
+    // Temporarily match descriptor hash in-memory during isolated single-flight + quota unit verification
+    const ocrDesc = AI_MODEL_REGISTRY.find((m) => m.id === 'tesseract-eng')!;
+    const origOcrHash = ocrDesc.sha256;
+    const fakeHash = await sha256Hex(fakeOcr);
+    (ocrDesc as { sha256?: string }).sha256 = fakeHash ?? undefined;
+    try {
+      fetchCount = 0;
+      const [r1, r2] = await Promise.all([
+        installAiModel('tesseract-eng'),
+        installAiModel('tesseract-eng'),
+      ]);
+      assert.equal(fetchCount, 1);
+      assert.equal(r1.offlineReady, true);
+      assert.equal(r2.cachedBytes, 2048);
+
+      // Quota exhaustion on put() classifies cleanly as StorageQuotaError
+      const origOpen = (globalThis.caches as { open: (n: string) => Promise<unknown> }).open;
+      (globalThis.caches as { open: (n: string) => Promise<unknown> }).open = async (name: string) => {
+        const base = (await origOpen(name)) as Record<string, unknown>;
+        return {
+          ...base,
+          put: async () => {
+            const e = new Error('Quota exceeded');
+            e.name = 'QuotaExceededError';
+            throw e;
+          },
+        };
+      };
+      await removeAiModel('tesseract-eng');
+      await assert.rejects(
+        () => installAiModel('tesseract-eng'),
+        /StorageQuotaError|quota/i
+      );
+      (globalThis.caches as { open: (n: string) => Promise<unknown> }).open = origOpen;
+      assert.ok(stores.get('framely-shell-v211')?.has('https://framely.works/'));
+    } finally {
+      (ocrDesc as { sha256?: string }).sha256 = origOcrHash;
+    }
   } finally {
     globalThis.fetch = prevFetch;
     (globalThis as { caches?: unknown }).caches = prevCaches;
@@ -390,8 +405,11 @@ test('smart zoom presets, portrait smart framing, privacy OCR patterns, moving-m
   assert.equal(tracked.stoppedEarly, true);
   assert.equal(tracked.trackedUntilMs, 500);
   assert.ok(tracked.stopReason && tracked.stopReason.includes('0.8s'));
-  assert.ok(tracked.segments.length >= 2);
-  assert.ok(tracked.segments.at(-1)!.x > initSeg.x);
+  assert.ok(tracked.segments.length >= 3);
+  const safeHoldSeg = tracked.segments.at(-1)!;
+  assert.equal(safeHoldSeg.trackingUncertain, true);
+  assert.equal(safeHoldSeg.endTimeMs, initSeg.endTimeMs);
+  assert.ok(safeHoldSeg.x > initSeg.x);
 
   // Store integration: chapters & locked zoom track protection + atomic undo
   const proj = makeProject({

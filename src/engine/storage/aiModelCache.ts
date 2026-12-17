@@ -5,6 +5,8 @@ import {
   SELFIE_SEGMENTER_CACHE_NAME,
   SELFIE_SEGMENTER_MODEL_URL,
   TESSERACT_ENG_WEIGHTS_URL,
+  WHISPER_BASE_REVISION,
+  WHISPER_TINY_EN_REVISION,
   type AiModelDescriptor,
   type AiModelId,
 } from '../ai/modelRegistry';
@@ -143,9 +145,13 @@ export async function getAiModelCacheSummary(): Promise<AiModelCacheSummary> {
 function requestMatchesModel(modelId: AiModelId, cacheName: string, url: string): boolean {
   switch (modelId) {
     case 'whisper-tiny-en':
-      return /whisper-tiny\.en/i.test(url);
+      return /whisper-tiny\.en/i.test(url) || url.includes(WHISPER_TINY_EN_REVISION);
     case 'whisper-base':
-      return /whisper-base(?![-_a-z])/i.test(url) || /onnx-community\/whisper-base/i.test(url);
+      return (
+        /whisper-base(?![-_a-z])/i.test(url) ||
+        /onnx-community\/whisper-base/i.test(url) ||
+        url.includes(WHISPER_BASE_REVISION)
+      );
     case 'mediapipe-selfie-segmenter':
       return cacheName === SELFIE_SEGMENTER_CACHE_NAME || url === SELFIE_SEGMENTER_MODEL_URL;
     case 'tesseract-eng':
@@ -486,6 +492,18 @@ export async function removeAiModel(modelId: AiModelId): Promise<{ removedEntrie
     }
   } catch {
     return { removedEntries };
+  }
+  if (modelId === 'tesseract-eng' && typeof indexedDB !== 'undefined') {
+    try {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase('keyval-store');
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    } catch {
+      // Ignore restricted IDB access
+    }
   }
   return { removedEntries };
 }

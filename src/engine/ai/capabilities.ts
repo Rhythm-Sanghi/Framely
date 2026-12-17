@@ -61,13 +61,23 @@ let cachedGpuResult: boolean | null = null;
 export async function detectWebGpuAdapterSupport(forceRefresh = false): Promise<boolean> {
   if (cachedGpuResult !== null && !forceRefresh) return cachedGpuResult;
   try {
-    const gpu = (navigator as unknown as { gpu?: { requestAdapter?: () => Promise<unknown> } }).gpu;
+    const gpu = (
+      navigator as unknown as {
+        gpu?: {
+          requestAdapter?: () => Promise<{
+            isFallbackAdapter?: boolean;
+            info?: { isFallbackAdapter?: boolean };
+          } | null>;
+        };
+      }
+    ).gpu;
     if (!gpu || typeof gpu.requestAdapter !== 'function') {
       cachedGpuResult = false;
       return false;
     }
     const adapter = await gpu.requestAdapter();
-    cachedGpuResult = Boolean(adapter);
+    const isFallback = Boolean(adapter?.isFallbackAdapter || adapter?.info?.isFallbackAdapter);
+    cachedGpuResult = Boolean(adapter && !isFallback);
     return cachedGpuResult;
   } catch {
     cachedGpuResult = false;

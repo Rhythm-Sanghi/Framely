@@ -148,11 +148,11 @@ export function TranscriptPanel() {
         if (msg) setStatusText(msg);
       },
       run: async (ctx) => {
-        let blobToDecode: Blob | null = null;
-        const rec = await loadMediaBlob(project.media.screenBlobId);
-        if (rec) blobToDecode = rec.blob;
-
-        let decoded = blobToDecode ? await decodeAudioFromBlob(blobToDecode) : null;
+        let decoded: AudioBuffer | null = null;
+        if (project.media.hasAudio !== false) {
+          const rec = await loadMediaBlob(project.media.screenBlobId);
+          if (rec) decoded = await decodeAudioFromBlob(rec.blob);
+        }
         // Fallback to primary voiceover track when screen recording contains no audio
         if ((!decoded || decoded.length === 0) && project.voiceoverClips?.length) {
           const voRec = await loadMediaBlob(project.voiceoverClips[0].blobId);

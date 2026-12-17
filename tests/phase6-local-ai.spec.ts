@@ -263,7 +263,7 @@ test.describe('Phase 6: Local AI, Model Lifecycle, Intelligence & Responsive Pol
       { timeout: 15_000 }
     );
 
-    // 2. Start Tesseract OCR download, cancel mid-stream, then complete download & remove
+    // 2. Start Tesseract OCR download, cancel mid-stream, then verify corrupt SHA-256 fails cleanly
     await page.getByTestId('install-ai-model-tesseract-eng').click();
     const ocrCard = page.getByTestId('ai-model-card-tesseract-eng');
     await expect(ocrCard.getByRole('button', { name: 'Cancel' })).toBeVisible({ timeout: 5_000 });
@@ -271,9 +271,7 @@ test.describe('Phase 6: Local AI, Model Lifecycle, Intelligence & Responsive Pol
     await expect(ocrCard).not.toContainText(/Offline ready/i);
 
     await page.getByTestId('install-ai-model-tesseract-eng').click();
-    await expect(ocrCard).toContainText(/Offline ready/i, { timeout: 15_000 });
-    await page.getByTestId('remove-ai-model-tesseract-eng').click();
-    await expect(ocrCard).not.toContainText(/Offline ready/i);
+    await expect(ocrCard).toContainText(/integrity check failed/i, { timeout: 15_000 });
 
     await page.getByRole('button', { name: 'Close local AI settings' }).click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible();

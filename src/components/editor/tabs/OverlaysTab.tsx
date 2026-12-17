@@ -472,6 +472,34 @@ export function OverlaysTab() {
                   onChange={(v) => updateAnnotation(selected.id, { height: v / 100 })}
                 />
 
+                {selected.trackingUncertain && (
+                  <div
+                    role="alert"
+                    data-testid="uncertain-mask-alert"
+                    className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/12 border border-[var(--status-warning)]/40 space-y-1.5 text-[11px]"
+                  >
+                    <p className="font-medium text-[var(--status-warning-text)]">
+                      Uncertain moving-mask range
+                    </p>
+                    <p className="text-[var(--text-secondary)] leading-snug">
+                      {selected.trackingNote || 'Automatic 2D tracking paused here and held the last known mask position. Verify coverage before exporting.'}
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="mark-mask-reviewed-btn"
+                      onClick={() =>
+                        updateAnnotation(selected.id, {
+                          trackingUncertain: false,
+                          trackingNote: undefined,
+                        })
+                      }
+                    >
+                      Mark Reviewed
+                    </Button>
+                  </div>
+                )}
+
                 {(selected.type.startsWith('privacy-') ||
                   selected.type === 'box' ||
                   selected.type === 'spotlight') && (
@@ -604,7 +632,14 @@ export function OverlaysTab() {
                         : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="capitalize font-medium">{ann.type.replace('-', ' ')}</span>
+                    <span className="capitalize font-medium inline-flex items-center gap-1.5">
+                      <span>{ann.type.replace('-', ' ')}</span>
+                      {ann.trackingUncertain && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--status-warning)]/15 text-[10px] text-[var(--status-warning-text)]">
+                          Review
+                        </span>
+                      )}
+                    </span>
                     <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
                       {(ann.startTimeMs / 1000).toFixed(1)}s–{(ann.endTimeMs / 1000).toFixed(1)}s
                     </span>

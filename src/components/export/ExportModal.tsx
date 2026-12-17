@@ -1,5 +1,5 @@
 import { useDialogFocus } from '../ui/Overlay';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Download,
@@ -212,6 +212,7 @@ export function ExportModal() {
   );
   const [aspectPreviewUrl, setAspectPreviewUrl] = useState<string | null>(null);
   const [isGeneratingAspectPreview, setIsGeneratingAspectPreview] = useState(false);
+  const [allowUncertainPrivacyExport, setAllowUncertainPrivacyExport] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const resultsRef = useRef<CompletedDownload[]>([]);
@@ -226,9 +227,18 @@ export function ExportModal() {
   useEffect(() => {
     if (lastProjectIdRef.current && projectId && lastProjectIdRef.current !== projectId) {
       setQueueJobs([]);
+      setAllowUncertainPrivacyExport(false);
     }
     if (projectId) lastProjectIdRef.current = projectId;
   }, [projectId]);
+
+  const unreviewedPrivacyMasks = useMemo(
+    () =>
+      (project?.annotations ?? []).filter(
+        (ann) => ann.type.startsWith('privacy-') && Boolean(ann.trackingUncertain)
+      ),
+    [project?.annotations]
+  );
 
   useEffect(() => {
     if (isOpen && project) {
@@ -518,6 +528,16 @@ export function ExportModal() {
   };
 
   const handleStartExport = async (confirmedWebmFallback = false) => {
+    if (
+      (category === 'video' || category === 'image') &&
+      unreviewedPrivacyMasks.length > 0 &&
+      !allowUncertainPrivacyExport
+    ) {
+      setExportError(
+        `${unreviewedPrivacyMasks.length} moving privacy mask section(s) stopped tracking early. Review them in Overlays or confirm below before exporting.`
+      );
+      return;
+    }
     setResults((prev) => {
       disposeDownloads(prev);
       return [];
@@ -1120,12 +1140,24 @@ export function ExportModal() {
         setBatchStatus(`Queue ${i + 1} of ${queueJobs.length} · ${job.label}`);
 
         try {
-          // Verify referenced source media still exists in IndexedDB before starting queued job
+          // Verify all referenced source & companion media blobs still exist before starting queued job
           if (job.kind === 'mp4' || job.kind === 'webm' || job.kind === 'gif' || job.kind === 'audio') {
             const snap = job.projectSnapshot;
-            if (snap.media.screenBlobId) {
-              const primaryRec = await loadMediaBlob(snap.media.screenBlobId);
-              if (!primaryRec) {
+            const requiredIds = new Set<string>();
+            if (snap.media.screenBlobId) requiredIds.add(snap.media.screenBlobId);
+            if (snap.media.webcamBlobId) requiredIds.add(snap.media.webcamBlobId);
+            for (const clip of snap.clips) {
+              if (!clip.isFreeze && clip.sourceBlobId) requiredIds.add(clip.sourceBlobId);
+            }
+            for (const vo of snap.voiceoverClips ?? []) {
+              if (vo.blobId) requiredIds.add(vo.blobId);
+            }
+            if (snap.musicTrack?.enabled && snap.musicTrack.sourceType === 'upload' && snap.musicTrack.blobId) {
+              requiredIds.add(snap.musicTrack.blobId);
+            }
+            for (const blobId of requiredIds) {
+              const rec = await loadMediaBlob(blobId);
+              if (!rec) {
                 throw new Error(
                   `Source media for "${snap.title}" is missing from local storage (project or media may have been deleted).`
                 );
@@ -2606,6 +2638,45 @@ export function ExportModal() {
             </div>
           )}
         </div>
+
+        {(category === 'video' || category === 'image') && unreviewedPrivacyMasks.length > 0 && !isExporting && results.length === 0 && (
+          <div
+            role="alert"
+            data-testid="export-uncertain-privacy-warning"
+            className="mx-3 sm:mx-4 mb-2 p-3 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 space-y-2 text-[11px]"
+          >
+            <p className="font-medium text-[var(--status-warning-text)]">
+              Review uncertain moving privacy mask ({unreviewedPrivacyMasks.length})
+            </p>
+            <p className="text-[var(--text-secondary)] leading-relaxed">
+              2D mask tracking stopped early on an occlusion or scene cut and held the last box. Inspect the highlighted segment in Overlays to make sure no sensitive info is exposed.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  useProjectStore.getState().setActiveInspectorTab('overlays');
+                  useProjectStore.getState().setSelectedAnnotationId(unreviewedPrivacyMasks[0].id);
+                }}
+                className="px-2.5 py-1 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-medium cursor-pointer"
+              >
+                Inspect in Overlays
+              </button>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={allowUncertainPrivacyExport}
+                  onChange={(e) => {
+                    setAllowUncertainPrivacyExport(e.target.checked);
+                    if (e.target.checked) setExportError(null);
+                  }}
+                />
+                <span>Export anyway (verified)</span>
+              </label>
+            </div>
+          </div>
+        )}
 
         {/* Footer Primary CTA */}
         {!isExporting && results.length === 0 && category !== 'queue' && (

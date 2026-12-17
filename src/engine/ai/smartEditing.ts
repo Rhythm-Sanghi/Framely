@@ -605,6 +605,23 @@ export function trackOverlayRegionAcrossFrames(options: {
     }
   }
 
+  // When tracking halts early on a privacy mask before endTimeMs, preserve a safe-hold segment
+  // flagged `trackingUncertain: true` so sensitive content is never silently exposed mid-clip.
+  if (stoppedEarly && initialSegment.type.startsWith('privacy-') && segments.length > 0) {
+    const tail = segments[segments.length - 1];
+    if (tail.endTimeMs < initialSegment.endTimeMs) {
+      segments.push({
+        ...initialSegment,
+        startTimeMs: tail.endTimeMs,
+        endTimeMs: initialSegment.endTimeMs,
+        x: tail.x,
+        y: tail.y,
+        trackingUncertain: true,
+        trackingNote: stopReason,
+      });
+    }
+  }
+
   return {
     segments: segments.slice(0, 24),
     trackedUntilMs: lastGoodMs,

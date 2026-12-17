@@ -710,11 +710,19 @@ export async function renderDeterministicExportAudio(
       speechBuf.copyToChannel(speechRight, 1);
       const src = speechCtx.createBufferSource();
       src.buffer = speechBuf;
-      buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
+      const graph = buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
       src.start(0);
       const processedSpeech = await speechCtx.startRendering();
       speechLeft.set(processedSpeech.getChannelData(0));
       speechRight.set(processedSpeech.getChannelData(1));
+      // Release AudioBufferSource references immediately so long renders don't pin an extra full copy in heap
+      try {
+        src.buffer = null;
+        src.disconnect();
+        graph.disconnect();
+      } catch {
+        // Ignore cleanup errors on completed OfflineAudioContext
+      }
     } else if (project.audioConfig.muted) {
       speechLeft.fill(0);
       speechRight.fill(0);
