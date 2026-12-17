@@ -378,8 +378,8 @@ export function TranscriptPanel() {
                 }}
               >
                 {fillerReviewOpen
-                  ? 'Hide Fillers'
-                  : `Fillers (${fillerCandidates.length})`}
+                  ? 'Close Fillers'
+                  : `Find Fillers (${fillerCandidates.length})`}
               </Button>
             ) : undefined
           }

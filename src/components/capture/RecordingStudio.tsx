@@ -2185,7 +2185,7 @@ export function RecordingStudio() {
             data-testid="recording-presets-bar"
             className="rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 py-2 space-y-2 text-xs"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                 <select
@@ -2196,9 +2196,9 @@ export function RecordingStudio() {
                     const found = allPresets.find((p) => p.id === e.target.value);
                     if (found) handleApplyPreset(found);
                   }}
-                  className="h-8 flex-1 min-w-0 max-w-[240px] rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
+                  className="h-9 sm:h-8 flex-1 min-w-0 sm:max-w-[240px] rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
                 >
-                  <option value="">Recording presets…</option>
+                  <option value="">Choose preset…</option>
                   {BUILTIN_RECORDING_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -2566,7 +2566,7 @@ export function RecordingStudio() {
                             }
                             setCameraPreviewEnabled(true);
                           }}
-                          className="mt-1 min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-xs font-medium text-white cursor-pointer transition-colors"
+                          className="mt-1 min-h-10 sm:min-h-9 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-default)] text-xs font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           {captureMode === 'camera' ? 'Enable Camera' : 'Enable Camera Preview'}

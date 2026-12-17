@@ -849,7 +849,7 @@ export function InspectorSidebar({
 
         {activeTab === 'zoom' && (
           <div className="space-y-5">
-            {!selectedZoom && <Button
+            {!selectedZoom && zoomSegments.length > 0 && <Button
               variant="primary"
               size="md"
               className="w-full"
@@ -1160,8 +1160,12 @@ export function InspectorSidebar({
               <EmptyState
                 icon={<ZoomIn className="w-4 h-4" strokeWidth={1.75} />}
                 title="No Zoom Selected"
-                description="Select a zoom block on the timeline or add one at the playhead."
-                actionLabel="Add Zoom at Playhead"
+                description={
+                  zoomSegments.length === 0
+                    ? 'Select a zoom block on the timeline or add one at the playhead.'
+                    : 'Choose a zoom keyframe below or on the timeline to adjust target, scale, and easing.'
+                }
+                actionLabel={zoomSegments.length === 0 ? 'Add Zoom at Playhead' : undefined}
                 onAction={() => {
                   const nowMs = useProjectStore.getState().currentTimeMs;
                   addZoomSegment({
