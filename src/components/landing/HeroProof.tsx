@@ -303,12 +303,13 @@ export function HeroProof() {
         className="grid grid-cols-2 gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] p-1.5 sm:flex">
         {versions.map((item) => (
           <Button key={item} variant={item === version ? 'secondary' : 'ghost'} selected={item === version}
-            aria-pressed={item === version} className="min-h-10" onClick={() => void selectVersion(item)}>
+            aria-pressed={item === version} className="min-h-10 !px-1 sm:!px-3 text-[11px] sm:text-xs whitespace-nowrap" onClick={() => void selectVersion(item)}>
             {item === 'finished' ? 'Finished walkthrough' : 'Raw capture'}
           </Button>
         ))}
       </div>
-      <div data-testid="hero-media-stage" className="relative aspect-[9/16] bg-[var(--bg-stage)] sm:aspect-video">
+      <div className="bg-[var(--bg-stage)] w-full">
+        <div data-testid="hero-media-stage" className="relative aspect-[9/16] max-h-[380px] mx-auto w-full max-w-[214px] sm:max-w-none sm:max-h-none sm:aspect-video">
         {versions.map((item) => (
           <div key={item} aria-hidden={item !== version}
             className={`absolute inset-0 ${item === 'raw'
@@ -337,8 +338,9 @@ export function HeroProof() {
               className={`absolute inset-0 h-full w-full object-contain ${showVideo ? '' : 'invisible'}`} />
           </div>
         ))}
+        </div>
       </div>
-      <figcaption className="border-t border-[var(--border-subtle)] px-3.5 py-2 sm:px-4">
+      <figcaption className="border-t border-[var(--border-subtle)] px-3.5 py-2.5 sm:px-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-sm font-medium">See which checks still need review.</p>
@@ -346,7 +348,7 @@ export function HeroProof() {
               <VolumeX className="size-3.5" aria-hidden="true" /> Silent walkthrough
             </span>
           </div>
-          <Button variant="secondary" size="lg" className="absolute right-3 top-16 z-10 min-h-11 shrink-0 sm:static"
+          <Button variant="secondary" size="lg" className="min-h-11 shrink-0"
             onClick={() => void togglePlayback()} aria-label={`${action} ${label}`}
             iconLeft={action === 'Pause' ? <Pause className="size-4" /> : action === 'Replay' ? <RotateCcw className="size-4" /> : <Play className="size-4" />}>
             {action}

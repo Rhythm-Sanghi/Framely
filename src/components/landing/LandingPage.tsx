@@ -13,7 +13,7 @@ import {
   ArrowRight,
   ChevronDown,
 } from 'lucide-react';
-import type { Project } from '../../types/project';
+import type { InspectorTab, Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
 import { BrandLockup } from '../brand/BrandLockup';
 import { Button } from '../ui/Button';
@@ -93,7 +93,9 @@ export function LandingPage() {
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileNavRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
   const demoRequest = useRef<AbortController | null>(null);
+  const handledIntentRef = useRef(false);
   const projectRefresh = useRef(0);
 
   const setProject = useProjectStore((s) => s.setProject);
@@ -346,7 +348,7 @@ export function LandingPage() {
     setView('recording-setup');
   };
 
-  const handleLaunchDemo = async () => {
+  const handleLaunchDemo = async (initialTab?: InspectorTab) => {
     if (demoRequest.current || isImporting || isRecovering) return;
     const request = new AbortController();
     demoRequest.current = request;
@@ -363,6 +365,9 @@ export function LandingPage() {
       }
       setProject(demo, { demo: true });
       useProjectStore.getState().setCurrentTimeMs(1950);
+      if (initialTab) {
+        useProjectStore.getState().setActiveInspectorTab(initialTab);
+      }
       setView('editor');
     } catch (err) {
       if (!request.signal.aborted) {
@@ -375,6 +380,62 @@ export function LandingPage() {
       }
     }
   };
+
+  useEffect(() => {
+    if (handledIntentRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const intent = params.get('intent');
+    if (!intent) return;
+    handledIntentRef.current = true;
+
+    params.delete('intent');
+    const remaining = params.toString();
+    const nextUrl = window.location.pathname + (remaining ? `?${remaining}` : '') + window.location.hash;
+    window.history.replaceState(null, '', nextUrl);
+
+    if (intent === 'record') {
+      if (capabilities.canRecordAny) {
+        handleStartRecording();
+      } else {
+        addToast('Screen or camera capture is unavailable in this browser. Try the interactive demo or import a video.', 'info');
+      }
+      return;
+    }
+
+    if (intent === 'webcam') {
+      if (capabilities.canRecordCamera) {
+        void (async () => {
+          const { loadRecordingPreferences, saveRecordingPreferences } = await import(
+            '../../engine/capture/recordingPresets'
+          );
+          const prefs = loadRecordingPreferences('camera');
+          saveRecordingPreferences({ ...prefs, workflowMode: 'camera', captureWebcam: true });
+          handleStartRecording();
+        })();
+      } else {
+        addToast('Camera recording is unavailable in this browser. You can still import video or open the demo.', 'info');
+      }
+      return;
+    }
+
+    if (intent === 'import') {
+      importButtonRef.current?.focus({ preventScroll: true });
+      addToast('Select "Import video" or drop an MP4, WebM, MOV, or .framely file to open Studio.', 'info');
+      return;
+    }
+
+    const demoTabMap: Record<string, InspectorTab | undefined> = {
+      demo: undefined,
+      'demo-captions': 'captions',
+      'demo-audio': 'audio',
+      'demo-zoom': 'zoom',
+      'demo-camera': 'camera',
+      'demo-overlays': 'overlays',
+    };
+    if (intent in demoTabMap) {
+      void handleLaunchDemo(demoTabMap[intent]);
+    }
+  }, []);
 
   const handleCopyDesktopLink = () => {
     const shareUrl =
@@ -401,7 +462,8 @@ export function LandingPage() {
   const docsUrl = '/docs/';
   const headerLinks = [
     { label: 'Examples', href: '#examples' },
-    { label: 'Studio', href: '#studio' },
+    { label: 'Recorder', href: '/screen-recorder/' },
+    { label: 'Studio', href: '/video-editor/' },
     ...(!isLoading && projects.length ? [{ label: 'Projects (' + projects.length + ')', href: '#local-projects' }] : []),
     { label: 'Docs', href: docsUrl },
   ];
@@ -688,8 +750,17 @@ export function LandingPage() {
                     {isGeneratingDemo ? 'Preparing demo...' : 'Try the demo'}
                   </Button>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-4">
-                  <Button variant="ghost" size="lg" className="-ml-3" loading={isImporting} onClick={() => fileInputRef.current?.click()}>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Button
+                    ref={importButtonRef}
+                    id="import-video-btn"
+                    variant="secondary"
+                    size="md"
+                    className="min-h-11 bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-hover)]"
+                    iconLeft={<FolderOpen className="w-4 h-4" />}
+                    loading={isImporting}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
                     {isImporting ? 'Importing...' : 'Import video'}
                   </Button>
                   {isMobileShowcase && !supportsDisplayCapture && (
@@ -800,8 +871,8 @@ export function LandingPage() {
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <dt className="text-[14px] font-medium text-[var(--text-primary)]">Local storage &amp; export</dt>
                 <dd className="sm:col-span-2 text-[14px] leading-[1.55] text-[var(--text-secondary)]">
-                  Captured tracks stay in browser IndexedDB/OPFS and render straight to files on disk.
-                  Export a portable <code>.framely</code> archive as a permanent backup.
+                  Captured tracks stay in browser storage on this device and export straight to files on your
+                  computer. Save a portable <code>.framely</code> archive as a backup.
                 </dd>
               </div>
               <div className="py-4 grid grid-cols-1 sm:grid-cols-3 gap-2">

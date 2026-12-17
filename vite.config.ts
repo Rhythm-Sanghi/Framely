@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
@@ -582,20 +582,67 @@ self.addEventListener('fetch', (event) => {
 }
 
 /**
- * Rewrites OG/Twitter card paths to absolute URLs during production Cloudflare Pages builds
- * using `VITE_SITE_URL` or `CF_PAGES_URL`, while keeping relative paths in local dev/preview.
+ * Protects preview deployments (Cloudflare Pages branch previews or PREVIEW_NOINDEX=1)
+ * from search-engine indexing without polluting production canonical URLs on framely.works.
  */
-function injectProductionOgUrls(): Plugin {
+function enforcePreviewNoindexAndCanonical(): Plugin {
+  const isPreviewDeployment = (): boolean => {
+    if (process.env.PREVIEW_NOINDEX === '1') return true;
+    const branch = (process.env.CF_PAGES_BRANCH || '').trim();
+    if (branch && branch !== 'main') return true;
+    const pagesUrl = (process.env.CF_PAGES_URL || process.env.VITE_SITE_URL || '').trim();
+    return /\.(pages|workers)\.dev\/?$/i.test(pagesUrl) || /\.pages\.dev/i.test(pagesUrl);
+  };
+
+  const injectNoindexMeta = (html: string): string => {
+    const clean = html.replace(/<meta\s+name=["']robots["'][^>]*>\s*/gi, '');
+    return clean.replace(
+      /<head([^>]*)>/i,
+      '<head$1>\n    <meta name="robots" content="noindex, nofollow" />'
+    );
+  };
+
+  let outDir = 'dist';
   return {
-    name: 'inject-production-og-urls',
+    name: 'enforce-preview-noindex-and-canonical',
+    configResolved(config) {
+      outDir = config.build.outDir || 'dist';
+    },
     transformIndexHtml(html) {
-      const rawSiteUrl = (process.env.VITE_SITE_URL || process.env.CF_PAGES_URL || '')
-        .trim()
-        .replace(/\/+$/, '');
-      if (!/^https?:\/\//i.test(rawSiteUrl)) {
-        return html;
+      return isPreviewDeployment() ? injectNoindexMeta(html) : html;
+    },
+    closeBundle() {
+      if (!isPreviewDeployment()) return;
+      const absOutDir = resolve(process.cwd(), outDir);
+      const visit = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = resolve(dir, entry.name);
+          if (entry.isDirectory()) {
+            visit(full);
+          } else if (entry.name.toLowerCase().endsWith('.html')) {
+            const current = readFileSync(full, 'utf8');
+            const next = injectNoindexMeta(current);
+            if (next !== current) {
+              writeFileSync(full, next, 'utf8');
+            }
+          }
+        }
+      };
+      visit(absOutDir);
+
+      const headersPath = resolve(absOutDir, '_headers');
+      try {
+        const headersText = readFileSync(headersPath, 'utf8');
+        if (!/X-Robots-Tag:\s*noindex/i.test(headersText)) {
+          const updatedHeaders = headersText.replace(
+            /^\/\*\s*\r?\n/m,
+            (line) => `${line}  X-Robots-Tag: noindex, nofollow\n`
+          );
+          writeFileSync(headersPath, updatedHeaders, 'utf8');
+        }
+      } catch {
+        // Ignore if _headers is absent
       }
-      return html.replace(/https:\/\/framely\.works/g, rawSiteUrl);
     },
   };
 }
@@ -613,7 +660,7 @@ export default defineConfig({
     stripOversizedWasmForCloudflarePages(),
     serveAiRuntimes(),
     generateOfflineServiceWorker(),
-    injectProductionOgUrls(),
+    enforcePreviewNoindexAndCanonical(),
   ],
   css: {
     postcss: {

@@ -56,7 +56,12 @@ test('phone selects a dedicated portrait pair and swaps immediately under reduce
   await page.goto('/');
   const stage = page.getByTestId('hero-media-stage');
   const figure = page.locator('figure').filter({ has: stage });
-  const first = await stage.boundingBox();
+  const getDocBox = async () => {
+    const b = await stage.boundingBox();
+    const scrollY = await page.evaluate(() => window.scrollY);
+    return b ? { width: b.width, height: b.height, x: b.x, docY: Math.round(b.y + scrollY) } : null;
+  };
+  const first = await getDocBox();
   const raw = stage.locator('video[data-version=raw]');
   const rawLayer = raw.locator('..');
   const rawButton = figure.getByRole('button', { name: 'Raw capture', exact: true });
@@ -68,7 +73,7 @@ test('phone selects a dedicated portrait pair and swaps immediately under reduce
   await expect(figure.getByRole('button', { name: 'Pause raw capture' })).toBeVisible();
   await expect(raw).toHaveJSProperty('videoWidth', 1080);
   await expect(raw).toHaveJSProperty('videoHeight', 1920);
-  expect(await stage.boundingBox()).toEqual(first);
+  expect(await getDocBox()).toEqual(first);
 });
 
 test('syncs cleanly at start, middle, end/ended state in both directions and survives rapid toggles without errors', async ({ page, browserName }) => {
