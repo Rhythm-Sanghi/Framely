@@ -23,6 +23,18 @@ export function getClipDurationMs(clip: Clip): number {
   return Math.max(0, clip.sourceEndMs - clip.sourceStartMs) / clip.speed;
 }
 
+export function sourceToTimelineMs(clips: Clip[], sourceTimeMs: number): number | null {
+  let cursor = 0;
+  for (const clip of clips) {
+    const dur = getClipDurationMs(clip);
+    if (!clip.isFreeze && sourceTimeMs >= clip.sourceStartMs && sourceTimeMs <= clip.sourceEndMs) {
+      return cursor + (sourceTimeMs - clip.sourceStartMs) / clip.speed;
+    }
+    cursor += dur;
+  }
+  return null;
+}
+
 export function mapTimelineToSource(
   clips: Clip[],
   timelineMs: number

@@ -505,9 +505,15 @@ const studioActions: Partial<ProjectActions> = {
     }
     set((state) => {
       if (!state.project) return state;
+      const mergedAudio = { ...state.project.audioConfig, ...partial };
+      if ('voiceEnhanceIntensity' in partial && !('voiceEnhance' in partial)) {
+        mergedAudio.voiceEnhance = partial.voiceEnhanceIntensity !== 'off';
+      } else if ('voiceEnhance' in partial && !('voiceEnhanceIntensity' in partial)) {
+        mergedAudio.voiceEnhanceIntensity = partial.voiceEnhance ? 'standard' : 'off';
+      }
       const updated: Project = {
         ...state.project,
-        audioConfig: { ...state.project.audioConfig, ...partial },
+        audioConfig: mergedAudio,
         updatedAt: Date.now(),
       };
       schedulePersist(updated);
@@ -1701,6 +1707,40 @@ const studioActions: Partial<ProjectActions> = {
     });
   },
 
+  applyZoomSuggestions: (suggestions, replaceExisting = false) => {
+    if (isTrackLocked(get().project, 'zoom')) {
+      get().addToast('Zoom track is locked. Unlock it to apply smart zoom suggestions.', 'info');
+      return;
+    }
+    set((state) => {
+      if (!state.project || suggestions.length === 0) return state;
+      const total = getEditedDurationMs(state.project.clips);
+      const nextNew: ZoomSegment[] = suggestions.map((s) => {
+        const startTimeMs = Math.max(0, Math.min(s.startTimeMs, Math.max(0, total - 300)));
+        const endTimeMs = Math.min(total, Math.max(startTimeMs + 300, s.endTimeMs));
+        return {
+          ...s,
+          id: createId('zoom'),
+          startTimeMs,
+          endTimeMs,
+          scale: Math.max(1.15, Math.min(3.0, s.scale)),
+          targetX: Math.max(0, Math.min(1, s.targetX)),
+          targetY: Math.max(0, Math.min(1, s.targetY)),
+        };
+      });
+      const combined = replaceExisting
+        ? nextNew
+        : [...state.project.zoomSegments, ...nextNew];
+      const updated: Project = {
+        ...state.project,
+        zoomSegments: combined.sort((a, b) => a.startTimeMs - b.startTimeMs),
+        updatedAt: Date.now(),
+      };
+      schedulePersist(updated);
+      return { project: updated };
+    });
+  },
+
   setTelemetry: (telemetry) =>
     set((state) => {
       if (!state.project) return state;
@@ -2074,6 +2114,29 @@ const studioActions: Partial<ProjectActions> = {
     });
     return id;
   },
+
+  applyChapterSuggestions: (candidates, replaceExisting = false) =>
+    set((state) => {
+      if (!state.project || candidates.length === 0) return state;
+      const total = getEditedDurationMs(state.project.clips);
+      const base = replaceExisting ? [] : [...(state.project.chapters ?? [])];
+      for (const c of candidates) {
+        const clamped = Math.max(0, Math.min(Math.round(c.timeMs), total));
+        if (base.some((ex) => Math.abs(ex.timeMs - clamped) < 1500)) continue;
+        base.push({
+          id: createId('chap'),
+          timeMs: clamped,
+          title: c.title.trim() || `Section ${base.length + 1}`,
+        });
+      }
+      const updated: Project = {
+        ...state.project,
+        chapters: base.sort((a, b) => a.timeMs - b.timeMs),
+        updatedAt: Date.now(),
+      };
+      schedulePersist(updated);
+      return { project: updated };
+    }),
 
   updateChapter: (id, partial) =>
     set((state) => {

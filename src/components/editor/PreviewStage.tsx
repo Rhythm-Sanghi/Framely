@@ -74,6 +74,7 @@ export function PreviewStage({
   const project = useProjectStore((s) => s.project);
   const isPlaying = useProjectStore((s) => s.isPlaying);
   const shuttleSpeed = useProjectStore((s) => s.shuttleSpeed);
+  const bypassAudioProcessing = useProjectStore((s) => s.bypassAudioProcessing);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
   const previewQuality = useProjectStore((s) => s.previewQuality);
@@ -480,19 +481,30 @@ export function PreviewStage({
     const { speechAudible } = resolveAudioTrackState(project);
     const reverseMuted = shuttleSpeed < 0;
     const isMutedNow = !speechAudible || reverseMuted;
+    const effectiveAudioConfig = bypassAudioProcessing
+      ? {
+          ...project.audioConfig,
+          voiceEnhance: false,
+          voiceEnhanceIntensity: 'off' as const,
+          humFilterHz: 0 as const,
+          noiseReduction: false,
+          autoLevel: false,
+          muted: isMutedNow,
+        }
+      : { ...project.audioConfig, muted: isMutedNow };
 
     if (voiceGraphRef.current) {
       if (isPlaying && voiceGraphRef.current.ctx.state === 'suspended') {
         void voiceGraphRef.current.ctx.resume().catch(() => {});
       }
-      voiceGraphRef.current.updateConfig({ ...project.audioConfig, muted: isMutedNow });
+      voiceGraphRef.current.updateConfig(effectiveAudioConfig);
       sv.muted = isMutedNow;
       sv.volume = 1;
     } else {
       sv.muted = isMutedNow;
       sv.volume = Math.max(0, Math.min(1, project.audioConfig.volume));
     }
-  }, [project?.audioConfig, project?.trackSettings?.audio, shuttleSpeed, mediaReady, isPlaying]);
+  }, [project?.audioConfig, project?.trackSettings?.audio, bypassAudioProcessing, shuttleSpeed, mediaReady, isPlaying]);
 
   // Keep canvas intrinsic pixel dimensions synchronized immediately on mount, aspect-ratio, and preview-quality changes
   useLayoutEffect(() => {

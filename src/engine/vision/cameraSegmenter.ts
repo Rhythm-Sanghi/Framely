@@ -1,12 +1,12 @@
 import type { WebcamConfig } from '../../types/project';
+import {
+  SELFIE_SEGMENTER_CACHE_NAME,
+  SELFIE_SEGMENTER_MODEL_SHA256,
+  SELFIE_SEGMENTER_MODEL_URL,
+} from '../ai/modelRegistry';
+import { sha256Hex } from '../storage/aiModelCache';
 
 declare const __VISION_RUNTIME_PATH__: string;
-
-const SELFIE_SEGMENTER_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite';
-const SELFIE_SEGMENTER_MODEL_SHA256 =
-  '191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b';
-const SELFIE_SEGMENTER_CACHE_NAME = 'framely-vision-models';
 
 type MediaPipeMask = {
   getAsUint8Array: () => Uint8Array;
@@ -29,6 +29,7 @@ type MediaPipeImageSegmenter = {
 
 let segmenterPromise: Promise<MediaPipeImageSegmenter> | null = null;
 let segmenterInstance: MediaPipeImageSegmenter | null = null;
+let activeDelegate: 'GPU' | 'CPU' | null = null;
 let personCategoryValue = 1; // Updated dynamically from segmenter.getLabels()
 let lastTimestampMs = 0;
 
@@ -43,22 +44,18 @@ let emaMaskBuffer: Float32Array | null = null;
 let emaMaskWidth = 0;
 let emaMaskHeight = 0;
 let emaLastVideoTimeSec = -1;
+let lastInferPerfMs = 0;
+
+export function getCameraSegmenterStatus(): { loaded: boolean; delegate: 'GPU' | 'CPU' | null } {
+  return { loaded: Boolean(segmenterInstance), delegate: activeDelegate };
+}
 
 export function resetMaskTemporalBuffer(): void {
   emaMaskBuffer = null;
   emaMaskWidth = 0;
   emaMaskHeight = 0;
   emaLastVideoTimeSec = -1;
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
-  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  lastInferPerfMs = 0;
 }
 
 async function fetchVerifiedSelfieModelBytes(): Promise<Uint8Array> {
@@ -109,15 +106,31 @@ async function getOrInitSegmenter(): Promise<MediaPipeImageSegmenter> {
         fetchVerifiedSelfieModelBytes(),
       ]);
 
-      const seg = await vision.ImageSegmenter.createFromOptions(wasmFileset, {
-        baseOptions: {
-          modelAssetBuffer: modelBytes,
-          delegate: 'GPU',
-        },
-        runningMode: 'VIDEO',
-        outputCategoryMask: true,
-        outputConfidenceMasks: false,
-      });
+      let seg: unknown;
+      try {
+        seg = await vision.ImageSegmenter.createFromOptions(wasmFileset, {
+          baseOptions: {
+            modelAssetBuffer: modelBytes.slice(),
+            delegate: 'GPU',
+          },
+          runningMode: 'VIDEO',
+          outputCategoryMask: true,
+          outputConfidenceMasks: false,
+        });
+        activeDelegate = 'GPU';
+      } catch {
+        // Fallback safely to CPU WASM delegate when GPU delegate fails in constrained browsers/GPUs
+        seg = await vision.ImageSegmenter.createFromOptions(wasmFileset, {
+          baseOptions: {
+            modelAssetBuffer: modelBytes.slice(),
+            delegate: 'CPU',
+          },
+          runningMode: 'VIDEO',
+          outputCategoryMask: true,
+          outputConfidenceMasks: false,
+        });
+        activeDelegate = 'CPU';
+      }
       const typed = seg as unknown as MediaPipeImageSegmenter;
       const labels = typed.getLabels?.() ?? [];
       if (labels.length > 0) {
@@ -160,6 +173,7 @@ export function dispose(): void {
     segmenterInstance = null;
   }
   segmenterPromise = null;
+  activeDelegate = null;
   lastTimestampMs = 0;
   resetMaskTemporalBuffer();
 }
@@ -192,7 +206,8 @@ function ensureScratchCanvases(w: number, h: number) {
  */
 export async function processWebcamFrame(
   webcamVideo: HTMLVideoElement,
-  config: WebcamConfig
+  config: WebcamConfig,
+  options?: { forceFreshInference?: boolean }
 ): Promise<CanvasImageSource> {
   if (config.bgMode === 'original') return webcamVideo;
 
@@ -214,81 +229,93 @@ export async function processWebcamFrame(
   const maskCtx = maskCanvas!.getContext('2d');
   if (!outCtx || !personCtx || !bgCtx || !maskCtx) return webcamVideo;
 
-  let result: ReturnType<MediaPipeImageSegmenter['segmentForVideo']> | null = null;
-  try {
-    const monotonicTs = nextMonotonicTimestampMs();
-    result = segmenter.segmentForVideo(webcamVideo, monotonicTs);
-    const mask = result.categoryMask;
-    if (!mask) return webcamVideo;
+  const curSec = webcamVideo.currentTime || 0;
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const isLargeJump =
+    emaLastVideoTimeSec >= 0 && Math.abs(curSec - emaLastVideoTimeSec) > 0.45;
+  const useThrottledReuse =
+    !options?.forceFreshInference &&
+    (config.bgQuality ?? 'balanced') === 'balanced' &&
+    Boolean(emaMaskBuffer) &&
+    !isLargeJump &&
+    nowPerf - lastInferPerfMs < 48;
 
-    const mw = mask.width;
-    const mh = mask.height;
-    if (maskCanvas!.width !== mw || maskCanvas!.height !== mh) {
-      maskCanvas!.width = mw;
-      maskCanvas!.height = mh;
-    }
-
-    const maskBytes = mask.getAsUint8Array();
-    const maskImg = maskCtx.createImageData(mw, mh);
-    const data = maskImg.data;
-    const curSec = webcamVideo.currentTime || 0;
-    const isLargeJump =
-      emaLastVideoTimeSec >= 0 && Math.abs(curSec - emaLastVideoTimeSec) > 0.45;
-
-    if (
-      !emaMaskBuffer ||
-      emaMaskBuffer.length !== maskBytes.length ||
-      emaMaskWidth !== mw ||
-      emaMaskHeight !== mh ||
-      isLargeJump
-    ) {
-      emaMaskBuffer = new Float32Array(maskBytes.length);
-      emaMaskWidth = mw;
-      emaMaskHeight = mh;
-      for (let i = 0; i < maskBytes.length; i++) {
-        const val = maskBytes[i];
-        const isForeground =
-          personCategoryValue === 0 ? val === 0 : val === personCategoryValue || val > 0;
-        const alpha = isForeground ? 255 : 0;
-        emaMaskBuffer[i] = alpha;
-        const o = i * 4;
-        data[o] = 255;
-        data[o + 1] = 255;
-        data[o + 2] = 255;
-        data[o + 3] = alpha;
-      }
-    } else {
-      for (let i = 0; i < maskBytes.length; i++) {
-        const val = maskBytes[i];
-        const isForeground =
-          personCategoryValue === 0 ? val === 0 : val === personCategoryValue || val > 0;
-        const targetAlpha = isForeground ? 255 : 0;
-        const smoothed = 0.72 * targetAlpha + 0.28 * emaMaskBuffer[i];
-        emaMaskBuffer[i] = smoothed;
-        const o = i * 4;
-        data[o] = 255;
-        data[o + 1] = 255;
-        data[o + 2] = 255;
-        data[o + 3] = Math.round(smoothed);
-      }
-    }
-    emaLastVideoTimeSec = curSec;
-    maskCtx.putImageData(maskImg, 0, 0);
-  } catch {
-    return webcamVideo;
-  } finally {
+  if (!useThrottledReuse) {
+    let result: ReturnType<MediaPipeImageSegmenter['segmentForVideo']> | null = null;
     try {
-      result?.categoryMask?.close?.();
-      result?.close?.();
+      const monotonicTs = nextMonotonicTimestampMs();
+      result = segmenter.segmentForVideo(webcamVideo, monotonicTs);
+      const mask = result.categoryMask;
+      if (!mask) return webcamVideo;
+
+      const mw = mask.width;
+      const mh = mask.height;
+      if (maskCanvas!.width !== mw || maskCanvas!.height !== mh) {
+        maskCanvas!.width = mw;
+        maskCanvas!.height = mh;
+      }
+
+      const maskBytes = mask.getAsUint8Array();
+      const maskImg = maskCtx.createImageData(mw, mh);
+      const data = maskImg.data;
+
+      if (
+        !emaMaskBuffer ||
+        emaMaskBuffer.length !== maskBytes.length ||
+        emaMaskWidth !== mw ||
+        emaMaskHeight !== mh ||
+        isLargeJump
+      ) {
+        emaMaskBuffer = new Float32Array(maskBytes.length);
+        emaMaskWidth = mw;
+        emaMaskHeight = mh;
+        for (let i = 0; i < maskBytes.length; i++) {
+          const val = maskBytes[i];
+          const isForeground =
+            personCategoryValue === 0 ? val === 0 : val === personCategoryValue || val > 0;
+          const alpha = isForeground ? 255 : 0;
+          emaMaskBuffer[i] = alpha;
+          const o = i * 4;
+          data[o] = 255;
+          data[o + 1] = 255;
+          data[o + 2] = 255;
+          data[o + 3] = alpha;
+        }
+      } else {
+        for (let i = 0; i < maskBytes.length; i++) {
+          const val = maskBytes[i];
+          const isForeground =
+            personCategoryValue === 0 ? val === 0 : val === personCategoryValue || val > 0;
+          const targetAlpha = isForeground ? 255 : 0;
+          const smoothed = 0.72 * targetAlpha + 0.28 * emaMaskBuffer[i];
+          emaMaskBuffer[i] = smoothed;
+          const o = i * 4;
+          data[o] = 255;
+          data[o + 1] = 255;
+          data[o + 2] = 255;
+          data[o + 3] = Math.round(smoothed);
+        }
+      }
+      emaLastVideoTimeSec = curSec;
+      lastInferPerfMs = nowPerf;
+      maskCtx.putImageData(maskImg, 0, 0);
     } catch {
-      // Ignore already disposed masks
+      return webcamVideo;
+    } finally {
+      try {
+        result?.categoryMask?.close?.();
+        result?.close?.();
+      } catch {
+        // Ignore already disposed masks
+      }
     }
   }
 
-  // Foreground person layer with feathered alpha mask
+  // Foreground person layer with configurable feathered alpha mask
+  const edgeSoftness = Math.max(0.5, Math.min(3.5, config.bgEdgeSoftness ?? 1.5));
   personCtx.clearRect(0, 0, vw, vh);
   personCtx.save();
-  personCtx.filter = 'blur(1.5px)';
+  personCtx.filter = `blur(${edgeSoftness.toFixed(1)}px)`;
   personCtx.drawImage(maskCanvas!, 0, 0, vw, vh);
   personCtx.filter = 'none';
   personCtx.globalCompositeOperation = 'source-in';

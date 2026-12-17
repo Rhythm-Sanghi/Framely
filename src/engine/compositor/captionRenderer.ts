@@ -21,28 +21,33 @@ interface CaptionGroup {
 
 function buildCaptionGroups(
   transcript: TranscriptWord[],
-  maxWordsPerLine: number
+  maxWordsPerLine: number,
+  maxTotalChars = 84
 ): CaptionGroup[] {
   const activeWords = transcript.filter((w) => !w.deleted);
   if (activeWords.length === 0) return [];
 
   const groups: CaptionGroup[] = [];
   let current: TranscriptWord[] = [];
+  let charCount = 0;
 
   for (const word of activeWords) {
     if (word.timing === 'phrase') {
       if (current.length) {
         groups.push({ words: current, startMs: current[0].startMs, endMs: current[current.length - 1].endMs });
         current = [];
+        charCount = 0;
       }
       groups.push({ words: [word], startMs: word.startMs, endMs: word.endMs });
       continue;
     }
     const prev = current[current.length - 1];
     const gap = prev ? word.startMs - prev.endMs : 0;
+    const nextChars = charCount + (current.length > 0 ? 1 : 0) + word.word.trim().length;
     if (
       current.length >= maxWordsPerLine ||
-      (current.length > 0 && gap > 900)
+      (current.length > 0 && gap > 900) ||
+      (current.length > 0 && nextChars > maxTotalChars)
     ) {
       groups.push({
         words: current,
@@ -50,8 +55,10 @@ function buildCaptionGroups(
         endMs: current[current.length - 1].endMs,
       });
       current = [];
+      charCount = 0;
     }
     current.push(word);
+    charCount += (current.length > 1 ? 1 : 0) + word.word.trim().length;
   }
 
   if (current.length > 0) {
@@ -113,7 +120,13 @@ export function drawCaptions(
 ): void {
   if (!config || !config.enabled || !transcript || transcript.length === 0) return;
 
-  const groups = buildCaptionGroups(transcript, Math.max(1, config.maxWordsPerLine));
+  const maxLines = config.maxLines === 1 ? 1 : 2;
+  const maxCharsPerLine = Math.max(18, Math.min(80, config.maxCharsPerLine ?? 42));
+  const groups = buildCaptionGroups(
+    transcript,
+    Math.max(1, config.maxWordsPerLine),
+    maxCharsPerLine * maxLines
+  );
   const activeGroup = groups.find(
     (g) => g.words[0].timing === 'phrase'
       ? sourceTimeMs >= g.startMs && sourceTimeMs < g.endMs
@@ -153,7 +166,7 @@ export function drawCaptions(
       return {
         text,
         width,
-        extraPad: config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.05) : 0,
+        extraPad: config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.06) : 0,
         isActive,
       };
     });
@@ -165,9 +178,9 @@ export function drawCaptions(
 
   const totalTextW = measureLine(wordMetrics);
 
-  // Split into balanced 1-2 lines if exceeding safe width, avoiding 1-word bottom orphans
+  // Split into balanced 1-2 lines if exceeding safe width and maxLines allows 2 lines
   const lines: WordMetric[][] = [];
-  if (totalTextW <= maxContentW || wordMetrics.length <= 2) {
+  if (maxLines === 1 || totalTextW <= maxContentW || wordMetrics.length <= 2) {
     lines.push(wordMetrics);
   } else {
     let bestSplit = Math.ceil(wordMetrics.length / 2);

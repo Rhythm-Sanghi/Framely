@@ -9,6 +9,10 @@ import type {
   SynthMusicPreset,
 } from '../../types/project';
 import { decodeAudioFromBlob } from '../analysis/audioAnalyzer';
+import {
+  resolveVoiceEnhanceIntensity,
+  resolveVoiceEnhanceParams,
+} from '../ai/voiceEnhancement';
 import { synthesizeClickSamples } from './clickSoundSynthesizer';
 
 /**
@@ -129,43 +133,51 @@ export function buildVoiceProcessingGraph(
 } {
   let activeConfig = config;
   let envelopeScale = 1;
+  const initParams = resolveVoiceEnhanceParams(config);
+
   const highPass = ctx.createBiquadFilter();
   highPass.type = 'highpass';
-  highPass.frequency.value = config.voiceEnhance || config.noiseReduction ? 85 : 20;
+  highPass.frequency.value = initParams.highPassHz;
+
+  const humNotch = ctx.createBiquadFilter();
+  humNotch.type = initParams.humNotchHz ? 'notch' : 'allpass';
+  humNotch.frequency.value = initParams.humNotchHz || 60;
+  humNotch.Q.value = initParams.humNotchHz ? initParams.humNotchQ : 0.7;
 
   const warmthEq = ctx.createBiquadFilter();
   warmthEq.type = 'lowshelf';
   warmthEq.frequency.value = 160;
-  warmthEq.gain.value = config.voiceEnhance ? 1.8 : 0;
+  warmthEq.gain.value = initParams.warmthGainDb;
 
   const presenceEq = ctx.createBiquadFilter();
   presenceEq.type = 'peaking';
   presenceEq.frequency.value = 3500;
   presenceEq.Q.value = 1.1;
-  presenceEq.gain.value = config.voiceEnhance ? 2.5 : 0;
+  presenceEq.gain.value = initParams.presenceGainDb;
 
   const deEsser = ctx.createBiquadFilter();
   deEsser.type = 'peaking';
   deEsser.frequency.value = 6800;
   deEsser.Q.value = 2.2;
-  deEsser.gain.value = config.voiceEnhance ? -3.0 : 0;
+  deEsser.gain.value = initParams.deEsserGainDb;
 
   const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.value = config.autoLevel ? -22 : -14;
+  compressor.threshold.value = initParams.compressorThresholdDb;
   compressor.knee.value = 18;
-  compressor.ratio.value = config.voiceEnhance || config.autoLevel ? 4.5 : 1.0;
+  compressor.ratio.value = initParams.compressorRatio;
   compressor.attack.value = 0.004;
   compressor.release.value = 0.18;
 
   const gainNode = ctx.createGain();
   const computeTargetGain = (c: AudioConfig) => {
-    const makeup = c.autoLevel ? 1.35 : 1.0;
-    return c.muted ? 0 : Math.max(0, Math.min(2, c.volume * makeup)) * envelopeScale;
+    const params = resolveVoiceEnhanceParams(c);
+    return c.muted ? 0 : Math.max(0, Math.min(2.2, c.volume * params.makeupGain)) * envelopeScale;
   };
   gainNode.gain.value = computeTargetGain(config);
 
   sourceNode
     .connect(highPass)
+    .connect(humNotch)
     .connect(warmthEq)
     .connect(presenceEq)
     .connect(deEsser)
@@ -176,12 +188,16 @@ export function buildVoiceProcessingGraph(
   return {
     updateConfig: (next: AudioConfig) => {
       activeConfig = next;
-      highPass.frequency.value = next.voiceEnhance || next.noiseReduction ? 85 : 20;
-      warmthEq.gain.value = next.voiceEnhance ? 1.8 : 0;
-      presenceEq.gain.value = next.voiceEnhance ? 2.5 : 0;
-      deEsser.gain.value = next.voiceEnhance ? -3.0 : 0;
-      compressor.threshold.value = next.autoLevel ? -22 : -14;
-      compressor.ratio.value = next.voiceEnhance || next.autoLevel ? 4.5 : 1.0;
+      const p = resolveVoiceEnhanceParams(next);
+      highPass.frequency.value = p.highPassHz;
+      humNotch.type = p.humNotchHz ? 'notch' : 'allpass';
+      humNotch.frequency.value = p.humNotchHz || 60;
+      humNotch.Q.value = p.humNotchHz ? p.humNotchQ : 0.7;
+      warmthEq.gain.value = p.warmthGainDb;
+      presenceEq.gain.value = p.presenceGainDb;
+      deEsser.gain.value = p.deEsserGainDb;
+      compressor.threshold.value = p.compressorThresholdDb;
+      compressor.ratio.value = p.compressorRatio;
       gainNode.gain.value = computeTargetGain(next);
     },
     setEnvelopeScale: (scale: number) => {
@@ -206,6 +222,7 @@ export function buildVoiceProcessingGraph(
     disconnect: () => {
       try {
         highPass.disconnect();
+        humNotch.disconnect();
         warmthEq.disconnect();
         presenceEq.disconnect();
         deEsser.disconnect();
@@ -681,7 +698,8 @@ export async function renderDeterministicExportAudio(
     }
 
     const needsOfflineDsp =
-      project.audioConfig.voiceEnhance ||
+      resolveVoiceEnhanceIntensity(project.audioConfig) !== 'off' ||
+      (project.audioConfig.humFilterHz ?? 0) > 0 ||
       project.audioConfig.noiseReduction ||
       project.audioConfig.autoLevel;
 

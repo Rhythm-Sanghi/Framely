@@ -103,6 +103,8 @@ export interface UIAndPlaybackState {
   isThumbnailModalOpen: boolean;
   isSupportModalOpen: boolean;
   isWalkthroughOpen: boolean;
+  isAiModelsModalOpen: boolean;
+  bypassAudioProcessing: boolean;
   previewQuality: 'auto' | '720p' | '480p';
   isCroppingSource: boolean;
   previewLookId: string | null;
@@ -181,6 +183,8 @@ export interface ProjectActions {
   setThumbnailModalOpen: (open: boolean) => void;
   setSupportModalOpen: (open: boolean) => void;
   setWalkthroughOpen: (open: boolean) => void;
+  setAiModelsModalOpen: (open: boolean) => void;
+  setBypassAudioProcessing: (bypass: boolean) => void;
   setSyncConflictModalOpen: (open: boolean) => void;
   reloadRemoteConflictVersion: () => Promise<boolean>;
   saveConflictAsCopy: () => Promise<Project | null>;
@@ -225,6 +229,7 @@ export interface ProjectActions {
   updateZoomSegment: (id: string, partial: Partial<ZoomSegment>) => void;
   deleteZoomSegment: (id: string) => void;
   setZoomSegments: (segments: ZoomSegment[]) => void;
+  applyZoomSuggestions: (segments: Omit<ZoomSegment, 'id'>[], replaceExisting?: boolean) => void;
 
   // Telemetry & Transcript
   setTelemetry: (telemetry: TelemetryTrack) => void;
@@ -256,6 +261,7 @@ export interface ProjectActions {
   updateRetentionBar: (partial: Partial<RetentionBarConfig>) => void;
   updateLowerThird: (partial: Partial<LowerThirdConfig>) => void;
   addChapter: (timeMs: number, title?: string) => string;
+  applyChapterSuggestions: (chapters: { timeMs: number; title: string }[], replaceExisting?: boolean) => void;
   updateChapter: (id: string, partial: Partial<ChapterMarker>) => void;
   deleteChapter: (id: string) => void;
 }
@@ -485,6 +491,8 @@ export const useProjectStoreBase = create<ProjectStore>()(
       isThumbnailModalOpen: false,
       isSupportModalOpen: false,
       isWalkthroughOpen: false,
+      isAiModelsModalOpen: false,
+      bypassAudioProcessing: false,
       previewQuality: 'auto',
       isCroppingSource: false,
       previewLookId: null,
@@ -540,6 +548,7 @@ export const useProjectStoreBase = create<ProjectStore>()(
           selectedTitleCardId: null,
           detectedSilences: [],
           waveformPeaks: [],
+          bypassAudioProcessing: false,
           isCroppingSource: false,
           previewLookId: null,
           saveStatus: isDemo ? 'idle' : 'saved',
@@ -823,6 +832,8 @@ export const useProjectStoreBase = create<ProjectStore>()(
       setThumbnailModalOpen: (isThumbnailModalOpen) => set({ isThumbnailModalOpen }),
       setSupportModalOpen: (isSupportModalOpen) => set({ isSupportModalOpen }),
       setWalkthroughOpen: (isWalkthroughOpen) => set({ isWalkthroughOpen }),
+      setAiModelsModalOpen: (isAiModelsModalOpen) => set({ isAiModelsModalOpen }),
+      setBypassAudioProcessing: (bypassAudioProcessing) => set({ bypassAudioProcessing }),
       setPreviewQuality: (previewQuality) => set({ previewQuality }),
       setIsCroppingSource: (isCroppingSource) => set({ isCroppingSource }),
 
@@ -905,6 +916,7 @@ export const useProjectStoreBase = create<ProjectStore>()(
       updateZoomSegment: noop,
       deleteZoomSegment: noop,
       setZoomSegments: noop,
+      applyZoomSuggestions: noop,
       setTelemetry: noop,
       setTranscript: noop,
       updateTranscriptWord: noop,
@@ -924,6 +936,7 @@ export const useProjectStoreBase = create<ProjectStore>()(
       updateRetentionBar: noop,
       updateLowerThird: noop,
       addChapter: noopStr,
+      applyChapterSuggestions: noop,
       updateChapter: noop,
       deleteChapter: noop,
     }),

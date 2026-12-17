@@ -1,4 +1,5 @@
-import { lazy, Suspense, useRef } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
+import type { FramingSuggestion } from '../../engine/ai/smartEditing';
 import {
   ChevronLeft,
   X,
@@ -92,6 +93,47 @@ export function InspectorSidebar({
   const addToast = useProjectStore((s) => s.addToast);
 
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const [framingSuggestion, setFramingSuggestion] = useState<FramingSuggestion | null>(null);
+  const [isAnalyzingFraming, setIsAnalyzingFraming] = useState(false);
+
+  const handleAnalyzeSmartFraming = async () => {
+    if (!project) return;
+    setIsAnalyzingFraming(true);
+    try {
+      const [{ loadMediaBlob }, { analyzeSmartFramingFromImageData, sampleVideoFramesRgba }] =
+        await Promise.all([
+          import('../../db/database'),
+          import('../../engine/ai/smartEditing'),
+        ]);
+      const rec = await loadMediaBlob(project.media.screenBlobId);
+      if (!rec) {
+        addToast('Source video not found for framing analysis.', 'error');
+        return;
+      }
+      const nowMs = useProjectStore.getState().currentTimeMs;
+      const frames = await sampleVideoFramesRgba({
+        videoBlob: rec.blob,
+        clips: project.clips,
+        timesMs: [nowMs],
+      });
+      const sample = frames[0];
+      if (!sample) {
+        addToast('Could not sample frame for Smart Framing.', 'error');
+        return;
+      }
+      const suggestion = analyzeSmartFramingFromImageData({
+        rgba: sample.rgba,
+        width: sample.width,
+        height: sample.height,
+        targetAspect: project.canvasStyle.aspectRatio,
+      });
+      setFramingSuggestion(suggestion);
+    } catch {
+      addToast('Smart Framing analysis failed for this frame.', 'error');
+    } finally {
+      setIsAnalyzingFraming(false);
+    }
+  };
 
   if (!project) return null;
   const { canvasStyle, zoomSegments } = project;
@@ -726,6 +768,55 @@ export function InspectorSidebar({
                   16:9 Clean
                 </Button>
               </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full mt-1.5"
+                loading={isAnalyzingFraming}
+                data-testid="suggest-smart-framing-btn"
+                onClick={() => void handleAnalyzeSmartFraming()}
+              >
+                Analyze Smart Framing ({canvasStyle.aspectRatio})
+              </Button>
+              {framingSuggestion && (
+                <div
+                  data-testid="smart-framing-review"
+                  className="mt-2 p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/40 space-y-1.5 text-[11px]"
+                >
+                  <p className="font-medium text-[var(--text-primary)]">
+                    Suggested Crop: L {Math.round(framingSuggestion.sourceCrop.left * 100)}% · R{' '}
+                    {Math.round(framingSuggestion.sourceCrop.right * 100)}%
+                  </p>
+                  <p className="text-[var(--text-secondary)] leading-snug">
+                    {framingSuggestion.reason}
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      data-testid="apply-smart-framing-btn"
+                      onClick={() => {
+                        if (project.trackSettings?.video?.locked) {
+                          addToast('Video track is locked. Unlock it to apply framing crop.', 'info');
+                          return;
+                        }
+                        updateCanvasStyle({ sourceCrop: framingSuggestion.sourceCrop });
+                        setFramingSuggestion(null);
+                        addToast('Applied Smart Framing crop (Ctrl+Z to undo).', 'success');
+                      }}
+                    >
+                      Apply Crop
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setFramingSuggestion(null)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              )}
             </InspectorSection>
 
             <AdvancedSection title="Advanced Frame & Shadow">

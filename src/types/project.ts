@@ -64,6 +64,8 @@ export type CaptionPreset =
 
 export type CaptionFontFamily = 'sans' | 'geometric' | 'mono' | 'serif';
 
+export type VoiceEnhanceIntensity = 'off' | 'light' | 'standard' | 'strong';
+
 export type AnnotationType =
   | 'privacy-blur'
   | 'privacy-mosaic'
@@ -230,6 +232,8 @@ export interface WebcamConfig {
   bgMode: WebcamBgMode;
   bgBlurStrength: number; // 4 - 24px
   bgBackdropColor: string;
+  bgEdgeSoftness?: number; // 0.5 - 3.5px feathering
+  bgQuality?: 'balanced' | 'crisp';
   // Non-destructive per-aspect-ratio overrides & transform
   aspectPlacements?: Partial<Record<AspectRatio, AspectCameraPlacement>>;
   opacity?: number; // 0..1
@@ -243,8 +247,11 @@ export interface AudioConfig {
   fadeOutMs?: number; // 0 - 3000
   silenceThresholdDb: number; // e.g., -42 dB
   minSilenceMs: number; // e.g., 800 ms
+  silencePaddingMs?: number; // 50 - 300 ms
   // V2.0 Studio Voice Enhance
   voiceEnhance: boolean;
+  voiceEnhanceIntensity?: VoiceEnhanceIntensity;
+  humFilterHz?: 0 | 50 | 60;
   noiseReduction: boolean;
   autoLevel: boolean;
 }
@@ -326,6 +333,8 @@ export interface CaptionConfig {
   verticalPosition: number; // 10 - 90 (% from top)
   safeAreaAware?: boolean;
   maxWordsPerLine: number; // 2 - 8
+  maxLines?: 1 | 2;
+  maxCharsPerLine?: number;
   textColor: string;
   highlightColor: string;
 }
@@ -581,7 +590,10 @@ export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
   fadeOutMs: 0,
   silenceThresholdDb: -40,
   minSilenceMs: 650,
+  silencePaddingMs: 120,
   voiceEnhance: false,
+  voiceEnhanceIntensity: 'off',
+  humFilterHz: 0,
   noiseReduction: false,
   autoLevel: false,
 };
@@ -594,6 +606,8 @@ export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
   verticalPosition: 85,
   safeAreaAware: true,
   maxWordsPerLine: 5,
+  maxLines: 2,
+  maxCharsPerLine: 42,
   textColor: '#ffffff',
   highlightColor: '#596FC9',
 };
