@@ -135,15 +135,21 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!unknownPath) return;
-    document.title = 'Page not found — Framely';
+    const h = window.location.hostname;
+    const isPreviewHost = h.endsWith('.workers.dev') || h.endsWith('.pages.dev');
+    if (!unknownPath && !isPreviewHost) return;
+    if (unknownPath) {
+      document.title = 'Page not found — Framely';
+    }
     const meta = document.createElement('meta');
     meta.name = 'robots';
-    meta.content = 'noindex';
+    meta.content = isPreviewHost ? 'noindex, nofollow' : 'noindex';
     document.head.appendChild(meta);
     return () => {
       meta.remove();
-      document.title = 'Framely — Free Browser Screen Recorder & Video Editor';
+      if (unknownPath) {
+        document.title = 'Framely — Free Browser Screen Recorder & Video Editor';
+      }
     };
   }, [unknownPath]);
 

@@ -67,3 +67,36 @@
 
 /tools/*
   Cache-Control: public, max-age=300, must-revalidate
+
+/screen-recorder/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/video-editor/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/webcam-recorder/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/auto-captions/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/audio-cleanup/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/auto-zoom/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/for-developers/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/for-educators/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/for-creators/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/loom-alternative/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/screen-studio-alternative/*
+  Cache-Control: public, max-age=300, must-revalidate

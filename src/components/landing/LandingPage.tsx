@@ -860,7 +860,7 @@ export function LandingPage() {
               </button>
             </div>
 
-            <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-8 text-[13px]">
+            <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-6 sm:gap-8 text-[13px]">
               <div className="space-y-3">
                 <h3 className="font-medium text-[var(--text-primary)]">Product</h3>
                 <ul className="space-y-2 text-[var(--text-secondary)]">
@@ -889,13 +889,49 @@ export function LandingPage() {
                     </button>
                   </li>
                   <li>
-                    <a href="#examples" className="hover:text-[var(--text-primary)]">
-                      Feature examples
+                    <a href="/screen-recorder/" className="hover:text-[var(--text-primary)]">
+                      Screen Recorder
                     </a>
                   </li>
                   <li>
-                    <a href="/tools/" className="hover:text-[var(--text-primary)]">
-                      Tools directory
+                    <a href="/video-editor/" className="hover:text-[var(--text-primary)]">
+                      Video Editor
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/auto-captions/" className="hover:text-[var(--text-primary)]">
+                      Auto Captions
+                    </a>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3">
+                <h3 className="font-medium text-[var(--text-primary)]">Use Cases</h3>
+                <ul className="space-y-2 text-[var(--text-secondary)]">
+                  <li>
+                    <a href="/for-developers/" className="hover:text-[var(--text-primary)]">
+                      For Developers
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/for-educators/" className="hover:text-[var(--text-primary)]">
+                      For Educators
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/for-creators/" className="hover:text-[var(--text-primary)]">
+                      For Creators
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/loom-alternative/" className="hover:text-[var(--text-primary)]">
+                      Loom Alternative
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/screen-studio-alternative/" className="hover:text-[var(--text-primary)]">
+                      Screen Studio Alternative
                     </a>
                   </li>
                 </ul>
@@ -907,6 +943,11 @@ export function LandingPage() {
                   <li>
                     <a href="/docs/" className="hover:text-[var(--text-primary)]">
                       User guide
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/tools/" className="hover:text-[var(--text-primary)]">
+                      Tools directory
                     </a>
                   </li>
                   <li>
@@ -925,7 +966,7 @@ export function LandingPage() {
                       onClick={() => openInfoModal('compatibility')}
                       className="hover:text-[var(--text-primary)] cursor-pointer text-left"
                     >
-                      Quick compatibility summary
+                      Quick support check
                     </button>
                   </li>
                 </ul>
@@ -994,7 +1035,14 @@ export function LandingPage() {
 
           <div className="pt-6 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
             <span>framely.works · MIT License</span>
-            <span>Open-source client-side recording studio</span>
+            <div className="flex flex-wrap items-center gap-4">
+              <a href="https://x.com/framelyworks" target="_blank" rel="noreferrer" className="hover:text-[var(--text-primary)]">X</a>
+              <a href="https://bsky.app/profile/framely.bsky.social" target="_blank" rel="noreferrer" className="hover:text-[var(--text-primary)]">Bluesky</a>
+              <a href="https://youtube.com/@framelyworks" target="_blank" rel="noreferrer" className="hover:text-[var(--text-primary)]">YouTube</a>
+              <a href="https://instagram.com/framelyworks" target="_blank" rel="noreferrer" className="hover:text-[var(--text-primary)]">Instagram</a>
+              <a href="https://www.threads.com/@framelyworks" target="_blank" rel="noreferrer" className="hover:text-[var(--text-primary)]">Threads</a>
+              <a href="https://reddit.com/user/framelyworks/" target="_blank" rel="noreferrer" className="hover:text-[var(--text-primary)]">Reddit</a>
+            </div>
           </div>
         </div>
       </footer>
