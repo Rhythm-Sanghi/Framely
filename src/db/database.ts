@@ -421,6 +421,9 @@ export async function cleanupOrphanedStorage(): Promise<number> {
   return removed;
 }
 
+// Chromium can also enumerate a browser-owned .crswap during a write.
+export const OPFS_EXPORT_NAME = /^framely_stream_(\d+)(?:_[a-z0-9]+)?\.(?:mp4|wav)$/i;
+
 export async function isOpfsTempLocked(tempName: string): Promise<boolean> {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   // Fail conservatively when Web Locks is unsupported: if cross-tab ownership cannot be proven, retain the file
@@ -458,7 +461,7 @@ export async function cleanupUnlockedOpfsTempFiles(): Promise<{
     }
     const candidates: string[] = [];
     for await (const [name, handle] of entriesFn.call(root)) {
-      if (handle.kind === 'file' && /^framely_stream_/i.test(name)) {
+      if (handle.kind === 'file' && OPFS_EXPORT_NAME.test(name)) {
         candidates.push(name);
       }
     }

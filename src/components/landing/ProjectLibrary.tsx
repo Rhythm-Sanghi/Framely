@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   countSharedMediaReferences,
+  OPFS_EXPORT_NAME,
   loadMediaBlob,
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
@@ -256,7 +257,7 @@ export function ProjectLibrary({
         let count = 0;
         let bytes = 0;
         for await (const [name, handle] of entries.call(root)) {
-          if (!/^framely_stream_/i.test(name)) continue;
+          if (!OPFS_EXPORT_NAME.test(name)) continue;
           if (handle.kind === 'file') {
             const file = await (handle as FileSystemFileHandle).getFile().catch(() => null);
             count += 1;

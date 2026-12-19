@@ -497,8 +497,6 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
 
-    // Create a genuine noisy 3-second 1080p clip and split/duplicate via timeline or repeated clip entries to >= 28s
-    // so 4K @ 60fps Lossless (~51 Mbps) produces an authentic >150 MB MP4 into OPFS without mocking sizes.
     // Create a genuine 3s high-entropy clip (640x360 @ 18 Mbps preserves sharp pixel noise & fast VP8 seek),
     // repeated cleanly to 28.0s so 4K @ 60fps Lossless (~51 Mbps) produces an authentic >150 MB MP4 into OPFS.
     const noisyClip = path.join(testInfo.outputDir, 'noisy-hd.webm');
@@ -542,14 +540,6 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.reload();
     await page.getByRole('button', { name: 'Resume latest' }).click();
     await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 20_000 });
-
-    // Clean preexisting OPFS temp files
-    await page.evaluate(async () => {
-      const root = await navigator.storage.getDirectory();
-      for await (const [name] of (root as unknown as { entries: () => AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-        if (name.startsWith('framely_stream_')) await root.removeEntry(name).catch(() => {});
-      }
-    });
 
     await page.getByRole('button', { name: 'Export Video' }).click();
     await page.getByRole('button', { name: '4k' }).click();

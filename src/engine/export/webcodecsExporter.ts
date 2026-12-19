@@ -1,3 +1,4 @@
+import { isOpfsTempLocked, OPFS_EXPORT_NAME } from '../../db/database';
 import {
   ArrayBufferTarget,
   FileSystemWritableFileStreamTarget,
@@ -56,57 +57,44 @@ const activeOpfsTempNames = new Set<string>();
 const opfsLockReleasers = new Map<string, () => void>();
 const STALE_OPFS_TEMP_MAX_AGE_MS = 30 * 60 * 1000;
 
-function acquireOpfsCrossTabLock(tempName: string): void {
-  if (opfsLockReleasers.has(tempName)) return;
-  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-  if (!locks || typeof locks.request !== 'function') return;
-  let released = false;
-  let releaseFn: (() => void) | null = null;
-  const release = () => {
-    released = true;
-    releaseFn?.();
-    releaseFn = null;
-  };
-  opfsLockReleasers.set(tempName, release);
-  void locks
-    .request(`framely_opfs_${tempName}`, { mode: 'exclusive' }, () => {
-      if (released) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        releaseFn = resolve;
-      });
-    })
-    .catch(() => {});
-}
-
-function releaseOpfsTempLock(tempName: string): void {
-  activeOpfsTempNames.delete(tempName);
-  const rel = opfsLockReleasers.get(tempName);
-  if (rel) {
-    opfsLockReleasers.delete(tempName);
-    rel();
+export async function openOpfsTempFile(root: FileSystemDirectoryHandle, extension: 'mp4' | 'wav') {
+  const tempName = `framely_stream_${Date.now()}_${crypto.randomUUID().replaceAll('-', '')}.${extension}`;
+  // Take ownership before the file becomes visible to another tab's storage cleanup.
+  if (navigator.locks?.request) {
+    await new Promise<void>((resolve, reject) => {
+      void navigator.locks.request(`framely_opfs_${tempName}`, { ifAvailable: true }, (lock) => {
+        if (!lock) throw new Error('Temporary export file already in use.');
+        return new Promise<void>((release) => {
+          opfsLockReleasers.set(tempName, release);
+          resolve();
+        });
+      }).catch(reject);
+    });
+  }
+  activeOpfsTempNames.add(tempName);
+  try {
+    const handle = await root.getFileHandle(tempName, { create: true });
+    return { tempName, writable: await handle.createWritable() };
+  } catch (error) {
+    await discardOpfsTempFile(root, tempName);
+    throw error;
   }
 }
 
-async function isOpfsFileLockedCrossTab(tempName: string): Promise<boolean> {
-  if (activeOpfsTempNames.has(tempName)) return true;
-  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-  if (!locks || typeof locks.request !== 'function') return false;
+export async function discardOpfsTempFile(root: FileSystemDirectoryHandle, tempName: string): Promise<void> {
   try {
-    const acquired = await locks.request(
-      `framely_opfs_${tempName}`,
-      { mode: 'exclusive', ifAvailable: true },
-      (lock) => Boolean(lock)
-    );
-    return !acquired;
-  } catch {
-    return false;
+    await root.removeEntry(tempName).catch(() => {});
+  } finally {
+    activeOpfsTempNames.delete(tempName);
+    opfsLockReleasers.get(tempName)?.();
+    opfsLockReleasers.delete(tempName);
   }
 }
 
 export async function pruneStaleOpfsTempFiles(
   opfsRoot: FileSystemDirectoryHandle,
   maxAgeMs = STALE_OPFS_TEMP_MAX_AGE_MS,
-  isLocked: (name: string) => Promise<boolean> = isOpfsFileLockedCrossTab
+  isLocked: (name: string) => Promise<boolean> = isOpfsTempLocked
 ): Promise<void> {
   const entriesFn = (
     opfsRoot as unknown as {
@@ -118,7 +106,7 @@ export async function pruneStaleOpfsTempFiles(
   try {
     for await (const [name] of entriesFn.call(opfsRoot)) {
       if (activeOpfsTempNames.has(name)) continue;
-      const match = /^framely_stream_(\d+)(?:_[a-z0-9]+)?\.mp4$/i.exec(name);
+      const match = OPFS_EXPORT_NAME.exec(name);
       if (!match) continue;
       const createdAt = Number(match[1]);
       if (Number.isFinite(createdAt) && now - createdAt >= maxAgeMs) {
@@ -143,10 +131,7 @@ export async function createDeferredOpfsBlobResult(
   // Keep a disk-backed File/Blob slice rather than loading the entire OPFS file into JS heap
   const opfsBlob =
     file.type === 'video/mp4' ? file : file.slice(0, file.size, 'video/mp4');
-  const cleanup = async () => {
-    releaseOpfsTempLock(tempName);
-    await opfsRoot.removeEntry(tempName).catch(() => {});
-  };
+  const cleanup = () => discardOpfsTempFile(opfsRoot, tempName);
   return { blob: opfsBlob, cleanup };
 }
 
@@ -470,17 +455,8 @@ export async function exportWithWebCodecs(
       try {
         opfsRoot = await navigator.storage.getDirectory();
         await pruneStaleOpfsTempFiles(opfsRoot);
-        opfsTempName = `framely_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`;
-        activeOpfsTempNames.add(opfsTempName);
-        acquireOpfsCrossTabLock(opfsTempName);
-        const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
-        opfsWritable = await handle.createWritable();
+        ({ tempName: opfsTempName, writable: opfsWritable } = await openOpfsTempFile(opfsRoot, 'mp4'));
       } catch (opfsInitErr) {
-        if (opfsTempName) {
-          releaseOpfsTempLock(opfsTempName);
-          await opfsRoot?.removeEntry(opfsTempName).catch(() => {});
-        }
-        opfsTempName = null;
         opfsRoot = null;
         opfsWritable = null;
         if (estBytes > 150 * 1024 * 1024) {
@@ -1053,8 +1029,7 @@ export async function exportWithWebCodecs(
       await opfsWritable.abort().catch(() => {});
     }
     if (opfsRoot && opfsTempName) {
-      releaseOpfsTempLock(opfsTempName);
-      await opfsRoot.removeEntry(opfsTempName).catch(() => {});
+      await discardOpfsTempFile(opfsRoot, opfsTempName);
     }
     if (usedSegmentation) {
       await import('../vision/cameraSegmenter')

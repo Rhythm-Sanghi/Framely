@@ -251,20 +251,21 @@ test('BUG-07 unknown-size Clusters, truncated final Cluster, and audio-only WebM
 });
 
 test('BUG-06 isOpfsTempLocked fails conservatively without Web Locks & SW lifecycle blocks save error', async () => {
-  // Unlocked when Web Locks API is present and no lock is held
-  assert.equal(await isOpfsTempLocked('framely_stream_1000_free.mp4'), false);
-
-  // Conservatively locked when navigator.locks is unsupported
+  // Exercise both states even on CI runtimes without native Web Locks.
   const origDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
-  Object.defineProperty(globalThis.navigator, 'locks', {
-    value: undefined,
-    configurable: true,
-  });
   try {
+    Object.defineProperty(globalThis.navigator, 'locks', {
+      configurable: true,
+      value: { request: async (_key: string, _opts: unknown, callback: (lock: object) => boolean) => callback({}) },
+    });
+    assert.equal(await isOpfsTempLocked('framely_stream_1000_free.mp4'), false);
+    Object.defineProperty(globalThis.navigator, 'locks', { value: undefined, configurable: true });
     assert.equal(await isOpfsTempLocked('framely_stream_1000_unknown.mp4'), true);
   } finally {
     if (origDesc) {
       Object.defineProperty(globalThis.navigator, 'locks', origDesc);
+    } else {
+      Reflect.deleteProperty(globalThis.navigator, 'locks');
     }
   }
 

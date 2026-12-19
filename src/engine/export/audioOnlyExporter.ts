@@ -13,7 +13,7 @@ import {
 } from './exportConfig';
 import { sanitizeExportFilename } from './filenameUtils';
 import { validateCompletedOutput, type OutputValidationResult } from './outputValidator';
-import { createDeferredOpfsBlobResult, pruneStaleOpfsTempFiles } from './webcodecsExporter';
+import { createDeferredOpfsBlobResult, discardOpfsTempFile, openOpfsTempFile, pruneStaleOpfsTempFiles } from './webcodecsExporter';
 
 export type AudioOnlyFormat = 'wav' | 'm4a' | 'webm-opus';
 
@@ -179,15 +179,11 @@ export async function exportAudioOnly(
         try {
           opfsRoot = await navigator.storage.getDirectory();
           await pruneStaleOpfsTempFiles(opfsRoot);
-          opfsTempName = `framely_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.wav`;
-          const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
-          opfsWritable = await handle.createWritable();
-          await opfsWritable.write(new Uint8Array(header));
+          ({ tempName: opfsTempName, writable: opfsWritable } = await openOpfsTempFile(opfsRoot, 'wav'));
         } catch {
           opfsRoot = null;
-          opfsTempName = null;
-          opfsWritable = null;
         }
+        if (opfsWritable) await opfsWritable.write(new Uint8Array(header));
       }
 
       const blobParts: BlobPart[] = opfsWritable ? [] : [new Blob([new Uint8Array(header)], { type: 'audio/wav' })];
@@ -238,7 +234,6 @@ export async function exportAudioOnly(
         const deferred = await createDeferredOpfsBlobResult(rootRef, nameRef);
         wavBlob = deferred.blob.slice(0, deferred.blob.size, 'audio/wav');
         cleanup = deferred.cleanup;
-        opfsTempName = null;
       } else {
         wavBlob = new Blob(blobParts, { type: 'audio/wav' });
       }
@@ -251,9 +246,10 @@ export async function exportAudioOnly(
       });
       const validation = await validateCompletedOutput(wavBlob, 'wav');
       if (validation.status === 'invalid') {
-        await cleanup?.();
         throw new Error(validation.note);
       }
+      signal.throwIfAborted();
+      opfsTempName = null;
 
       const filename = sanitizeExportFilename(baseName, 'wav');
       return {
@@ -297,13 +293,9 @@ export async function exportAudioOnly(
         try {
           opfsRoot = await navigator.storage.getDirectory();
           await pruneStaleOpfsTempFiles(opfsRoot);
-          opfsTempName = `framely_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`;
-          const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
-          opfsWritable = await handle.createWritable();
+          ({ tempName: opfsTempName, writable: opfsWritable } = await openOpfsTempFile(opfsRoot, 'mp4'));
         } catch {
           opfsRoot = null;
-          opfsTempName = null;
-          opfsWritable = null;
         }
       }
 
@@ -441,7 +433,6 @@ export async function exportAudioOnly(
         const deferred = await createDeferredOpfsBlobResult(opfsRoot, opfsTempName);
         outBlob = deferred.blob.slice(0, deferred.blob.size, 'audio/mp4');
         cleanup = deferred.cleanup;
-        opfsTempName = null;
       } else {
         const buf = (muxer.target as ArrayBufferTarget).buffer;
         outBlob = new Blob([buf], { type: 'audio/mp4' });
@@ -455,9 +446,10 @@ export async function exportAudioOnly(
       });
       const validation = await validateCompletedOutput(outBlob, 'm4a');
       if (validation.status === 'invalid') {
-        await cleanup?.();
         throw new Error(validation.note);
       }
+      signal.throwIfAborted();
+      opfsTempName = null;
 
       return {
         blob: outBlob,
@@ -600,7 +592,7 @@ export async function exportAudioOnly(
       await opfsWritable.abort().catch(() => {});
     }
     if (opfsRoot && opfsTempName) {
-      await opfsRoot.removeEntry(opfsTempName).catch(() => {});
+      await discardOpfsTempFile(opfsRoot, opfsTempName);
     }
     clock.dispose();
   }
