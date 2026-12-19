@@ -1,30 +1,72 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
-test('homepage poster stays visible on slow mobile with reduced motion and failed playback', async ({ page, browserName }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  if (browserName === 'chromium') {
-    const session = await page.context().newCDPSession(page);
-    await session.send('Network.enable');
-    await session.send('Network.emulateNetworkConditions', {
-      offline: false, latency: 150, downloadThroughput: 180_000, uploadThroughput: 80_000,
+// Windows WebKit reports the scaled playback surface once rendering starts.
+// Record the dimensions at metadata load, before the first resize.
+async function captureIntrinsicSize(clip: Locator) {
+  await clip.evaluate((v: HTMLVideoElement) => {
+    v.addEventListener('loadedmetadata', () => {
+      v.dataset.nativeSize = v.videoWidth + 'x' + v.videoHeight;
+    }, { once: true });
+  });
+}
+
+test.describe('Simulated media responses', () => {
+  // A controlling worker can satisfy requests outside Playwright's route handlers.
+  test.use({ serviceWorkers: 'block' });
+
+  test('homepage poster stays visible on slow mobile with reduced motion and failed playback', async ({ page, browserName }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    if (browserName === 'chromium') {
+      const session = await page.context().newCDPSession(page);
+      await session.send('Network.enable');
+      await session.send('Network.emulateNetworkConditions', {
+        offline: false, latency: 150, downloadThroughput: 180_000, uploadThroughput: 80_000,
+      });
+    }
+    const requests: string[] = [];
+    page.on('request', request => requests.push(request.url()));
+    await page.route('**/*.mp4', route => route.abort());
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    const hero = page.locator('.flagship');
+    const box = await hero.boundingBox();
+    await hero.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+    expect(await hero.boundingBox()).toEqual(box);
+    expect(requests.filter(url => /\/(feature-review-mobile|studio-edit)\.webp$/.test(url))).toEqual([
+      new URL('/media/showcase/campaign/feature-review-mobile.webp', page.url()).href,
+    ]);
+    expect(requests.filter(url => url.endsWith('.mp4'))).toEqual([]);
+    await hero.getByRole('button').click();
+    await expect(hero.getByRole('status')).toHaveText('Video unavailable');
+    await expect(hero.locator('img')).toBeVisible();
+  });
+
+  test('the preview seeks on static hosts without byte ranges and reuses its download', async ({ page }) => {
+    let downloads = 0;
+    await page.route('**/studio-edit.mp4', route => {
+      downloads++;
+      return route.fulfill({
+        status: 200,
+        contentType: 'video/mp4',
+        path: 'public/media/showcase/campaign/studio-edit.mp4',
+      });
     });
-  }
-  const requests: string[] = [];
-  page.on('request', request => requests.push(request.url()));
-  await page.route('**/*.mp4', route => route.abort());
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
-  const hero = page.locator('.flagship');
-  const box = await hero.boundingBox();
-  await hero.locator('img').evaluate((img: HTMLImageElement) => img.decode());
-  expect(await hero.boundingBox()).toEqual(box);
-  expect(requests.filter(url => /\/(feature-review-mobile|studio-edit)\.webp$/.test(url))).toEqual([
-    new URL('/media/showcase/campaign/feature-review-mobile.webp', page.url()).href,
-  ]);
-  expect(requests.filter(url => url.endsWith('.mp4'))).toEqual([]);
-  await hero.getByRole('button').click();
-  await expect(hero.getByRole('status')).toHaveText('Video unavailable');
-  await expect(hero.locator('img')).toBeVisible();
+    await page.goto('/');
+    const hero = page.locator('.flagship');
+    await expect(hero.locator('img')).toHaveAttribute('src', '/media/showcase/campaign/studio-edit.webp');
+    expect(downloads).toBe(0);
+    const button = hero.getByRole('button');
+    await button.press('Enter');
+    await expect(button).toHaveAccessibleName(/^Pause /);
+    await button.press('Space');
+    await hero.getByRole('slider').press('End');
+    const media = hero.locator('video');
+    await expect.poll(() => media.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(14);
+    await hero.getByRole('slider').press('Home');
+    await button.press('Enter');
+    await expect(button).toHaveAccessibleName(/^Pause /);
+    expect(downloads).toBe(1);
+  });
 });
 
 test('showcase controls play and pause real muted inline clips with the keyboard', async ({ page }) => {
@@ -37,7 +79,7 @@ test('showcase controls play and pause real muted inline clips with the keyboard
     await button.press('Enter');
     await expect(button).toHaveAccessibleName(/^Pause /);
     expect(await video.evaluate((v: HTMLVideoElement) =>
-      v.loop && v.muted && v.playsInline && v.videoWidth > 0)).toBe(true);
+      v.loop && v.muted && v.hasAttribute('playsinline') && (v.playsInline ?? true) && v.videoWidth > 0)).toBe(true);
     await button.press('Space');
     await expect(video).toHaveJSProperty('paused', true);
     await expect(button).toHaveAccessibleName(/^(Play|Watch the edit) /);
@@ -96,12 +138,17 @@ test('hero stays in reach and seeking works with reduced motion', async ({ page 
     await page.setViewportSize({ width, height });
     await expect(play).toBeInViewport({ ratio: 1 });
     await expect(page.locator('.head-actions .record-action')).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const viewport = await page.evaluate(() => ({
+      width: innerWidth,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }));
+    expect(viewport).toEqual({ width, overflow: 0 });
   }
-  await play.press('Enter');
   const clip = page.locator('.flagship video');
+  await captureIntrinsicSize(clip);
+  await play.press('Enter');
   await expect(clip).toHaveJSProperty('duration', 15);
-  await expect(clip).toHaveJSProperty('videoWidth', 1280);
+  await expect(clip).toHaveAttribute('data-native-size', '1280x720');
   await expect(page.locator('.flagship a')).toHaveAttribute('href', '/media/showcase/campaign/studio-edit.mp4');
   const pause = page.locator('.flagship button');
   await expect(pause).toHaveAccessibleName(/^Pause /);
@@ -113,29 +160,26 @@ test('hero stays in reach and seeking works with reduced motion', async ({ page 
   await expect.poll(() => page.locator('.flagship video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1);
 });
 
-test('the preview seeks on static hosts without byte ranges and reuses its download', async ({ page }) => {
-  let downloads = 0;
-  await page.route('**/studio-edit.mp4', route => {
-    downloads++;
-    return route.fulfill({
-      status: 200,
-      contentType: 'video/mp4',
-      path: 'public/media/showcase/campaign/studio-edit.mp4',
-    });
+test('the hero retries over HTTP if a browser cannot decode local MP4 URLs', async ({ page }) => {
+  await page.addInitScript(() => {
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = source => create(source instanceof Blob && source.type === 'video/mp4'
+      ? new Blob(['unreadable'], { type: 'video/mp4' })
+      : source);
   });
   await page.goto('/');
   const hero = page.locator('.flagship');
-  await expect(hero.locator('img')).toHaveAttribute('src', '/media/showcase/campaign/studio-edit.webp');
-  expect(downloads).toBe(0);
   const button = hero.getByRole('button');
+  const clip = hero.locator('video');
+  await captureIntrinsicSize(clip);
   await button.press('Enter');
   await expect(button).toHaveAccessibleName(/^Pause /);
+  await expect(clip).toHaveAttribute('src', '/media/showcase/campaign/studio-edit.mp4');
+  await expect(clip).toHaveAttribute('data-native-size', '1280x720');
   await button.press('Space');
   await hero.getByRole('slider').press('End');
-  const media = hero.locator('video');
-  await expect.poll(() => media.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(14);
-  await hero.getByRole('slider').press('Home');
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(14);
   await button.press('Enter');
   await expect(button).toHaveAccessibleName(/^Pause /);
-  expect(downloads).toBe(1);
+  await expect(clip).toHaveAttribute('src', '/media/showcase/campaign/studio-edit.mp4');
 });

@@ -18,6 +18,10 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
   const [failed, setFailed] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(hero?.seconds ?? 0);
+  // WebKit can start the fallback request before React attaches the img to
+  // its picture. Match the initial viewport, then let the sources handle resize.
+  const [fallbackPoster] = useState(() =>
+    hero && matchMedia('(max-width: 620px)').matches ? hero.mobilePoster : poster);
 
   useEffect(() => {
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -42,7 +46,7 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
     try {
       // Workers can return the full MP4 for Range requests. A local URL makes
       // the small, user-requested showcase seekable even on those responses.
-      if (hero && !previewUrl.current) {
+      if (hero && !media.hasAttribute('src')) {
         const request = new AbortController();
         pending.current = request;
         setLoading(true);
@@ -53,7 +57,18 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
         previewUrl.current = URL.createObjectURL(clip);
         media.src = previewUrl.current;
       }
-      await media.play();
+      try {
+        await media.play();
+      } catch (error) {
+        // Some WebKit builds can decode this MP4 over HTTP but reject blob URLs.
+        // Retry the public asset once and keep that source on subsequent plays.
+        if (!previewUrl.current || player.current !== media ||
+            !(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
+        URL.revokeObjectURL(previewUrl.current);
+        previewUrl.current = null;
+        media.src = video;
+        await media.play();
+      }
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
     } finally {
@@ -69,7 +84,8 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
       <div>
         <picture>
           {hero && <source media="(max-width: 620px)" srcSet={hero.mobilePoster} />}
-          <img alt={description} src={poster} loading={hero ? 'eager' : 'lazy'}
+          {hero && <source srcSet={poster} />}
+          <img alt={description} src={hero ? fallbackPoster : poster} loading={hero ? 'eager' : 'lazy'}
             fetchPriority={hero ? 'high' : 'auto'} />
         </picture>
         {!failed && <video ref={player} muted playsInline loop preload="none" aria-label={description}
@@ -78,7 +94,10 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
           onTimeUpdate={hero ? event => setTime(event.currentTarget.currentTime) : undefined}
           onPlaying={() => { setPlaying(true); setStarted(true); }}
           onPause={() => setPlaying(false)}
-          onError={() => setFailed(true)} />}
+          onError={() => {
+            // While starting the hero, play() handles rejection and the HTTP retry.
+            if (!pending.current) setFailed(true);
+          }} />}
       </div>
       {failed ? <span className="frame-error" role="status">Video unavailable</span> :
         <button className="frame-toggle"
