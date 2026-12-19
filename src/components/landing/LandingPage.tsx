@@ -586,6 +586,7 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
           <a href="#top" aria-label="Framely home"><BrandLockup height={34} theme={theme} /></a>
           <nav aria-label="Primary navigation">
             <a href="#local-projects">Projects</a>
+            <a href={docsUrl}>Docs</a>
             <a href="#features">Features</a>
             <button title="Voluntary financial support for Framely" data-testid="nav-support-btn" onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
@@ -707,12 +708,12 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
           )}
 
           <h1 id="hero-heading">Great recordings.<br /><span>Even better results.</span></h1>
-          <p className="intro">Record, refine and create beautiful videos. <span>Right in your browser.</span></p>
+          <p className="intro">Record your screen in the browser. <span>Add smooth zooms, captions and a custom frame.</span></p>
           {!supportsDisplayCapture && (
             <p className="text-sm mt-4">Use your device’s built-in screen recorder and import the video here.</p>
           )}
           <HeroProof />
-          <p className="local-note"><LockKeyhole size={15} />Private by design. No downloads required.</p>
+          <p className="local-note"><LockKeyhole size={15} />Your recordings stay on this device.</p>
           <div className="home-utilities">
             <button disabled={isGeneratingDemo} onClick={() => void handleLaunchDemo()}>
               {isGeneratingDemo ? 'Preparing demo…' : 'Try the demo'}

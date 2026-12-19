@@ -56,13 +56,13 @@
 }
 .record-action:hover { background: var(--action-primary-hover) }
 .record-action:active, .home-page .frame-toggle:active { background: var(--action-primary-pressed) }
-.home-hero { text-align: center; padding-top: clamp(38px,4vw,68px) }
+.home-hero { text-align: center; padding-top: clamp(36px,3vw,54px) }
 .home-hero > div:first-child { margin-bottom: 32px; text-align: left; background: var(--bg-panel); color: var(--text-primary) }
 .home-hero h1, .home-page :where(main) h2 {
   font-size: clamp(48px, 5.65vw, 84px); line-height: 1.02; font-weight: 600; letter-spacing: -.065em;
 }
 .home-hero h1 span { color: var(--text-accent) }
-.intro { font-size: clamp(18px,1.48vw,22px); line-height: 1.45; color: var(--muted); letter-spacing: -.032em; margin: 22px auto 0 }
+.intro { font-size: clamp(18px,1.48vw,22px); line-height: 1.45; color: var(--muted); letter-spacing: -.032em; margin: 18px auto 0 }
 .product-frame {
   position: relative; overflow: hidden; aspect-ratio: 16/9;
   background: #111116; border-radius: 18px; border: 1px solid #ffffff38;
@@ -70,28 +70,13 @@
 }
 .product-frame :is(img,video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover }
 
-.flagship>div:not(.checklist) :is(img,video) { object-fit: contain }
 .flagship {
-  margin: 104px auto 0; width: min(100%, 1040px); aspect-ratio: 16/10;
-  overflow: visible; border-radius: 24px;
-  background:
-    radial-gradient(ellipse 64% 105% at 100% 0, #ffdfbe, transparent 80%),
-    radial-gradient(ellipse 68% 105% at 0 100%, #4842cb, transparent 80%),
-    linear-gradient(135deg, #b1bbff, #a789fc 52%, #ef9eba);
-  box-shadow: 0 28px 64px -35px #24135677, inset 0 1px #ffffff40;
+  margin: 96px auto 0; width: min(100%, 1040px);
+  overflow: visible; border-color: var(--line);
+  box-shadow: 0 22px 56px -24px #16276466, 0 0 0 6px var(--panel);
 }
-.flagship::before {
-  content: ""; position: absolute; inset: 0; border-radius: inherit;
-  background: repeating-radial-gradient(ellipse 85% 160% at 92% 130%, transparent 0 12%, #fff2 12.1%, transparent 12.3% 16%);
-}
-.checklist {
-  position: absolute; inset: 10% auto auto 50%; width: 51%; aspect-ratio: 1.08;
-  transform: translateX(-50%); overflow: hidden; border-radius: 4%;
-  box-shadow: 0 30px 60px -15px #2014418c, 0 4px 15px #26145242;
-}
-.checklist :is(img,video) {
-  height: 119%; top: -8%;
-}
+.flagship :is(img,video) { object-fit: contain; border-radius: inherit }
+.flagship > div, .flagship picture { border-radius: inherit }
 .frame-toggle, .frame-error { position: absolute; bottom: 12px; left: 12px; min-height: 44px; min-width: 44px; border-radius: 42px;
   justify-content: center; background: #211f2bf5; color: white; border: 1px solid #ffffff50; font-size: 14px; font-weight: 500 }
 .flagship :is(.frame-toggle,.frame-error) {
@@ -101,7 +86,11 @@
 }
 .flagship button span { border-left: 1px solid var(--line); padding-left: 11px; font-weight: 500 }
 .home-page .frame-toggle:hover { background: var(--action-primary); color: var(--text-on-brand) }
-.flagship input { position: absolute; width: 70%; left: 15%; bottom: 0; height: 24px; accent-color: var(--action-primary-pressed) }
+.flagship input, .preview-link { position: absolute; top: 100%; height: 44px; margin-top: 6px }
+.flagship input { left: 0; width: calc(100% - 98px); cursor: pointer; accent-color: var(--action-primary) }
+.preview-link { right: 0; display: flex; align-items: center; color: var(--text-accent); font-size: 14px }
+.preview-link:hover { text-decoration: underline }
+.flagship + .local-note { margin-top: 52px }
 
 .local-note, .home-utilities { justify-content: center; gap: 8px; color: var(--muted); font-size: 14px; letter-spacing: -.015em }
 .local-note { margin-top: 32px }
@@ -141,7 +130,8 @@
   #features article { display: flex; flex-direction: column; gap: 32px; padding: 65px 0; align-items: stretch }
   #features article:nth-of-type(even) figure { order: 0 }
   .story li { padding-inline: 8% }
-  .home-head > div { gap: 22px }
+  .home-head > div { gap: 14px }
+  .home-head div nav { gap: 18px }
   .intro span { display: block }
 }
 @media(max-width: 767px) {
@@ -166,10 +156,9 @@
   .intro { font-size: 17px; max-width: 34ch; text-wrap: balance; margin-top: 18px }
   .intro span { display: inline }
   .product-frame { border-radius: 12px }
-  .flagship { aspect-ratio: 1; margin-top: 90px }
-  .checklist { width: 90%; top: 9% }
+  .flagship { margin-top: 90px }
   .flagship :is(.frame-toggle,.frame-error) { top: -68px; font-size: 13px }
-  .local-note { font-size: 12px; margin-top: 23px; gap: 5px }
+  .local-note { font-size: 12px; gap: 5px }
   .home-page :is(.story,article,.home-privacy) p { font-size: 17px }
   .home-page :is(.story,.home-privacy,.home-close) h2 { font-size: 36px }
 }

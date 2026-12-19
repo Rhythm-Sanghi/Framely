@@ -18,7 +18,9 @@ test('homepage poster stays visible on slow mobile with reduced motion and faile
   const box = await hero.boundingBox();
   await hero.locator('img').evaluate((img: HTMLImageElement) => img.decode());
   expect(await hero.boundingBox()).toEqual(box);
-  expect(requests.some(url => url.endsWith('feature-review.webp'))).toBe(true);
+  expect(requests.filter(url => url.includes('feature-review'))).toEqual([
+    new URL('/media/showcase/campaign/feature-review-mobile.webp', page.url()).href,
+  ]);
   expect(requests.filter(url => url.endsWith('.mp4'))).toEqual([]);
   await hero.getByRole('button').click();
   await expect(hero.getByRole('status')).toHaveText('Video unavailable');
@@ -97,6 +99,10 @@ test('hero stays in reach and seeking works with reduced motion', async ({ page 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
   await play.press('Enter');
+  const clip = page.locator('.flagship video');
+  await expect(clip).toHaveJSProperty('duration', 15);
+  await expect(clip).toHaveJSProperty('videoWidth', 1280);
+  await expect(page.locator('.flagship a')).toHaveAttribute('href', '/media/showcase/campaign/studio-edit.mp4');
   const pause = page.locator('.flagship button');
   await expect(pause).toHaveAccessibleName(/^Pause /);
   await pause.press('Space');

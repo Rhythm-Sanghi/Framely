@@ -5,7 +5,7 @@ interface ShowcaseProps {
   poster: string;
   description: string;
   video: string;
-  hero?: { seconds: number; cropChecklist?: boolean };
+  hero?: { seconds: number; mobilePoster: string };
 }
 
 export function ProductFrame({ poster, description, video, hero }: ShowcaseProps) {
@@ -25,12 +25,16 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
     return () => motion.removeEventListener('change', pause);
   }, []);
 
+  const lengthLabel = Math.round(duration) + 's preview';
   const action = playing ? 'Pause' : hero ? 'Watch the edit' : 'Play';
   return (
     <figure className={hero ? 'product-frame flagship' : 'product-frame'}>
-      <div className={hero?.cropChecklist ? 'checklist' : undefined}>
-        <img alt={description} src={poster} loading={hero ? 'eager' : 'lazy'}
-          fetchPriority={hero ? 'high' : 'auto'} />
+      <div>
+        <picture>
+          {hero && <source media="(max-width: 620px)" srcSet={hero.mobilePoster} />}
+          <img alt={description} src={poster} loading={hero ? 'eager' : 'lazy'}
+            fetchPriority={hero ? 'high' : 'auto'} />
+        </picture>
         {!failed && <video ref={player} muted playsInline loop preload="none" aria-label={description}
           hidden={!started} src={video}
           onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
@@ -41,14 +45,17 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
       </div>
       {failed ? <span className="frame-error" role="status">Video unavailable</span> :
         <button className="frame-toggle"
-          aria-label={action + ' ' + description}
+          aria-label={[action, hero && lengthLabel, description].filter(Boolean).join(' ')}
           onClick={() => {
             const media = player.current;
-            if (media?.paused) void media.play().catch(() => setFailed(true));
+            if (media?.paused) void media.play().catch(error => {
+              // A second click can interrupt play while the first frames load.
+              if (error.name !== 'AbortError') setFailed(true);
+            });
             else media?.pause();
           }}>
           {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
-          {hero && <>{action}<span>{Math.round(duration)}s preview</span></>}
+          {hero && <>{action}<span>{lengthLabel}</span></>}
         </button>}
       {hero && started && !failed && <input type="range" aria-label="Seek preview"
         min={0} max={duration - 0.05} step={0.1} value={time}
@@ -59,13 +66,18 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
           setTime(next);
           if (player.current) player.current.currentTime = next;
         }} />}
+      {hero && started && !failed && (
+        <a className="preview-link" href={video} target="_blank" rel="noopener noreferrer">
+          Open video<span className="sr-only"> in a new tab</span>
+        </a>
+      )}
     </figure>
   );
 }
 
 export function HeroProof() {
-  return <ProductFrame hero={{ seconds: 5.6, cropChecklist: true }}
+  return <ProductFrame hero={{ seconds: 15, mobilePoster: "/media/showcase/campaign/feature-review-mobile.webp" }}
     poster="/media/showcase/campaign/feature-review.webp"
-    description="Finished release checklist recording"
-    video="/media/showcase/reset/review-queue-finished-wide.mp4" />;
+    description="Zooming in on a release checklist, comparing Studio Looks and playing the finished video"
+    video="/media/showcase/campaign/studio-edit.mp4" />;
 }
