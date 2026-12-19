@@ -19,7 +19,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
           }
         };
         if (reg.waiting) notifyWaiting(reg.waiting);
-        reg.addEventListener('updatefound', () => {
+        const observeInstall = () => {
           const installing = reg.installing;
           if (!installing) return;
           installing.addEventListener('statechange', () => {
@@ -27,7 +27,9 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
               notifyWaiting(installing);
             }
           });
-        });
+        };
+        reg.addEventListener('updatefound', observeInstall);
+        observeInstall();
       })
       .catch(() => {});
   });

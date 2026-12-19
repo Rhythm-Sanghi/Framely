@@ -205,6 +205,7 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
         media: {
           screenBlobId: 'scr_imp',
           webcamBlobId: 'victim_private_blob',
+          originalScreenBlobId: 'victim_private_blob',
           width: 320,
           height: 180,
           durationMs: 4000,
@@ -228,6 +229,38 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
       buffer: maliciousZip,
     });
 
+    await expect(page.getByRole('alert')).toContainText(/missing referenced media/i);
+    expect(await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(['projects', 'mediaBlobs']);
+      const counts = await Promise.all(['projects', 'mediaBlobs'].map((name) =>
+        new Promise<number>((resolve, reject) => {
+          const req = tx.objectStore(name).count();
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        })
+      ));
+      db.close();
+      return counts;
+    })).toEqual([1, 1]);
+
+    // Exercise the untrusted title and chapter in a complete archive too.
+    const complete = JSON.parse(maliciousProjectJson);
+    delete complete.project.media.webcamBlobId;
+    delete complete.project.media.originalScreenBlobId;
+    await page.locator('input[type="file"][accept*=".framely"]').setInputFiles({
+      name: 'untrusted-title.framely',
+      mimeType: 'application/octet-stream',
+      buffer: buildStoreZipBytes([
+        { name: 'project.json', bytes: Buffer.from(JSON.stringify(complete)) },
+        { name: 'media-index.json', bytes: Buffer.from('{"scr_imp":"video/mp4"}') },
+        { name: 'media/scr_imp', bytes: fixtureBytes },
+      ]),
+    });
     await expect(page.getByRole('button', { name: 'Export Video' })).toBeVisible({ timeout: 20_000 });
 
     const securityState = await page.evaluate(async () => {

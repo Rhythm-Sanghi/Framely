@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
-const SCREENSHOT_DIR = path.resolve('..', 'handoff-v2.2.0', 'screenshots-phase3');
+const SCREENSHOT_DIR = path.resolve(process.env.FRAMELY_HANDOFF_DIR || '../handoff-v2.2.0', 'screenshots-phase3');
 
 function attachRuntimeGuards(page: Page) {
   const consoleErrors: string[] = [];

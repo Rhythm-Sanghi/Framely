@@ -3,7 +3,7 @@ import { useProjectStoreBase as useProjectStore } from './store/useProjectStoreB
 import { useStagedPresetStore } from './store/useStagedPresetStore';
 import { ToastContainer } from './components/common/ToastContainer';
 import { LandingPage } from './components/landing/LandingPage';
-import { SW_UPDATE_EVENT } from './engine/storage/swUpdateEvents';
+import { getPendingSwUpdate, SW_UPDATE_EVENT } from './engine/storage/swUpdateEvents';
 
 function lazyResilient<T extends ComponentType<any>>(
   loader: () => Promise<{ default: T }>,
@@ -123,7 +123,7 @@ export function App() {
   const isSupportModalOpen = useProjectStore((s) => s.isSupportModalOpen);
   const isCommandPaletteOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const isThumbnailModalOpen = useProjectStore((s) => s.isThumbnailModalOpen);
-  const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(null);
+  const [waitingSw, setWaitingSw] = useState<ServiceWorker | null>(() => getPendingSwUpdate());
 
   useEffect(() => {
     const onWaiting = (ev: Event) => {
@@ -131,6 +131,7 @@ export function App() {
       if (worker) setWaitingSw(worker);
     };
     window.addEventListener(SW_UPDATE_EVENT, onWaiting);
+    setWaitingSw(getPendingSwUpdate());
     return () => window.removeEventListener(SW_UPDATE_EVENT, onWaiting);
   }, []);
 

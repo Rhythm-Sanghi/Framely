@@ -10,7 +10,7 @@ import { useProjectStoreBase as useProjectStore } from '../../store/useProjectSt
 export { SW_UPDATE_EVENT };
 
 export function PwaUpdateToast({ initialWorker = null }: { initialWorker?: ServiceWorker | null }) {
-  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(initialWorker);
+  const waitingWorker = initialWorker;
   const [dismissed, setDismissed] = useState(false);
   const [applying, setApplying] = useState(false);
   const [blockReasonOverride, setBlockReasonOverride] = useState<string | null>(null);
@@ -21,24 +21,9 @@ export function PwaUpdateToast({ initialWorker = null }: { initialWorker?: Servi
   const saveStatus = useProjectStore((s) => s.saveStatus);
 
   useEffect(() => {
-    if (initialWorker) {
-      setWaitingWorker(initialWorker);
-      setDismissed(false);
-    }
+    setDismissed(false);
+    setBlockReasonOverride(null);
   }, [initialWorker]);
-
-  useEffect(() => {
-    const onWaiting = (ev: Event) => {
-      const worker = (ev as CustomEvent<ServiceWorker | null>).detail;
-      if (worker) {
-        setWaitingWorker(worker);
-        setDismissed(false);
-        setBlockReasonOverride(null);
-      }
-    };
-    window.addEventListener(SW_UPDATE_EVENT, onWaiting);
-    return () => window.removeEventListener(SW_UPDATE_EVENT, onWaiting);
-  }, []);
 
   // Re-evaluate local block state reactively when busy flags change
   const localBlockReason = getLocalSwUpdateBlockReason();
@@ -68,13 +53,16 @@ export function PwaUpdateToast({ initialWorker = null }: { initialWorker?: Servi
         }
       }
       const safety = await checkSwUpdateSafety();
-      if (!safety.safe) {
-        setBlockReasonOverride(safety.reason);
+      const reason = safety.reason ?? getLocalSwUpdateBlockReason();
+      if (reason) {
+        setBlockReasonOverride(reason);
         return;
       }
       navigator.serviceWorker?.addEventListener(
         'controllerchange',
-        () => window.location.reload(),
+        () => {
+          if (!getLocalSwUpdateBlockReason()) window.location.reload();
+        },
         { once: true }
       );
       waitingWorker.postMessage({ type: 'SKIP_WAITING' });
