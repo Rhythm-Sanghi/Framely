@@ -719,7 +719,7 @@ export function ProjectLibrary({
                     <button type="button" className="library-open" title={name + ' · ' + details} aria-label={'Open project ' + name}
                       ref={returnTo?.id === proj.id ? returnButton : undefined}
                       onClick={() => onOpenProject(proj, { search: searchQuery, sort: sortBy })}>
-                      Open<span> in Studio</span><ArrowUpRight size={17} />
+                      Open<span> project</span><ArrowUpRight size={17} />
                     </button>
                   </div>
                 </div>

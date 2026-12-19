@@ -45,7 +45,7 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
       </div>
       {failed ? <span className="frame-error" role="status">Video unavailable</span> :
         <button className="frame-toggle"
-          aria-label={[action, hero && lengthLabel, description].filter(Boolean).join(' ')}
+          aria-label={hero ? undefined : action + ' ' + description}
           onClick={() => {
             const media = player.current;
             if (media?.paused) void media.play().catch(error => {
@@ -55,7 +55,7 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
             else media?.pause();
           }}>
           {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
-          {hero && <>{action}<span>{lengthLabel}</span></>}
+          {hero && <>{action} <span>{lengthLabel}</span><span className="sr-only"> {description}</span></>}
         </button>}
       {hero && started && !failed && <input type="range" aria-label="Seek preview"
         min={0} max={duration - 0.05} step={0.1} value={time}

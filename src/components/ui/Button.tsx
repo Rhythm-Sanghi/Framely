@@ -167,7 +167,7 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(f
       {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : icon}
       {children !== undefined && children !== null && <span>{children}</span>}
       {shortcut && (
-        <kbd aria-hidden="true" className="hidden xl:inline-block ml-0.5 px-1 py-px rounded-[3px] bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)] text-[10px] font-mono leading-tight text-[var(--text-muted)]">
+        <kbd className="hidden xl:inline-block ml-0.5 px-1 py-px rounded-[3px] bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)] text-[10px] font-mono leading-tight text-[var(--text-muted)]">
           {shortcut}
         </kbd>
       )}

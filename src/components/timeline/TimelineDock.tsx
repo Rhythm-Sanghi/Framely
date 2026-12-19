@@ -973,7 +973,6 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
               onClick={() => splitClipAt(useProjectStore.getState().currentTimeMs)}
               icon={<Scissors className="w-3.5 h-3.5 text-[var(--text-secondary)]" strokeWidth={1.75} />}
               shortcut={toolbarW >= 740 ? 'S' : undefined}
-              aria-label="Split"
               title="Split clip at playhead (S)"
               className="max-sm:!h-9 max-sm:!px-2"
             >
@@ -997,7 +996,6 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 onClick={() => addChapter(useProjectStore.getState().currentTimeMs)}
                 icon={<Flag className="w-3.5 h-3.5 text-[var(--status-success-text)]" strokeWidth={1.75} />}
                 shortcut={toolbarW >= 820 ? 'M' : undefined}
-                aria-label="Chapter"
                 title="Add chapter marker at playhead (M) — Hold Alt while dragging to bypass snap"
                 className="max-sm:!h-9 max-sm:!px-2"
               >
@@ -1109,7 +1107,6 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 onClick={addZoomAtPlayhead}
                 icon={<ZoomIn className="w-3.5 h-3.5 text-[var(--text-accent)]" strokeWidth={1.75} />}
                 shortcut={toolbarW >= 820 ? 'Z' : undefined}
-                aria-label="Add zoom"
                 title="Add zoom keyframe (Z)"
                 className="max-sm:!h-9 max-sm:!px-2"
               >
