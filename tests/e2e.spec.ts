@@ -76,7 +76,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
 
-    await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('header').getByRole('img', { name: 'Framely' })).toBeVisible();
     const recordAction = page.getByRole('button', { name: 'Start recording', exact: true });
     if (
       await page.evaluate(
@@ -92,9 +92,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await expect(page.getByRole('button', { name: 'Import video', exact: true }).first()).toBeVisible();
     }
     await expect(page.getByRole('button', { name: /Try the demo/i }).first()).toBeVisible();
-    await expect(page.getByRole('tablist', { name: 'Framely examples' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'See what the editor can do' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'From capture to creation.' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Features' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your footage\. Your device\./i })).toBeVisible();
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
@@ -482,24 +482,20 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     guards.assertClean();
   });
 
-  test('Test 9: Landing example selector & Studio Looks with 1-step Undo', async ({
+  test('Test 9: Landing feature navigation & Studio Looks with 1-step Undo', async ({
     page,
   }) => {
     const guards = attachRuntimeGuards(page);
     await page.goto('/');
 
-    const gallery = page.getByRole('tablist', { name: 'Framely examples' });
-    const zoom = gallery.getByRole('tab', { name: 'Manual zoom & cursor' });
-    const captions = gallery.getByRole('tab', { name: 'Caption editing', exact: true });
-    const timeline = gallery.getByRole('tab', { name: 'Timeline split' });
-    await expect(zoom).toHaveAttribute('aria-selected', 'true');
-    await zoom.press('ArrowRight');
-    await expect(captions).toBeFocused();
-    await expect(captions).toHaveAttribute('aria-selected', 'true');
-    await captions.press('End');
-    await expect(timeline).toBeFocused();
-    await expect(page.getByRole('tabpanel', { name: 'Timeline split' })).toBeVisible();
-    await expect(page).toHaveURL(/#example-timeline$/);
+    await page.getByRole('link', { name: 'Features', exact: true }).press('Enter');
+    await expect(page).toHaveURL(/#features$/);
+    const gallery = page.getByRole('region', { name: 'Features' });
+    await expect(gallery.locator('article')).toHaveCount(4);
+    const zoom = gallery.getByRole('button', { name: /Play Zoomed cursor/ });
+    await zoom.focus();
+    await page.keyboard.press('Tab');
+    await expect(gallery.getByRole('button', { name: /Play Correcting/ })).toBeFocused();
 
     await openDemoInEditor(page);
     for (const lookId of ['product-demo', 'tutorial', 'minimal', 'original']) {
@@ -1169,7 +1165,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth
     );
     expect(mobileOverflow).toBe(false);
-    await expect(page.getByRole('tablist', { name: 'Framely examples' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'From capture to creation.' })).toBeVisible();
     await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
     const desktopLink = page.getByTestId('mobile-copy-link-btn');
     if (await page.evaluate(() => Boolean(navigator.mediaDevices?.getDisplayMedia))) {
@@ -1179,8 +1175,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await expect(desktopLink).toBeVisible();
       await expect(desktopLink).toHaveText('Copy desktop link');
     }
-    await expect(page.getByRole('region', { name: 'See what the editor can do' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Features' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your footage\. Your device\./i })).toBeVisible();
 
     // 2. Social OG image (1200x630), PWA PNG icons, companion ZIPs, and Cloudflare _headers
     const ogRes = await page.request.get('/og-image.png');
@@ -2582,7 +2578,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(htmlRes.status()).toBe(200);
     const html = await htmlRes.text();
     expect(html).toContain('<h1');
-    expect(html).toContain('Free, local-first screen recorder and browser video editor.');
+    expect(html).toContain('Great recordings. Even better results.');
     expect(html).toContain('<noscript>');
 
     // 2. React mounts cleanly without errors on top of pre-rendered content
@@ -2806,7 +2802,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(headerSupport).toBeFocused();
 
     await page.setViewportSize({ width: 390, height: 480 });
-    await expect(headerSupport).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Open navigation menu' })).toBeInViewport();
     await footerSupport.click();
     const sheet = (await supportDialog.boundingBox())!;
     expect(sheet.y + sheet.height).toBeCloseTo(480, 0);
@@ -3399,7 +3395,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const mobileTrigger = page.getByRole('button', { name: 'Open navigation menu' });
     await mobileTrigger.press('Enter');
     const mobileNav = page.getByRole('navigation', { name: 'Mobile navigation' });
-    await expect(mobileNav.getByRole('link', { name: 'Examples' })).toBeFocused();
+    await expect(mobileNav.getByRole('link', { name: 'Features' })).toBeFocused();
     await expect(mobileNav.getByRole('heading', { name: 'Tools' })).toBeVisible();
     await expect(mobileNav.getByRole('button', { name: 'Cursor tracking extension' })).toBeAttached();
     const menuSize = await mobileNav.evaluate((nav) => ({

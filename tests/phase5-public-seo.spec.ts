@@ -125,7 +125,7 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
     );
     expect(robotsNoindex).toBe('noindex');
     await page.getByRole('link', { name: 'Go to Framely' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: /Make every recording worth watching/i })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /Great recordings\. Even better results/i })).toBeVisible();
 
     expect(errors).toEqual([]);
   });
@@ -136,16 +136,16 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
   }) => {
     await page.goto(baseURL!, { waitUntil: 'networkidle' });
 
-    // Verify header Docs link points to /docs/, and Studio tools menu includes Tools guide
-    await expect(page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
+    // Resources remain accessible in the compact footer.
+    await page.locator('footer summary').click();
+    await expect(page.getByRole('navigation', { name: 'Resources' }).getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
     await expect(page.getByTestId('nav-support-btn')).toHaveAttribute('title', /Voluntary financial support/i);
     await expect(page.getByTestId('footer-support-btn')).toHaveText(/Donate \/ Support Framely/i);
 
-    // Switch Examples tabs & open editable project distinction
-    await page.getByRole('tab', { name: 'Automatic zoom' }).click();
-    await expect(page.getByText(/visual movement in the recorded frames/i)).toBeVisible();
-    await page.getByRole('tab', { name: 'On-device captions' }).click();
-    await expect(page.getByText(/Whisper Tiny English downloads model weights once/i)).toBeVisible();
+    await page.getByRole('navigation', { name: 'Primary navigation' }).getByText('Features').click();
+    await expect(page.locator('#features article')).toHaveCount(4);
+    await expect(page.getByText(/automatic zoom suggestion/i)).toBeVisible();
+    await expect(page.getByText(/optional speech model/i)).toBeVisible();
 
     for (const target of [baseURL!, `${baseURL}/docs/`, `${baseURL}/tools/`, `${baseURL}/compatibility/`, `${baseURL}/privacy/`]) {
       await page.goto(target, { waitUntil: 'domcontentloaded' });

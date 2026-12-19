@@ -104,7 +104,7 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
     try {
       // Homepage loads offline
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(page.getByRole('heading', { level: 1, name: /Make every recording worth watching/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /Great recordings\. Even better results/i })).toBeVisible();
 
       // Trailing-slash and non-trailing-slash docs/tools routes work consistently offline
       await page.goto(`${baseURL}/docs`, { waitUntil: 'domcontentloaded' });
@@ -122,7 +122,7 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
       });
       expect(offlineUnknownRes?.status()).toBe(404);
       await expect(page.getByRole('heading', { level: 1, name: /This page does not exist/i })).toBeVisible();
-      await expect(page.getByRole('heading', { name: /Make every recording worth watching/i })).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: /Great recordings\. Even better results/i })).toHaveCount(0);
     } finally {
       await context.setOffline(false);
     }
@@ -155,7 +155,7 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
     await page.setViewportSize({ width: 390, height: 280 });
     await page.getByRole('button', { name: 'Open navigation menu' }).press('Enter');
     const menu = page.getByRole('navigation', { name: 'Mobile navigation' });
-    await expect(menu.getByRole('link', { name: 'Examples' })).toBeFocused();
+    await expect(menu.getByRole('link', { name: 'Features' })).toBeFocused();
     const bounds = await menu.evaluate((element) => ({
       bottom: element.getBoundingClientRect().bottom,
       height: element.clientHeight,
@@ -493,7 +493,7 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
       if (browserName !== 'firefox') {
         await ctx.setOffline(true);
         await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(page.getByRole('heading', { level: 1, name: /Make every recording worth watching/i })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: /Great recordings\. Even better results/i })).toBeVisible();
       }
     } finally {
       await ctx.setOffline(false).catch(() => {});
