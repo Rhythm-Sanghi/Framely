@@ -23,7 +23,21 @@ export interface MediaBlobRecord {
 function isBlobSerializationError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const msg = String((err as { message?: string }).message ?? err);
-  return /preparing Blob|Blob\/File data|DataCloneError/i.test(msg);
+  if (/preparing Blob|Blob\/File data|DataCloneError/i.test(msg)) return true;
+  const failures = (err as { failures?: unknown[] }).failures;
+  return Array.isArray(failures) && failures.some((f) => isBlobSerializationError(f));
+}
+
+async function serializeMediaForFallback(records: MediaBlobRecord[]): Promise<MediaBlobRecord[]> {
+  return Promise.all(
+    records.map(async (r) => ({
+      id: r.id,
+      blob: undefined as unknown as Blob,
+      dataBuffer: r.dataBuffer ?? (await r.blob.arrayBuffer()),
+      mimeType: r.mimeType,
+      createdAt: r.createdAt,
+    }))
+  );
 }
 
 function normalizeLoadedMediaRecord(rec: MediaBlobRecord | undefined): MediaBlobRecord | undefined {
@@ -120,15 +134,7 @@ export async function keepDemoMediaAndProject(project: Project): Promise<number>
     });
   } catch (err) {
     if (!isBlobSerializationError(err)) throw err;
-    const serialized = await Promise.all(
-      [...records.values()].map(async (r) => ({
-        id: r.id,
-        blob: undefined as unknown as Blob,
-        dataBuffer: await r.blob.arrayBuffer(),
-        mimeType: r.mimeType,
-        createdAt: r.createdAt,
-      }))
-    );
+    const serialized = await serializeMediaForFallback([...records.values()]);
     await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
       savedTs = await putProject(project);
       await db.mediaBlobs.bulkPut(serialized);
@@ -212,16 +218,26 @@ export async function saveImportedArchiveTransaction(
   mediaRecords: MediaBlobRecord[]
 ): Promise<number> {
   let savedTs = project.updatedAt;
-  try {
+  const writeTx = async (recordsToWrite: MediaBlobRecord[]) => {
     await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-      if (mediaRecords.length > 0) {
-        await db.mediaBlobs.bulkPut(mediaRecords);
+      if (recordsToWrite.length > 0) {
+        await db.mediaBlobs.bulkPut(recordsToWrite);
       }
       savedTs = await putProject(project);
     });
+  };
+  try {
+    await writeTx(mediaRecords);
   } catch (err) {
     if (isQuotaExceededError(err)) throw new StorageQuotaError();
-    throw err;
+    if (!isBlobSerializationError(err)) throw err;
+    const serialized = await serializeMediaForFallback(mediaRecords);
+    try {
+      await writeTx(serialized);
+    } catch (retryErr) {
+      if (isQuotaExceededError(retryErr)) throw new StorageQuotaError();
+      throw retryErr;
+    }
   }
   notifyDataSync('projects-changed');
   return savedTs;
@@ -262,22 +278,15 @@ export async function duplicateProject(source: Project, customTitle?: string): P
     pinned: false,
   };
 
-  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    // If duplicating from live Demo session, ensure all referenced demo media blobs exist in IndexedDB.
-    if (demoMedia) {
-      const records: MediaBlobRecord[] = [];
-      for (const blobId of collectProjectBlobIds(duplicate)) {
-        const rec = demoMedia.get(blobId);
-        if (rec) records.push(rec);
-      }
-      if (records.length > 0) {
-        await db.mediaBlobs.bulkPut(records);
-      }
+  // If duplicating from live Demo session, ensure all referenced demo media blobs exist in IndexedDB.
+  const demoRecords: MediaBlobRecord[] = [];
+  if (demoMedia) {
+    for (const blobId of collectProjectBlobIds(duplicate)) {
+      const rec = demoMedia.get(blobId);
+      if (rec) demoRecords.push(rec);
     }
-    await putProject(duplicate);
-  });
-
-  notifyDataSync('projects-changed');
+  }
+  await saveImportedArchiveTransaction(duplicate, demoRecords);
   return duplicate;
 }
 

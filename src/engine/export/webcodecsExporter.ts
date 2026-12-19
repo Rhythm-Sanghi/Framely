@@ -424,10 +424,11 @@ export async function exportWithWebCodecs(
     if (!ctx) throw new Error('Unable to create 2D canvas context for export.');
 
     const buildVideoEncoderConfig = async (
-      hwAccel: 'prefer-hardware' | 'prefer-software' | 'no-preference'
+      hwAccel: 'prefer-hardware' | 'prefer-software' | 'no-preference',
+      activeCodec = codec
     ): Promise<VideoEncoderConfig> => {
       const fullConfig: VideoEncoderConfig = {
-        codec,
+        codec: activeCodec,
         width,
         height,
         bitrate,
@@ -443,7 +444,7 @@ export async function exportWithWebCodecs(
         // Fallback below
       }
       return {
-        codec,
+        codec: activeCodec,
         width,
         height,
         bitrate,
@@ -547,12 +548,23 @@ export async function exportWithWebCodecs(
       });
     };
 
-    const runAttempt = async (hwAccel: 'prefer-hardware' | 'prefer-software') => {
+    const runAttempt = async (
+      hwAccel: 'prefer-hardware' | 'prefer-software',
+      activeCodec = codec
+    ) => {
+      signal.throwIfAborted();
       const muxer = createAttemptMuxer();
 
       let encoderError: Error | null = null;
       let localVideoEncoder: VideoEncoder | null = new VideoEncoder({
-        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        output: (chunk, meta) => {
+          if (encoderError || signal.aborted) return;
+          try {
+            muxer.addVideoChunk(chunk, meta);
+          } catch (err) {
+            encoderError ??= err instanceof Error ? err : new Error(String(err));
+          }
+        },
         error: (err) => {
           encoderError = err instanceof Error ? err : new Error(String(err));
         },
@@ -560,10 +572,10 @@ export async function exportWithWebCodecs(
       let localAudioEncoder: AudioEncoder | null = null;
 
       try {
-        const vConfig = await buildVideoEncoderConfig(hwAccel);
+        const vConfig = await buildVideoEncoderConfig(hwAccel, activeCodec);
         localVideoEncoder.configure(vConfig);
 
-        const frameDurationUs = Math.round(1_000_000 / fps);
+        const frameTimeUs = (index: number) => Math.round((index * 1_000_000) / fps);
         const lastSeekSecMap = new WeakMap<HTMLVideoElement, number>();
         const minSeekDeltaSec = Math.min(0.008, 0.45 / fps);
         const startMapping = mapTimelineToSource(effectiveProject.clips, rangeStartMs);
@@ -690,10 +702,10 @@ export async function exportWithWebCodecs(
             await clock.waitMs(8);
           }
 
-          const timestampUs = i * frameDurationUs;
+          const timestampUs = frameTimeUs(i);
           const frame = new VideoFrame(canvas as CanvasImageSource, {
             timestamp: timestampUs,
-            duration: frameDurationUs,
+            duration: frameTimeUs(i + 1) - timestampUs,
           });
 
           try {
@@ -730,6 +742,8 @@ export async function exportWithWebCodecs(
         await localVideoEncoder.flush();
         if (localVideoEncoder.state !== 'closed') localVideoEncoder.close();
         localVideoEncoder = null;
+        if (encoderError) throw encoderError;
+        if (opfsWriteError) throw opfsWriteError;
 
         if (encodeAudio && mixedAudio && audioCodecSpec) {
           onProgress({
@@ -742,7 +756,14 @@ export async function exportWithWebCodecs(
           });
 
           localAudioEncoder = new AudioEncoder({
-            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+            output: (chunk, meta) => {
+              if (encoderError || signal.aborted) return;
+              try {
+                muxer.addAudioChunk(chunk, meta);
+              } catch (err) {
+                encoderError ??= err instanceof Error ? err : new Error(String(err));
+              }
+            },
             error: (err) => {
               encoderError = err instanceof Error ? err : new Error(String(err));
             },
@@ -792,6 +813,8 @@ export async function exportWithWebCodecs(
           await localAudioEncoder.flush();
           if (localAudioEncoder.state !== 'closed') localAudioEncoder.close();
           localAudioEncoder = null;
+          if (encoderError) throw encoderError;
+          if (opfsWriteError) throw opfsWriteError;
         }
 
         return muxer;
@@ -829,21 +852,37 @@ export async function exportWithWebCodecs(
       preferHardwareSupported = false;
     }
 
-    let muxer: ActiveMuxer;
+    let encodedCodec = codec;
     let softwareFallbackUsed = !preferHardwareSupported;
-    if (!preferHardwareSupported) {
-      muxer = (await runAttempt('prefer-software')) as ActiveMuxer;
-    } else {
+    let muxer: ActiveMuxer;
+    // The muxer assumes DTS = PTS without an explicit composition offset. Some
+    // H.264 encoders emit B-frames in decode order. Restart with a profile that
+    // forbids B-frames instead of retiming or dropping the offending samples.
+    for (;;) {
       try {
-        muxer = (await runAttempt('prefer-hardware')) as ActiveMuxer;
-      } catch (hwErr) {
-        if (hwErr instanceof DOMException && hwErr.name === 'AbortError') throw hwErr;
-        if (directWritable || (opfsWritable && opfsBytesWritten)) throw hwErr; // Don't retry onto already-written stream
-        console.warn('Hardware WebCodecs attempt failed, retrying software encoder:', hwErr);
+        muxer = await runAttempt(
+          softwareFallbackUsed ? 'prefer-software' : 'prefer-hardware',
+          encodedCodec
+        );
+        break;
+      } catch (err) {
+        signal.throwIfAborted();
+        if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        // Never append another attempt to a potentially partial stream.
+        if (directWritable || opfsBytesWritten || opfsWriteError) throw err;
+        if (err instanceof Error && /Timestamps must be monotonically increasing/i.test(err.message)) {
+          if (encodedCodec.startsWith('avc1.42')) throw err;
+          const baseline = 'avc1.42E0' + codec.slice(-2);
+          const config = await buildVideoEncoderConfig('prefer-software', baseline);
+          if (!(await VideoEncoder.isConfigSupported(config)).supported) throw err;
+          encodedCodec = baseline;
+        } else if (softwareFallbackUsed) {
+          throw err;
+        }
         softwareFallbackUsed = true;
-        muxer = (await runAttempt('prefer-software')) as ActiveMuxer;
       }
     }
+    signal.throwIfAborted();
     mixedAudio = null;
 
     onProgress({
@@ -867,9 +906,9 @@ export async function exportWithWebCodecs(
       }
       if (audioOmittedReason) warnings.push(audioOmittedReason);
       return {
-        encoderLabel: `WebCodecs H.264 (${codec})`,
+        encoderLabel: `WebCodecs H.264 (${encodedCodec})`,
         encoderPath: 'webcodecs-h264',
-        videoCodec: codec,
+        videoCodec: encodedCodec,
         audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
         width,
         height,
@@ -929,8 +968,6 @@ export async function exportWithWebCodecs(
       const rootRef = opfsRoot;
       const nameRef = opfsTempName;
       const { blob: opfsBlob, cleanup } = await createDeferredOpfsBlobResult(rootRef, nameRef);
-      // Transfer ownership to result.cleanup() so finally does not delete the backing file while download URLs use it
-      opfsTempName = null;
       const elapsedValidate = performance.now() - startWallMs;
       onProgress({
         phase: 'validating',
@@ -941,10 +978,10 @@ export async function exportWithWebCodecs(
         etaMs: 0,
       });
       const validation = await validateCompletedOutput(opfsBlob, 'mp4');
-      if (validation.status === 'invalid') {
-        await cleanup();
-        throw new Error(validation.note);
-      }
+      signal.throwIfAborted();
+      if (validation.status === 'invalid') throw new Error(validation.note);
+      // Transfer file ownership only after successful validation.
+      opfsTempName = null;
       const elapsedFinal = performance.now() - startWallMs;
       return {
         blob: opfsBlob,

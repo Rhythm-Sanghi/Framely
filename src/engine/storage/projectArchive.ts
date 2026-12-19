@@ -262,9 +262,7 @@ export async function importFramelyArchive(
     const newId = `media_imp_${now}_${idx++}_${Math.random().toString(36).slice(2, 7)}`;
     blobIdMap.set(oldId, newId);
     const mimeType = mimeMap[oldId] || 'application/octet-stream';
-    const copy = new Uint8Array(data.length);
-    copy.set(data);
-    const blob = new Blob([copy.buffer], { type: mimeType });
+    const blob = new Blob([data], { type: mimeType });
     stagedRecords.push({ id: newId, blob, mimeType, createdAt: now });
   }
 
@@ -277,6 +275,10 @@ export async function importFramelyArchive(
     throw new Error('Corrupted .framely archive: missing primary media track.');
   }
 
+  for (const id of collectProjectBlobIds(srcProj)) {
+    if (!remap(id)) throw new Error('Corrupted .framely archive: missing referenced media.');
+  }
+
   const remapped: Project = {
     ...srcProj,
     title: srcProj.title.trim().slice(0, 160) || 'Restored Project',
@@ -285,6 +287,7 @@ export async function importFramelyArchive(
     media: {
       ...srcProj.media,
       screenBlobId: remappedPrimaryScreen,
+      originalScreenBlobId: remap(srcProj.media.originalScreenBlobId),
       webcamBlobId: remap(srcProj.media.webcamBlobId),
     },
     canvasStyle: {

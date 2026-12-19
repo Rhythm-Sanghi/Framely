@@ -740,6 +740,12 @@ export function ensureProjectDefaults(project: Project): Project {
 
   return {
     ...project,
+    clips: Array.isArray(project.clips) ? project.clips : [],
+    zoomSegments: Array.isArray(project.zoomSegments)
+      ? project.zoomSegments.map((zoom) =>
+          Number.isFinite(zoom.scale) ? zoom : { ...zoom, scale: 1.5 }
+        )
+      : [],
     canvasStyle: mergedCanvas,
     webcamConfig: mergedWebcam,
     audioConfig: {

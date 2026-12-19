@@ -39,7 +39,7 @@ export function isSafeMediaMime(mime: string): boolean {
 export function parseStoreZipEntries(
   buf: ArrayBuffer,
   options?: { maxEntryBytes?: number; maxEntries?: number }
-): Map<string, Uint8Array> {
+): Map<string, Uint8Array<ArrayBuffer>> {
   const maxEntryBytes = options?.maxEntryBytes ?? MAX_ARCHIVE_ENTRY_BYTES;
   const maxEntries = options?.maxEntries ?? MAX_ARCHIVE_ENTRIES;
 
@@ -53,7 +53,7 @@ export function parseStoreZipEntries(
   const bytes = new Uint8Array(buf);
   const view = new DataView(buf);
   const decoder = new TextDecoder();
-  const files = new Map<string, Uint8Array>();
+  const files = new Map<string, Uint8Array<ArrayBuffer>>();
 
   let pos = 0;
   let entryCount = 0;

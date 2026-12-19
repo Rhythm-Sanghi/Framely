@@ -565,6 +565,10 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     // Confirm genuine >150 MB file without any mocking or threshold override
     expect(stat1.size).toBeGreaterThan(150 * 1024 * 1024);
     const hash1 = await sha256File(p1!);
+    console.log('[OPFS_SHA256]', hash1);
+    if (process.env.FRAMELY_STRESS_FILE) {
+      await dl1.saveAs(process.env.FRAMELY_STRESS_FILE);
+    }
 
     // Verify OPFS temp file remains active while modal is open and Download Again matches SHA-256
     const opfsWhileOpen = await page.evaluate(async () => {
