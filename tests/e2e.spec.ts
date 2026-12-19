@@ -23,10 +23,39 @@ function attachRuntimeGuards(page: Page) {
   };
 }
 
-async function openDemoInEditor(page: Page) {
+async function openDemoInEditor(page: Page, check?: 'controls' | 'decoded frames') {
   await page.goto('/');
   await page.getByRole('button', { name: /Try the demo/i }).first().click();
   await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
+  if (check && page.context().browser()?.browserType().name() === 'webkit') {
+    const unavailable = page.getByTestId('preview-error-overlay')
+      .filter({ hasText: /cannot decode this video format or local object-URL stream/i });
+    await expect(page.locator('canvas[data-media-ready="true"]').first().or(unavailable)).toBeVisible();
+    if (await unavailable.isVisible()) {
+      // A disclosure alone cannot establish the cause. Decode a known-good MP4
+      // outside the app before classifying a local media limitation.
+      const localDecode = await page.evaluate(async () => {
+        const response = await fetch('/media/showcase/campaign/feature-manual-zoom-cursor.mp4');
+        if (!response.ok) throw new Error('Missing control video');
+        const url = URL.createObjectURL(await response.blob());
+        const video = document.createElement('video');
+        try {
+          return await new Promise<boolean>((resolve) => {
+            video.onloadeddata = () => resolve(true);
+            video.onerror = () => resolve(false);
+            video.src = url;
+          });
+        } finally {
+          video.removeAttribute('src');
+          video.load();
+          URL.revokeObjectURL(url);
+        }
+      });
+      expect(localDecode, 'local MP4 control should also fail when reporting a codec limitation').toBe(false);
+      test.skip(check === 'decoded frames', 'This engine cannot decode local MP4 object URLs');
+      return;
+    }
+  }
   await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 25_000 });
 }
 
@@ -523,7 +552,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     page,
   }) => {
     const guards = attachRuntimeGuards(page);
-    await openDemoInEditor(page);
+    await openDemoInEditor(page, 'controls');
 
     // Apply Periwinkle look & generate shareable #preset=v1 link inside Brand tab
     await page.getByText('Classic Looks', { exact: true }).click();
@@ -1011,7 +1040,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(swRes.status()).toBe(200);
 
     // Check Editor Draft quality tier selects 720p fast preview cleanly
-    await openDemoInEditor(page);
+    await openDemoInEditor(page, 'controls');
     await page.getByRole('button', { name: /Export Video/i }).click();
     await page.getByRole('button', { name: /Draft/i }).first().click();
     await expect(page.getByRole('button', { name: '720p', exact: true })).toHaveClass(/border-\[var\(--action-primary\)\]/);
@@ -1142,12 +1171,16 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(mobileOverflow).toBe(false);
     await expect(page.getByRole('tablist', { name: 'Framely examples' })).toBeVisible();
     await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
+    const desktopLink = page.getByTestId('mobile-copy-link-btn');
     if (await page.evaluate(() => Boolean(navigator.mediaDevices?.getDisplayMedia))) {
       await expect(page.getByTestId('mobile-showcase-cta').getByRole('button').first()).toHaveText('Start recording');
+      await expect(desktopLink).toHaveCount(0);
+    } else {
+      await expect(desktopLink).toBeVisible();
+      await expect(desktopLink).toHaveText('Copy desktop link');
     }
     await expect(page.getByRole('region', { name: 'See what the editor can do' })).toBeVisible();
     await expect(page.getByRole('heading', { name: /Your work\. Your device\./i })).toBeVisible();
-    await expect(page.getByTestId('mobile-copy-link-btn')).toHaveCount(0);
 
     // 2. Social OG image (1200x630), PWA PNG icons, companion ZIPs, and Cloudflare _headers
     const ogRes = await page.request.get('/og-image.png');
@@ -1174,7 +1207,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 3. Cross-OS filename sanitization (strips : / ? * cleanly)
     await page.setViewportSize({ width: 1366, height: 768 });
-    await openDemoInEditor(page);
+    await openDemoInEditor(page, 'decoded frames');
 
     await page.getByTestId('editor-project-title').click();
     const titleInput = page.locator('header input').first();
@@ -2726,9 +2759,22 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
   test('Test 34: Support Framely modal, verified UPI QR/URI, BMaC, and Help/Tour work across entry points', async ({
     page,
     context,
+    browserName,
   }) => {
     const guards = attachRuntimeGuards(page);
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    if (browserName === 'chromium') {
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    } else {
+      // These engines do not grant programmatic clipboard reads in Playwright.
+      // Observe the actual write from the click without replacing its outcome.
+      await page.addInitScript(() => {
+        const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+        navigator.clipboard.writeText = async (text) => {
+          await write(text);
+          Object.assign(window, { lastClipboardWrite: text });
+        };
+      });
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
 
@@ -2775,7 +2821,10 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await copyButton.click();
     await expect(copyButton).toHaveText('Copied');
     await expect(supportDialog.getByRole('status')).toHaveText('UPI ID copied to clipboard.');
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('rhythmsanghi06@pingpay');
+    const copied = browserName === 'chromium'
+      ? await page.evaluate(() => navigator.clipboard.readText())
+      : await page.evaluate(() => (window as Window & { lastClipboardWrite?: string }).lastClipboardWrite);
+    expect(copied).toBe('rhythmsanghi06@pingpay');
     await page.evaluate(() => {
       const writeText = navigator.clipboard.writeText.bind(navigator.clipboard);
       navigator.clipboard.writeText = () => {
@@ -2798,7 +2847,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // 3. Editor Help menu -> Quick Studio Tour + Support Framely
-    await openDemoInEditor(page);
+    await openDemoInEditor(page, 'controls');
     await page.getByTestId('editor-help-menu-trigger').click();
     await page.getByRole('menuitem', { name: /Quick Studio Tour/i }).click();
     const tourDialog = page.getByRole('dialog', { name: /Quick Studio Tour/i });
@@ -2947,7 +2996,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(sitemapRes.status()).toBe(200);
     expect(await sitemapRes.text()).toContain('https://framely.works/');
 
-    await openDemoInEditor(page);
+    await openDemoInEditor(page, 'decoded frames');
     const canonicalHref = await page.locator('link[rel="canonical"]').getAttribute('href');
     expect(canonicalHref).toBe('https://framely.works/');
 
@@ -3385,7 +3434,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
 
     // 5. ThumbnailStudioModal t=0 non-blank preview & Escape close
-    await openDemoInEditor(page);
+    await openDemoInEditor(page, 'decoded frames');
     await page.getByRole('button', { name: /Export Video/i }).click();
     await page.getByTestId('open-thumbnail-studio-btn').click();
     const thumbModal = page.getByTestId('thumbnail-studio-modal');

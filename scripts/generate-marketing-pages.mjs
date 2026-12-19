@@ -824,7 +824,7 @@ function renderPage(page) {
         </div>
       </section>
 
-      ${workflowSection}
+${workflowSection ? '      ' + workflowSection : ''}
 
       <section class="band band-narrow" aria-labelledby="h-limits">
         <h2 id="h-limits">${escapeHtml(page.limitsHeading)}</h2>

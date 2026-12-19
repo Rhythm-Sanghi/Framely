@@ -137,6 +137,9 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
     await page.goto(baseURL!, { waitUntil: 'load' });
     await expect(page.getByRole('button', { name: /Try the demo/i }).first()).toBeVisible();
 
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await expect(page.getByTestId('pwa-update-toast')).toHaveCount(0);
+
     // Trigger waiting SW update toast while idle on landing
     await page.evaluate(() => {
       const fakeWorker = { postMessage: () => {} } as unknown as ServiceWorker;
@@ -146,6 +149,23 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
     await expect(toast).toBeVisible();
     const updateBtn = toast.getByRole('button', { name: /Update & Reload/i });
     await expect(updateBtn).toBeEnabled();
+
+    // An in-flow update banner must leave the short landscape menu scrollable.
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 280 });
+    await page.getByRole('button', { name: 'Open navigation menu' }).press('Enter');
+    const menu = page.getByRole('navigation', { name: 'Mobile navigation' });
+    await expect(menu.getByRole('link', { name: 'Examples' })).toBeFocused();
+    const bounds = await menu.evaluate((element) => ({
+      bottom: element.getBoundingClientRect().bottom,
+      height: element.clientHeight,
+      scrollHeight: element.scrollHeight,
+    }));
+    expect(bounds.bottom).toBeLessThanOrEqual(280);
+    expect(bounds.height).toBeGreaterThan(44);
+    expect(bounds.scrollHeight).toBeGreaterThan(bounds.height);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(viewport);
 
     // Open Demo (unsaved demo blocks update)
     await page.getByRole('button', { name: /Try the demo/i }).first().click();

@@ -14,7 +14,8 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       .register('/sw.js')
       .then((reg) => {
         const notifyWaiting = (sw: ServiceWorker | null) => {
-          if (sw) {
+          // A first install can briefly be waiting before claiming the page.
+          if (sw && reg.active && reg.active !== sw && sw.state === 'installed') {
             window.dispatchEvent(new CustomEvent(SW_UPDATE_EVENT, { detail: sw }));
           }
         };

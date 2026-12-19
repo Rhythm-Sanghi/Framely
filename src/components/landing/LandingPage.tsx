@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   FolderOpen,
   AlertTriangle,
@@ -118,6 +118,26 @@ export function LandingPage() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  useLayoutEffect(() => {
+    const menu = mobileNavRef.current;
+    if (!mobileMenuOpen || !menu) return;
+    // The update banner can move the sticky header below the top of the viewport.
+    const fitMenu = () => {
+      const available = window.innerHeight - menu.getBoundingClientRect().top - 8;
+      menu.style.maxHeight = `${Math.max(0, available)}px`;
+    };
+    fitMenu();
+    const observer = new ResizeObserver(fitMenu);
+    observer.observe(document.body);
+    window.addEventListener('resize', fitMenu);
+    window.addEventListener('scroll', fitMenu, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fitMenu);
+      window.removeEventListener('scroll', fitMenu);
+    };
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
