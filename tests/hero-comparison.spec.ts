@@ -18,7 +18,7 @@ test('homepage poster stays visible on slow mobile with reduced motion and faile
   const box = await hero.boundingBox();
   await hero.locator('img').evaluate((img: HTMLImageElement) => img.decode());
   expect(await hero.boundingBox()).toEqual(box);
-  expect(requests.filter(url => url.includes('feature-review'))).toEqual([
+  expect(requests.filter(url => /\/(feature-review-mobile|studio-edit)\.webp$/.test(url))).toEqual([
     new URL('/media/showcase/campaign/feature-review-mobile.webp', page.url()).href,
   ]);
   expect(requests.filter(url => url.endsWith('.mp4'))).toEqual([]);
@@ -111,4 +111,31 @@ test('hero stays in reach and seeking works with reduced motion', async ({ page 
   await expect(seek).toBeFocused();
   await seek.press('End');
   await expect.poll(() => page.locator('.flagship video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1);
+});
+
+test('the preview seeks on static hosts without byte ranges and reuses its download', async ({ page }) => {
+  let downloads = 0;
+  await page.route('**/studio-edit.mp4', route => {
+    downloads++;
+    return route.fulfill({
+      status: 200,
+      contentType: 'video/mp4',
+      path: 'public/media/showcase/campaign/studio-edit.mp4',
+    });
+  });
+  await page.goto('/');
+  const hero = page.locator('.flagship');
+  await expect(hero.locator('img')).toHaveAttribute('src', '/media/showcase/campaign/studio-edit.webp');
+  expect(downloads).toBe(0);
+  const button = hero.getByRole('button');
+  await button.press('Enter');
+  await expect(button).toHaveAccessibleName(/^Pause /);
+  await button.press('Space');
+  await hero.getByRole('slider').press('End');
+  const media = hero.locator('video');
+  await expect.poll(() => media.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(14);
+  await hero.getByRole('slider').press('Home');
+  await button.press('Enter');
+  await expect(button).toHaveAccessibleName(/^Pause /);
+  expect(downloads).toBe(1);
 });

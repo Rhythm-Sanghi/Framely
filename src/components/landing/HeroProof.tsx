@@ -10,6 +10,9 @@ interface ShowcaseProps {
 
 export function ProductFrame({ poster, description, video, hero }: ShowcaseProps) {
   const player = useRef<HTMLVideoElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  const previewUrl = useRef<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [started, setStarted] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -22,11 +25,45 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
       if (motion.matches) player.current?.pause();
     };
     motion.addEventListener('change', pause);
-    return () => motion.removeEventListener('change', pause);
+    return () => {
+      motion.removeEventListener('change', pause);
+      pending.current?.abort();
+      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+    };
   }, []);
 
+  async function togglePlayback() {
+    const media = player.current;
+    if (!media || pending.current) return;
+    if (!media.paused) {
+      media.pause();
+      return;
+    }
+    try {
+      // Workers can return the full MP4 for Range requests. A local URL makes
+      // the small, user-requested showcase seekable even on those responses.
+      if (hero && !previewUrl.current) {
+        const request = new AbortController();
+        pending.current = request;
+        setLoading(true);
+        const response = await fetch(video, { signal: request.signal });
+        if (!response.ok) throw new Error('Preview unavailable');
+        const clip = await response.blob();
+        if (request.signal.aborted) return;
+        previewUrl.current = URL.createObjectURL(clip);
+        media.src = previewUrl.current;
+      }
+      await media.play();
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
+    } finally {
+      pending.current = null;
+      setLoading(false);
+    }
+  }
+
   const lengthLabel = Math.round(duration) + 's preview';
-  const action = playing ? 'Pause' : hero ? 'Watch the edit' : 'Play';
+  const action = playing ? 'Pause' : loading ? 'Loading…' : hero ? 'Watch the edit' : 'Play';
   return (
     <figure className={hero ? 'product-frame flagship' : 'product-frame'}>
       <div>
@@ -36,7 +73,7 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
             fetchPriority={hero ? 'high' : 'auto'} />
         </picture>
         {!failed && <video ref={player} muted playsInline loop preload="none" aria-label={description}
-          hidden={!started} src={video}
+          hidden={!started} src={hero ? undefined : video}
           onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
           onTimeUpdate={hero ? event => setTime(event.currentTarget.currentTime) : undefined}
           onPlaying={() => { setPlaying(true); setStarted(true); }}
@@ -46,14 +83,8 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
       {failed ? <span className="frame-error" role="status">Video unavailable</span> :
         <button className="frame-toggle"
           aria-label={hero ? undefined : action + ' ' + description}
-          onClick={() => {
-            const media = player.current;
-            if (media?.paused) void media.play().catch(error => {
-              // A second click can interrupt play while the first frames load.
-              if (error.name !== 'AbortError') setFailed(true);
-            });
-            else media?.pause();
-          }}>
+          aria-busy={loading}
+          onClick={() => void togglePlayback()}>
           {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
           {hero && <>{action} <span>{lengthLabel}</span><span className="sr-only"> {description}</span></>}
         </button>}
@@ -77,7 +108,7 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
 
 export function HeroProof() {
   return <ProductFrame hero={{ seconds: 15, mobilePoster: "/media/showcase/campaign/feature-review-mobile.webp" }}
-    poster="/media/showcase/campaign/feature-review.webp"
+    poster="/media/showcase/campaign/studio-edit.webp"
     description="Zooming in on a release checklist, comparing Studio Looks and playing the finished video"
     video="/media/showcase/campaign/studio-edit.mp4" />;
 }
