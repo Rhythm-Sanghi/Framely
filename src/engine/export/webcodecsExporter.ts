@@ -12,6 +12,7 @@ import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
 import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport } from './audioCodecSupport';
 export { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport };
+import { normalizeAvcConfig } from './avcConfig';
 import { sanitizeExportFilename } from './filenameUtils';
 import {
   applyNonDestructiveExportOverrides,
@@ -560,6 +561,17 @@ export async function exportWithWebCodecs(
         output: (chunk, meta) => {
           if (encoderError || signal.aborted) return;
           try {
+            const config = meta?.decoderConfig;
+            const description = config?.description;
+            if (description && config) {
+              const bytes = ArrayBuffer.isView(description)
+                ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+                : new Uint8Array(description);
+              const repaired = normalizeAvcConfig(bytes);
+              if (repaired !== bytes) {
+                meta = { ...meta, decoderConfig: { ...config, description: repaired } };
+              }
+            }
             muxer.addVideoChunk(chunk, meta);
           } catch (err) {
             encoderError ??= err instanceof Error ? err : new Error(String(err));
