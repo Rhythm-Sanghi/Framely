@@ -432,6 +432,7 @@ export function DropdownMenu({
   const menuElement = open ? (
     <div
       ref={portalRef}
+      data-menu-theme={rootRef.current?.closest<HTMLElement>('[data-theme]')?.dataset.theme}
       style={{
         position: 'fixed',
         top: coords.top,

@@ -1094,7 +1094,7 @@ export function PreviewStage({
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
+    <div className="preview-surface flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
       {/* Canvas Stage */}
       <StageViewport canvasRef={canvasRef} viewMode={portraitFocused ? 'fit' : canvasViewMode}>
         {() => (

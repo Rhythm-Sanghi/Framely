@@ -1600,7 +1600,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                             }`}
                           />
                         ))}
-                        <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-canvas)]/70 via-transparent to-[var(--bg-canvas)]/30" />
+                        <div className="absolute inset-0 filmstrip-shade" />
                       </div>
                     ) : (
                       widthPx >= 110 && (

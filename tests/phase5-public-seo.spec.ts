@@ -137,10 +137,10 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
     await page.goto(baseURL!, { waitUntil: 'networkidle' });
 
     // Resources remain accessible in the compact footer.
-    await page.locator('footer summary').click();
+    await page.getByRole('contentinfo').getByRole('button', { name: 'Resources' }).click();
     await expect(page.getByRole('navigation', { name: 'Resources' }).getByRole('link', { name: 'Docs' })).toHaveAttribute('href', '/docs/');
     await expect(page.getByTestId('nav-support-btn')).toHaveAttribute('title', /Voluntary financial support/i);
-    await expect(page.getByTestId('footer-support-btn')).toHaveText(/Donate \/ Support Framely/i);
+    await expect(page.getByTestId('footer-support-btn')).toHaveAccessibleName(/Support Framely and donate/i);
 
     await page.getByRole('navigation', { name: 'Primary navigation' }).getByText('Features').click();
     await expect(page.locator('#features article')).toHaveCount(4);

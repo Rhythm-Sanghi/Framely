@@ -1,0 +1,134 @@
+.studio-shell {
+  /* ── Restrained Semantic Timeline Track Palette ──────────────────────── */
+  --track-video-bg: #1B1D24;
+  --track-video-border: rgba(255, 255, 255, 0.16);
+  --track-video-selected: var(--action-primary);
+  --track-audio-bg: rgba(12, 12, 14, 0.45);
+  --track-audio-wave: rgba(143, 162, 242, 0.72);
+  --track-zoom-bg: var(--bg-selected);
+  --track-zoom-border: var(--brand-periwinkle);
+  --track-zoom-selected: var(--action-primary);
+  --track-layout-bg: rgba(16, 185, 129, 0.14);
+  --track-layout-border: rgba(110, 231, 183, 0.36);
+  --track-layout-selected: #047857;
+  --track-overlay-bg: rgba(245, 158, 11, 0.14);
+  --track-overlay-border: rgba(252, 211, 77, 0.36);
+  --track-overlay-selected: #a65308;
+  --track-freeze-bg: rgba(245, 158, 11, 0.12);
+  --track-freeze-border: rgba(245, 158, 11, 0.42);
+  --track-chapter-bg: rgba(16, 185, 129, 0.16);
+  --track-chapter-border: rgba(110, 231, 183, 0.38);
+  --track-silence-bg: rgba(244, 63, 94, 0.18);
+  --track-silence-border: rgba(244, 63, 94, 0.48);
+  --playhead-color: #F43F5E;
+  --snap-guide-color: var(--text-accent);
+}
+
+/* Shell only. Recorder, dialogs and exported media keep their own palettes. */
+.studio-shell {
+  --bg-canvas: #101014;
+  --bg-stage: #131218;
+  --bg-chrome: #19181f;
+  --bg-panel: #1e1d25;
+  --bg-elevated: #27252f;
+  --bg-interactive: #302e39;
+  --bg-hover: #393643;
+  --bg-active: #454250;
+  --bg-selected: #332954;
+  --text-primary: #faf8f2;
+  --text-secondary: #cac7d3;
+  --text-muted: #aaa6ba;
+  --text-accent: #bdaaff;
+  --brand-periwinkle: #a48afa;
+  --action-primary: #6948db;
+  --action-primary-hover: #5939cb;
+  --action-primary-pressed: #4626a6;
+  --border-focus: var(--text-accent);
+  --border-control: #807a91;
+  --divider-subtle: #d6cbff21;
+  --border-subtle: #d6cbff29;
+  --border-default: #d6cbff40;
+  --selection-bg: #6948db;
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --workbench: #0c0b10;
+  letter-spacing: -.012em;
+}
+.studio-shell[data-theme=light] {
+  color-scheme: light;
+  --bg-canvas: #f3f2ef;
+  --bg-stage: #f5f4f2;
+  --bg-chrome: #faf9f6;
+  --bg-panel: #fffefa;
+  --bg-elevated: #f2f0ec;
+  --bg-interactive: #efedea;
+  --bg-hover: #e9e6f1;
+  --bg-active: #d9d5e9;
+  --bg-selected: #ebe6ff;
+  --text-primary: #19181e;
+  --text-secondary: #484651;
+  --text-muted: #605e69;
+  --text-disabled: #777481;
+  --text-accent: #5635bf;
+  --action-primary: #6042d7;
+  --brand-periwinkle: #7052d9;
+  --border-control: #85808f;
+  --divider-subtle: #241f3a22;
+  --border-subtle: #241f3a29;
+  --border-default: #241f3a40;
+  --status-success-text: #086447;
+  --status-warning-text: #8b4709;
+  --status-error-text: #a91c42;
+  --status-danger-text: #a91c42;
+  --status-info: var(--text-accent);
+  --track-video-bg: #302c40;
+  --track-video-border: #898396;
+  --track-audio-bg: #eceaf0;
+  --track-audio-wave: #5036ad;
+  --track-layout-border: #258069;
+  --track-overlay-border: #ab621a;
+  --track-chapter-border: #258069;
+  --track-freeze-border: #ab621a;
+  --playhead-color: #ca204d;
+  --workbench: #e6e4e2;
+}
+.studio-shell :is(h2,h3,[data-testid=editor-project-title]) { letter-spacing: -.027em }
+.studio-shell :is(h2,[data-testid=editor-project-title]) { font-size: 14px }
+.studio-shell :is(button,select):not(:disabled):active { filter: brightness(.91) }
+.studio-shell button:disabled { cursor: not-allowed; opacity: .44 }
+.studio-shell [aria-pressed=true]:not(:disabled) {
+  color: var(--text-accent);
+  background-color: var(--bg-selected);
+  border-color: var(--brand-periwinkle);
+}
+.studio-shell :is(button,select,input):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.studio-shell [aria-label="Export Video"] {
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  box-shadow: inset 0 1px 1px #ffffff35, 0 2px 6px #31157820;
+}
+.studio-shell [data-testid=sample-project-banner] { background: var(--bg-canvas) }
+.studio-shell [data-testid=sample-project-banner] button:first-child { color: var(--text-accent) }
+.studio-shell [data-testid=sample-project-banner] button:first-child:hover { background: var(--bg-selected) }
+.studio-shell .preview-surface { background: var(--workbench) }
+.studio-shell [data-testid=preview-stage-frame] {
+  box-shadow: 0 0 0 1px var(--border-subtle), 0 8px 24px -8px #100a274d;
+}
+.studio-shell [data-testid=timeline-ruler] { font-variant-numeric: tabular-nums }
+.studio-shell [data-testid=timeline-track-labels] { font-weight: 500 }
+.studio-shell [data-testid=timeline-toolbar] { background-color: var(--bg-chrome) }
+.studio-shell [data-testid=timeline-playhead] { filter: drop-shadow(0 0 1px var(--bg-stage)) }
+
+
+/* Keep real filmstrip frames readable against both timeline surfaces. */
+.studio-shell .filmstrip-shade { background: linear-gradient(transparent, #100d2138) }
+.studio-shell [data-testid=inspector-sidebar] h2 { font-weight: 600 }
+.studio-shell [data-testid=editor-tool-rail] button[aria-pressed=true] { font-weight: 600 }
+.studio-shell [data-testid=editor-tool-rail] button[aria-pressed=false]:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

@@ -1,3 +1,4 @@
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   FolderOpen,
@@ -72,27 +73,12 @@ function formatDuration(ms: number): string {
 }
 
 export function LandingPage() {
-  const [choice, setChoice] = useState(() => {
-    try { return localStorage.getItem('framely.homeTheme'); } catch { return null; }
-  });
-  const [system] = useState(() => matchMedia('(prefers-color-scheme: dark)'));
-  const prefersDark = useSyncExternalStore(
-    (notify) => {
-      system.addEventListener('change', notify);
-      return () => system.removeEventListener('change', notify);
-    },
-    () => system.matches,
-  );
-  const dark = choice === 'dark' || (choice !== 'light' && prefersDark);
-  const theme = dark ? 'dark' : 'light';
+  const { theme, dark, toggleTheme } = useFramelyTheme();
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const resourcesTrigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!meta) return;
-    const previous = meta.content;
-    meta.content = dark ? '#101014' : '#faf9f6';
-    return () => { meta.content = previous; };
-  }, [dark]);
-
+    if (resourcesOpen) resourcesTrigger.current?.closest('footer')?.scrollIntoView({ block: 'nearest' });
+  }, [resourcesOpen]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -607,11 +593,7 @@ export function LandingPage() {
           <div className="head-actions" data-testid={isMobileShowcase ? 'mobile-showcase-cta' : undefined}>
             <button className="home-theme" type="button"
               aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-              onClick={() => {
-                const next = dark ? 'light' : 'dark';
-                setChoice(next);
-                try { localStorage.setItem('framely.homeTheme', next); } catch { /* Session only */ }
-              }}>
+              onClick={toggleTheme}>
               {dark ? <Sun size={19} /> : <Moon size={19} />}
             </button>
             {startButton}
@@ -823,64 +805,76 @@ export function LandingPage() {
       </main>
       <footer className="home-foot home-width">
         <div className="foot-row">
-          <BrandLockup height={26} theme={theme} />
-          <a href="/privacy/">Privacy</a>
-          <a href={SUPPORT_CONFIG.githubRepoUrl + '/blob/main/LICENSE'} title="MIT software license terms">Terms</a>
-          <a href={SUPPORT_CONFIG.githubRepoUrl}>GitHub</a>
-          <button data-testid="footer-support-btn" onClick={() => setSupportModalOpen(true)}>Donate / Support Framely</button>
-        </div>
-        <div className="foot-row">
-          <button
-            type="button"
-            data-testid="upload-audit-badge"
-            onClick={() => setDiagnosticsOpen(true)}
-            title="Runtime audit of fetch, XMLHttpRequest, and sendBeacon payloads in this session — click for diagnostics"
-            aria-label={
-              networkAudit.uploadedBytes > 0
-                ? `Local processing (${isOnline ? 'online' : 'offline'}) · ${networkAudit.uploadedBytes} B request payload logged — Engine Status`
-                : `Local processing (${isOnline ? 'online' : 'offline'}) · No video uploads — Engine Status`
-            }
-            className="text-xs underline underline-offset-4 cursor-pointer"
-          >
-            Local processing ({isOnline ? 'online' : 'offline'}) ·{' '}
-            {networkAudit.uploadedBytes > 0
-              ? `${networkAudit.uploadedBytes} B request payload logged`
-              : 'No video uploads'}
-          </button>
-          <div className="tools-button">
-            <DropdownMenu label="Tools" items={toolsMenuItems}
-              trigger={({ open, toggle }) => (
-                <Button variant="secondary" size="lg" onClick={toggle} aria-label="Studio tools and companion options"
-                  aria-expanded={open} aria-haspopup="menu" className="min-h-10"
-                  iconLeft={<Wrench className="size-4" />} iconRight={<ChevronDown className={`size-3.5 motion-safe:transition-transform ${open ? 'rotate-180' : ''}`} />}>
-                  Tools
-                </Button>
-              )} />
+          <div>
+            <BrandLockup height={26} theme={theme} />
+            <button type="button" data-testid="upload-audit-badge"
+              onClick={() => setDiagnosticsOpen(true)}
+              title="Open local processing diagnostics"
+              aria-label={`Your videos stay on your device. Engine Status (${isOnline ? 'online' : 'offline'}) · ${
+                networkAudit.uploadedBytes > 0 ? networkAudit.uploadedBytes + ' B request payload logged' : 'No video uploads'
+              }`}>
+              Your videos stay on your device.
+            </button>
           </div>
+          <nav aria-label="Footer">
+            <a href="/privacy/">Privacy</a>
+            <a href={SUPPORT_CONFIG.githubRepoUrl + '/blob/main/LICENSE'} title="MIT software license terms">Terms</a>
+            <a href={SUPPORT_CONFIG.githubRepoUrl}>GitHub</a>
+            <button data-testid="footer-support-btn" aria-label="Support Framely and donate"
+              onClick={() => setSupportModalOpen(true)}>Support</button>
+            <DropdownMenu label="Tools" items={toolsMenuItems} placement="above"
+              trigger={({ open, toggle }) => (
+                <button onClick={toggle} aria-label="Studio tools and companion options"
+                  aria-expanded={open} aria-haspopup="menu">
+                  Tools <ChevronDown size={14} />
+                </button>
+              )} />
+            <button ref={resourcesTrigger} aria-expanded={resourcesOpen} aria-controls="foot-resources"
+              onKeyDown={event => {
+                if (event.key === 'Escape') setResourcesOpen(false);
+              }}
+              onClick={() => setResourcesOpen(!resourcesOpen)}>
+              Resources <ChevronDown size={14} />
+            </button>
+          </nav>
         </div>
-        <details>
-          <summary>More from Framely</summary>
-          <nav aria-label="Resources">
+        <nav aria-label="Resources" id="foot-resources" hidden={!resourcesOpen}
+          onKeyDown={event => {
+            if (event.key === 'Escape') {
+              setResourcesOpen(false);
+              resourcesTrigger.current?.focus();
+            }
+          }}>
+          <div>
+            <strong>Product</strong>
             {headerLinks.map(link => <a key={link.href} href={link.href}>{link.label}</a>)}
             <a href="/auto-captions/">Auto Captions</a>
-            <a href="/tools/">Tools</a>
             <a href="/compatibility/">Compatibility</a>
+          </div>
+          <div>
+            <strong>Guides</strong>
             <a href="/for-developers/">For developers</a>
             <a href="/for-educators/">For educators</a>
             <a href="/for-creators/">For creators</a>
             <a href="/loom-alternative/">Loom alternative</a>
             <a href="/screen-studio-alternative/">Screen Studio alternative</a>
+          </div>
+          <div>
+            <strong>Project</strong>
+            <a href={SHOWCASE_ARCHIVE} download>Download sample project</a>
             <a href={SUPPORT_CONFIG.githubRepoUrl + '/releases'}>Releases</a>
             <a href={buildGitHubIssueUrl('bug')}>Report an issue</a>
-            <a href={SHOWCASE_ARCHIVE} download>Download sample project</a>
+          </div>
+          <div>
+            <strong>Community</strong>
             <a href="https://x.com/framelyworks">X</a>
             <a href="https://bsky.app/profile/framely.bsky.social">Bluesky</a>
             <a href="https://youtube.com/@framelyworks">YouTube</a>
             <a href="https://instagram.com/framelyworks">Instagram</a>
             <a href="https://www.threads.com/@framelyworks">Threads</a>
             <a href="https://reddit.com/user/framelyworks/">Reddit</a>
-          </nav>
-        </details>
+          </div>
+        </nav>
       </footer>
 
       {diagnosticsOpen && (

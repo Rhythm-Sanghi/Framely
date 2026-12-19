@@ -1,3 +1,5 @@
+import './studio.css';
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
@@ -34,6 +36,7 @@ export function EditorWorkspace({
   exportModalSlot?: ReactNode;
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
 }) {
+  const { theme } = useFramelyTheme();
   const project = useProjectStore((s) => s.project);
   const setView = useProjectStore((s) => s.setView);
   const replaceProjectAtomic = useProjectStore((s) => s.replaceProjectAtomic);
@@ -348,7 +351,8 @@ export function EditorWorkspace({
   );
 
   return (
-    <div ref={workspaceRef} data-portrait-focused={portraitFocused} className="min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+    <>
+    <div data-theme={theme} ref={workspaceRef} data-portrait-focused={portraitFocused} className="studio-shell min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
       <div hidden={portraitFocused} className="shrink-0">
         <EditorToolbar
           inspectorOpen={inspectorOpen}
@@ -390,7 +394,7 @@ export function EditorWorkspace({
           <div className="flex items-center gap-1.5 shrink-0">
             <Button
               size="sm"
-              variant="primary"
+              variant="secondary"
               onClick={() => {
                 setActiveInspectorTab('background');
                 setInspectorOpen(true);
@@ -583,6 +587,7 @@ export function EditorWorkspace({
           <span title="1080p output size. Change resolution in Export.">1080p output {output.width} × {output.height}</span>
         </div>
       </footer>}
+    </div>
       {exportModalSlot}
       {isWalkthroughOpen && (
         <Suspense fallback={null}>
@@ -755,6 +760,6 @@ export function EditorWorkspace({
           />
         </Suspense>
       )}
-    </div>
+    </>
   );
 }
