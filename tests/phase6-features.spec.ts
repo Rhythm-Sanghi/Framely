@@ -113,7 +113,7 @@ test.describe('Framely Phase 6: High-Value Product Maturity & Workflows', () => 
     await fs.mkdir(EVIDENCE_DIR, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Edit project in Studio' }).click();
+    await page.getByRole('button', { name: 'Try the demo', exact: true }).click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 25_000 });
 

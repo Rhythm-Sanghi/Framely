@@ -569,6 +569,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText(/Shared Look staged:/i)).toBeVisible({ timeout: 15_000 });
 
     // Open Engine Status modal & verify pre-filled GitHub Bug Report URL inside modal
+    await page.getByRole('button', { name: 'Resources', exact: true }).click();
     await page.getByRole('button', { name: /Engine Status/i }).click();
     const diagnostics = page.getByRole('dialog', { name: 'Local Engine Diagnostics' });
     await expect(diagnostics.getByText('WebCodecs H.264 (1080p60 MP4)', { exact: true })).toBeVisible();
@@ -2454,6 +2455,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
 
+    await page.getByRole('button', { name: 'Resources', exact: true }).press('Enter');
     await page.getByRole('button', { name: /Engine Status/i }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -2730,7 +2732,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     ]) {
       await page.setViewportSize(vp);
       await page.goto('/');
-      await expect(page.getByText('Framely', { exact: true }).first()).toBeVisible();
+      const home = page.getByRole('link', { name: 'Framely home', exact: true });
+      await expect(home).toBeInViewport({ ratio: 1 });
+      await expect(home.getByRole('img', { name: 'Framely', exact: true })).toBeVisible();
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth + 1
       );

@@ -583,7 +583,7 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
 
       <header className="home-head">
         <div className="home-width">
-          <a href="#top"><BrandLockup height={34} theme={theme} /></a>
+          <a href="#top" aria-label="Framely home"><BrandLockup height={34} theme={theme} /></a>
           <nav aria-label="Primary navigation">
             <a href="#local-projects">Projects</a>
             <a href="#features">Features</a>
@@ -799,7 +799,7 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
           <nav aria-label="Footer">
             <a href="/privacy/">Privacy</a>
             <a href={SUPPORT_CONFIG.githubRepoUrl + '/blob/main/LICENSE'} title="MIT software license terms">Terms</a>
-            <a href={SUPPORT_CONFIG.githubRepoUrl}>GitHub</a>
+            <a href={SUPPORT_CONFIG.githubRepoUrl} aria-label="GitHub repository">GitHub</a>
             <button data-testid="footer-support-btn" aria-label="Support Framely and donate"
               onClick={() => setSupportModalOpen(true)}>Support</button>
             <DropdownMenu label="Tools" items={toolsMenuItems} placement="above"
@@ -847,7 +847,7 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
               aria-label={`Engine diagnostics. Engine Status (${isOnline ? 'online' : 'offline'}) · ${
                 networkAudit.uploadedBytes > 0 ? networkAudit.uploadedBytes + ' B request payload logged' : 'No video uploads'
               }`}>
-              Your videos stay on your device.
+              Engine diagnostics
             </button>
             <a href={SHOWCASE_ARCHIVE} download>Download sample project</a>
             <a href={SUPPORT_CONFIG.githubRepoUrl + '/releases'}>Releases</a>
