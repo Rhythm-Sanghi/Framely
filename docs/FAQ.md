@@ -9,7 +9,7 @@ No. Recording, timeline editing, audio filtering, and MP4/WebM/GIF/PNG exporting
 No. Browser storage is subject to origin quotas, manual site-data clearing, private browsing windows, and OS disk pressure. Always download a **`.framely`** archive for important projects you want to keep long term or transfer across devices.
 
 **Can I inspect or clean local storage?**  
-Yes. On the homepage under **Recent Local Projects**, open **Manage local cache** to check usage against browser quota, inspect per-project sizes, and clear unreferenced blobs without removing active projects.
+Yes. In **Projects**, open **Manage storage** to check usage against browser quota, inspect per-project sizes, and clear unreferenced blobs without removing active projects.
 
 ## Recording & Mobile Use
 
@@ -17,7 +17,7 @@ Yes. On the homepage under **Recent Local Projects**, open **Manage local cache*
 Mobile operating systems generally do not expose the browser screen-sharing API (`getDisplayMedia`). Instead, supported mobile browsers can record **Camera only** or **Voice only** directly in Framely, or you can record your screen with your phone's built-in screen recorder and click **Import video** to edit and export in Framely.
 
 **What happens if I lose power or refresh during a recording?**  
-Recording chunks persist continuously to local IndexedDB. Reopening Framely lets you recover or discard interrupted sessions from the homepage.
+Reopen Framely in the same browser profile and choose **Projects**. If playable chunks were saved before the interruption, choose **Recover project** above the saved projects. The last few seconds may be missing. **Discard** asks for confirmation and permanently removes the unsaved recording.
 
 ## Offline Mode & On-Device AI
 

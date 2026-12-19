@@ -13,7 +13,7 @@ Framely is a free, open-source, local-first screen, camera, and voice recorder p
 1. Click **Enable Camera Preview** (or **Enable Camera**) only when you want to verify framing, and click **Test Microphone** to watch the **live microphone level meter** or run a **2.5s Mic Check** loopback test before starting. Opening setup leaves cameras and microphones inactive.
 2. Choose a countdown preference (**Off**, **3s**, **5s**, or **10s**) — you can cancel cleanly mid-countdown if needed.
 3. Optionally toggle the draggable **Teleprompter** and adjust scroll speed, and drop **Bookmarks (`M`)** during recording to create initial chapter markers in Studio.
-4. Click **Start Recording** and complete any browser share prompt. Recording chunks save continuously to local IndexedDB so interrupted screen, camera, or voice-only sessions can be recovered on reload.
+4. Choose **Select Screen & Record**, **Record Camera** or **Record Microphone**. For screen capture, choose a source in the browser prompt. Use **Stop & Edit** to finish. After an interruption, reopen **Projects** in the same browser profile. Choose **Recover project** if recording chunks are available.
 
 ## 3. Edit & Polish in Studio
 
@@ -22,12 +22,12 @@ Framely is a free, open-source, local-first screen, camera, and voice recorder p
 - **Manual vs. Automatic Zoom:** Press `Z` to add custom manual spring zoom keyframes with exact focal targets, or click **Suggest Zooms** to automatically propose zooms from tracked pointer clicks or visual motion in the video pixels.
 - **Captions & On-Device Intelligence:** Edit text inline in the **Captions** tab or import/export `.SRT`/`.VTT`/`.TXT` offline. Download **Whisper Tiny** or **Whisper Base** once inside **On-Device Intelligence** (`AI Models`) to transcribe locally without uploads.
 - **Audio Cleanup & Overlays:** Toggle **Voice Enhance**, **Background Rumble & Hum Trim**, 50/60 Hz hum notch filtering, **Automatic Gain Leveling** (compressor leveling, not LUFS), audio **Fade In / Fade Out**, per-clip volume, pause/silence scan-and-cut review, background music ducking, callout shapes, arrows, and opaque **Solid Mask / Privacy Blur / Mosaic** (with optional OCR scan and `Review` alerts for moving tracked masks).
-- **Styles, Snapshots & Organization:** Save reusable **Saved Styles** and lightweight **Project Snapshots** without duplicating video files, and search, sort, pin, duplicate, or safely delete projects from Recent Local Projects.
+- **Styles, Snapshots & Organization:** Save reusable **Saved Styles** and lightweight **Project Snapshots** without duplicating video files, and search, sort, pin, duplicate, or safely delete projects from the **Project library**.
 
 ## 4. Export & Back Up Locally
 
 - Open **Export** (`Cmd/Ctrl + E` or `Shift + E`) to export **MP4**, **WebM**, **Animated GIF**, **Audio-only** (`WAV PCM` / Opus / M4A where supported), **Subtitles** (`.SRT` / `.VTT` / `.TXT`), still images (`PNG` / `JPEG` / `WebP`), save **Custom Export Presets**, queue sequential jobs, or batch export multi-aspect packs.
-- Large exports over 150 MB automatically stream via Origin Private File System (OPFS) or native **Stream to Disk** without duplicating the entire file in memory.
-- For long-term retention outside browser storage, click **`.framely`** to download a self-contained portable project archive.
+- For MP4 exports estimated above 150 MB, Framely attempts to stream to a chosen file or to temporary browser storage (OPFS). Free up local space if storage is limited.
+- For long-term retention outside browser storage, choose **Projects** → **More actions** → **Export .framely** to download a self-contained portable project archive.
 
 See [COMPATIBILITY.md](./COMPATIBILITY.md) and [PRIVACY.md](./PRIVACY.md) for platform boundaries and storage behavior.

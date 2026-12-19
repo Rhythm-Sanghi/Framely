@@ -170,16 +170,17 @@
             </ul>
             <h3>Readiness checks, countdown, and safety</h3>
             <p>
-              Before recording begins, use the live microphone meter to confirm signal and spot
-              clipping, pick a countdown delay (<strong>Off</strong>, <strong>3s</strong>, or
-              <strong>5s</strong> — you can cancel cleanly during countdown), and optionally open
+              Choose <strong>Test Microphone</strong> to check levels before recording.
+              If permission is denied, check the site permissions in your browser and try again.
+              Select a countdown of <strong>Off</strong>, <strong>3s</strong>, <strong>5s</strong>
+              or <strong>10s</strong>. You can cancel during the countdown. Optionally open
               the movable <strong>Teleprompter</strong>. Note that whether the teleprompter is
               visible in your capture depends on the screen source you pick in your browser prompt.
             </p>
             <p>
               During recording, you can pause, resume, or click <strong>Stop &amp; Edit</strong>.
-              Media chunks flush continuously to local IndexedDB so an unexpected tab close can be
-              recovered from the landing page.
+              If recording stops unexpectedly, reopen Framely in the same browser profile.
+              You can recover the portions saved before the interruption.
             </p>
           </section>
 
@@ -349,9 +350,8 @@
                 multiple exports sequentially, or export a multi-aspect Batch Pack.
               </li>
               <li>
-                <strong>Large exports (&gt;150 MB):</strong> Framely automatically streams long or
-                high-bitrate MP4 exports through Origin Private File System (OPFS) or native File
-                System Access disk saving so the entire file is not duplicated in memory.
+                For MP4 exports estimated above 150 MB, Framely tries to stream to a chosen file
+                or temporary browser storage (OPFS). Check available disk space before exporting.
               </li>
             </ul>
           </section>
@@ -359,11 +359,15 @@
           <section id="storage" aria-labelledby="h-storage">
             <h2 id="h-storage">Local project storage, recovery &amp; archives</h2>
             <p>
-              All projects save automatically inside your browser&rsquo;s IndexedDB database. From
-              the landing page&rsquo;s <strong>Recent Local Projects</strong> section you can
-              search, sort, pin, rename, duplicate (safely sharing immutable media until deletion),
-              back up, delete with confirmation, inspect storage usage per project and temporary
-              OPFS exports, clean up orphaned blobs, or recover interrupted recording sessions. Inside
+              Choose <a href="/#local-projects">Projects</a> to see the <strong>Project library</strong>
+              in this browser. If an interrupted recording is listed above your projects, choose
+              <strong>Recover project</strong> to open the saved portion in Studio.
+              <strong>Discard</strong> asks for confirmation before deleting the recording.
+            </p>
+            <p>
+              Use <strong>Manage storage</strong> to inspect space usage and clean up unused media.
+              Open a project&rsquo;s actions menu to pin, rename, duplicate, delete or
+              <strong>Export .framely</strong> for a portable backup. Inside
               Studio, use <strong>Project Snapshots</strong> to save lightweight edit checkpoints
               and <strong>Saved Styles</strong> to reuse backgrounds, frames, and camera layouts.
             </p>

@@ -12,7 +12,7 @@ Framely is designed to record, edit, and export video directly in your browser w
 
 - **Not a permanent backup:** Browser-managed storage (IndexedDB/OPFS) shares origin quotas and free OS disk space. Browsers can evict stored data under severe disk pressure, when clearing browser site data, or upon closing private/incognito sessions.
 - **Export `.framely` archives:** Use **`.framely`** archive export in Studio or the project library to save a portable, self-contained ZIP backup containing both project JSON and source media blobs.
-- **Crash recovery & cleanup:** Interrupted recording sessions remain in local chunk storage for recovery on reload, and unreferenced blobs can be pruned safely via **Manage local cache**. Ephemeral pre-recording microphone loopback tests are never saved to IndexedDB.
+- **Crash recovery & cleanup:** Interrupted recording sessions remain in local chunk storage for recovery on reload, and unreferenced blobs can be pruned safely via **Projects** → **Manage storage**. Ephemeral pre-recording microphone loopback tests are never saved to IndexedDB.
 - **Shared media, archives & redaction boundaries:** Duplicated projects and saved styles share immutable media references cleanly so deleting one project retains files needed by surviving copies or snapshots. Local IndexedDB/OPFS relies on browser origin sandboxing rather than custom encryption-at-rest keys. `.framely` archives retain original unredacted source media so projects remain editable; use rendered MP4/WebM/PNG exports with **Solid Mask** overlays when sharing redacted footage.
 
 ## Permissions & Optional Companions
