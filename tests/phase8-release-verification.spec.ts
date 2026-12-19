@@ -663,7 +663,7 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     // Verify Diagnostics Modal (Zero-Upload Network Audit) on LandingPage before entering Studio
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole('button', { name: /Studio tools and companion options|Tools/i }).click();
-    await page.getByText('Engine diagnostics').first().click();
+    await page.getByRole('menuitem', { name: 'Engine diagnostics' }).click();
     await expect(page.getByText(/Local Engine Diagnostics|Zero-Upload Network Audit/i).first()).toBeVisible({ timeout: 10_000 });
     await page.screenshot({ path: path.join(EVIDENCE_DIR, 'diagnostics_1280x720.png') });
     await page.keyboard.press('Escape');
