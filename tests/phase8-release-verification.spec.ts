@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Download, type Page } from '@playwright/test';
 
 const EVIDENCE_DIR = path.resolve(
   process.env.FRAMELY_EVIDENCE_DIR ||
@@ -425,15 +425,19 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.getByRole('group', { name: 'Export format' }).getByRole('button', { name: 'Batch Pack' }).click();
     await page.getByTestId('batch-include-1x1').check();
 
-    const batchDownloads: { filename: string; path: string }[] = [];
-    page.on('download', async (dl) => {
-      const savePath = path.join(testInfo.outputDir, `${batchDownloads.length}_${dl.suggestedFilename()}`);
-      await dl.saveAs(savePath);
-      batchDownloads.push({ filename: dl.suggestedFilename(), path: savePath });
-    });
-
+    // Export Complete can paint before the final download finishes saving.
+    const pending: Promise<{ filename: string; path: string }>[] = [];
+    const saveBatchItem = (dl: Download) => {
+      const filename = dl.suggestedFilename();
+      const savePath = path.join(testInfo.outputDir, `${pending.length}_${filename}`);
+      pending.push(dl.saveAs(savePath).then(() => ({ filename, path: savePath })));
+    };
+    page.on('download', saveBatchItem);
     await page.getByRole('button', { name: 'Run Batch Export Pack' }).click();
     await expect(page.getByText('Export Complete')).toBeVisible({ timeout: 120_000 });
+    await expect.poll(() => pending.length).toBe(5);
+    page.off('download', saveBatchItem);
+    const batchDownloads = await Promise.all(pending);
     expect(batchDownloads.map((d) => d.filename).join('|')).toMatch(/16x9.*\.mp4/);
     expect(batchDownloads.map((d) => d.filename).join('|')).toMatch(/9x16-vertical.*\.mp4/);
     expect(batchDownloads.map((d) => d.filename).join('|')).toMatch(/1x1-square.*\.mp4/);

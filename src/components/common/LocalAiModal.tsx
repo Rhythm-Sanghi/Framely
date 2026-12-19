@@ -103,7 +103,11 @@ export function LocalAiModal({
       const classified = classifyLocalAiError(err);
       if (classified.kind !== 'cancelled') {
         setErrorsById((prev) => ({ ...prev, [modelId]: classified.message }));
-        addToast(classified.message, 'error');
+        // The card announces errors inline. A second persistent alert would
+        // cover the dialog close button on smaller screens.
+        if (!useProjectStore.getState().isAiModelsModalOpen) {
+          addToast(classified.message, 'error');
+        }
       } else {
         addToast('Model download cancelled', 'info');
       }
@@ -255,7 +259,7 @@ export function LocalAiModal({
                 )}
 
                 {errMsg && (
-                  <p className="text-[12px] text-[var(--status-error-text)] leading-snug">{errMsg}</p>
+                  <p role="alert" className="text-[12px] text-[var(--status-error-text)] leading-snug">{errMsg}</p>
                 )}
               </div>
             );

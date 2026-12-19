@@ -85,7 +85,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await page.getByRole('button', { name: 'Try the demo', exact: true }).click();
       const playable = page.locator('canvas[data-media-ready="true"]').first();
       const unsupportedCodec = page.getByTestId('preview-error-overlay')
-        .filter({ hasText: 'This browser cannot decode the project video codec.' });
+        .filter({ hasText: 'This browser cannot decode this video format or local object-URL stream.' });
       await expect(playable.or(unsupportedCodec)).toBeVisible({ timeout: 30_000 });
       if (await unsupportedCodec.isVisible()) {
         await page.getByRole('button', { name: 'Back to Projects', exact: true }).click();
@@ -1089,8 +1089,11 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.keyboard.press('s');
 
     await page.getByTestId('timeline-clip-0').click();
-    const speedSelect = page.getByTitle('Playback speed for selected clip');
-    await speedSelect.selectOption('1.5');
+    await page.getByRole('button', { name: 'More timeline actions' }).click();
+    await page.getByRole('menuitem', { name: /Clip speed 1\.5/ }).click();
+    await page.getByTestId('timeline-more-btn').click();
+    await expect(page.getByRole('menuitem', { name: /Clip speed 1\.5.*current/ })).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // Insert a 2s Freeze Frame at ~1.5s
     await page.mouse.click(rulerBox!.x + 120, rulerBox!.y + rulerBox!.height / 2);
@@ -1103,7 +1106,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     const lastClip = page.getByTestId('timeline-clip-4');
     if ((await lastClip.count()) > 0) {
       await lastClip.click();
-      await page.getByTitle('Delete selected item (Backspace)').click();
+      await page.keyboard.press('Delete');
+      await expect(lastClip).toHaveCount(0);
     }
 
     // Fast Draft MP4 export testing Freeze optimization + micro-clip WSOLA
@@ -1232,7 +1236,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await cacheToggle.click();
     }
     await page.getByRole('button', { name: 'Clean Cache' }).click();
-    await expect(page.getByText(/Local IndexedDB storage is already clean|Cleaned \d+ orphaned/i)).toBeVisible();
+    await expect(page.getByText(/Local IndexedDB & OPFS temporary storage is already clean|Cleaned \d+ orphaned/i)).toBeVisible();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 
     await page.getByRole('button', { name: 'Delete' }).first().click();
@@ -3180,7 +3184,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await opusDl.saveAs(opusPath);
 
     // Verify result card explicitly reports Opus audio track & MP4 container holds both vide + soun (Opus)
-    await expect(page.getByText(/Video \+ OPUS/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Measured output:.*Audio \(OPUS\)/i)).toBeVisible({ timeout: 10_000 });
 
     const mp4Buf = await fs.readFile(opusPath);
     const parseBoxes = (buf: Buffer, start: number, end: number) => {
@@ -3245,8 +3249,9 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await silentPage.getByRole('button', { name: '30 fps', exact: true }).click();
     await silentPage.getByRole('button', { name: /Export MP4 Video/i }).click();
     await expect(
-      silentPage.getByRole('alert').filter({ hasText: /cannot encode MP4 audio/i })
+      silentPage.getByTestId('webm-fallback-disclosure').filter({ hasText: /cannot encode MP4 audio/i })
     ).toBeVisible({ timeout: 10_000 });
+    await silentPage.getByTestId('cancel-webm-fallback-btn').click();
     // Opting in allows explicit silent MP4 export without sneaking audio loss
     await silentPage.getByTestId('allow-silent-mp4-checkbox').check();
     const silentDlP = silentPage.waitForEvent('download', { timeout: 90_000 });
@@ -3433,7 +3438,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       await page.getByRole('button', { name: /Try the demo/i }).first().click();
       const playable = page.locator('canvas[data-media-ready="true"]').first();
       const unsupportedCodec = page.getByTestId('preview-error-overlay')
-        .filter({ hasText: 'This browser cannot decode the project video codec.' });
+        .filter({ hasText: 'This browser cannot decode this video format or local object-URL stream.' });
       await expect(playable.or(unsupportedCodec)).toBeVisible({ timeout: 25_000 });
       await page.getByRole('button', { name: 'Back to Projects', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Try the demo', exact: true })).toBeVisible();

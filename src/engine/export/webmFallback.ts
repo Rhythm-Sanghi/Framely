@@ -95,12 +95,34 @@ export async function exportWithWebmFallback(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Unable to create canvas context.');
 
+    const startMapping = mapTimelineToSource(effectiveProject.clips, rangeStartMs);
+    let activeClipVideo: HTMLVideoElement | null =
+      (startMapping?.clip.sourceBlobId ? videoMap.get(startMapping.clip.sourceBlobId) : null) ??
+      primaryVideo;
+    // captureStream may publish the canvas immediately. Decode the selected
+    // source frame before drawing anything, including the webcam layer.
+    if (startMapping) {
+      const startSec = startMapping.sourceTimeMs / 1000;
+      await Promise.all([activeClipVideo, webcamVideo].map(async (video) => {
+        if (!video) return;
+        if (Math.abs(video.currentTime - startSec) > 0.001) video.currentTime = startSec;
+        const deadline = performance.now() + 5000;
+        while (video.seeking || video.readyState < 2) {
+          signal.throwIfAborted();
+          if (video.error || performance.now() >= deadline) {
+            throw new Error('Could not decode the first frame of the selected WebM range.');
+          }
+          await clock.waitMs(10);
+        }
+      }));
+    }
+    signal.throwIfAborted();
     renderFrame(
       ctx,
       effectiveProject,
       rangeStartMs,
       {
-        screenVideo: primaryVideo,
+        screenVideo: activeClipVideo,
         webcamVideo,
         segmentedWebcam: null,
         customBgImage: customBgImg,
@@ -123,6 +145,8 @@ export async function exportWithWebmFallback(
       manualStream.getTracks().forEach((t) => t.stop());
       stream = canvas.captureStream(fps);
     }
+
+    captureStream = stream;
 
     // Mix studio audio across exact selected range
     if (projectExpectsAudio(effectiveProject)) {
@@ -173,7 +197,6 @@ export async function exportWithWebmFallback(
       }
     }
 
-    captureStream = stream;
     const mimeType = selectPreferredWebmMime(hasAudioTrack, settings.preferredWebmCodec ?? 'auto');
     const chunks: Blob[] = [];
     let recorderError: Error | null = null;
@@ -192,20 +215,13 @@ export async function exportWithWebmFallback(
       recorder.onstop = () => resolve();
     });
 
-    if (audioSource) {
-      audioSource.start();
-    }
-    if (primaryVideo) await primaryVideo.play().catch(() => {});
-    if (webcamVideo) await webcamVideo.play().catch(() => {});
+    signal.throwIfAborted();
     recorder.start();
+    audioSource?.start();
     requestVideoFrame?.();
 
     const playbackStartWallMs = performance.now();
     const frameIntervalMs = Math.max(8, Math.round(1000 / fps));
-    const startMapping = mapTimelineToSource(effectiveProject.clips, rangeStartMs);
-    let activeClipVideo: HTMLVideoElement | null =
-      (startMapping?.clip.sourceBlobId ? videoMap.get(startMapping.clip.sourceBlobId) : null) ??
-      primaryVideo;
     let prevClipIndex = startMapping ? startMapping.clipIndex : 0;
     let outgoingSnapshotCanvas: HTMLCanvasElement | null = null;
 

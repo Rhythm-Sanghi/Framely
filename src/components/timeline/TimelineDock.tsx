@@ -883,15 +883,19 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   };
 
   // Space-driven visibility thresholds measured directly from the timeline toolbar container
-  const showFreezeBtn = toolbarW >= 520;
-  const showChapterBtn = toolbarW >= 430;
+  // Account for the width of the selection badge and analysis results.
+  // Every collapsed action remains available in More.
+  const actionWidth = toolbarW - (selectedClipIds.length > 1 ? 72 : 0);
+  const analysisWidth = actionWidth - (detectedSilences.length ? 192 : 0);
+  const showFreezeBtn = actionWidth >= 620;
+  const showChapterBtn = actionWidth >= 430;
   const showDeleteBtn = toolbarW >= 370;
-  const showClipControlsInline = Boolean(selectedClip && !selectedZoomId && toolbarW >= 1320);
-  const showAddZoomBtn = toolbarW >= 460;
-  const showAnalysisInline = toolbarW >= 820;
-  const showLocateBtn = toolbarW >= 620;
-  const showFitBtn = toolbarW >= 330;
-  const showZoomSlider = toolbarW >= 680;
+  const showClipControlsInline = Boolean(selectedClip && !selectedZoomId && analysisWidth >= 1420);
+  const showAddZoomBtn = actionWidth >= 520;
+  const showAnalysisInline = analysisWidth >= 1080;
+  const showLocateBtn = actionWidth >= 640;
+  const showFitBtn = actionWidth >= 330;
+  const showZoomSlider = actionWidth >= 820;
 
   const moreItems: MenuItem[] = [];
   if (!showFreezeBtn) {
@@ -1108,7 +1112,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 title="Add zoom keyframe (Z)"
                 className="max-sm:!h-9 max-sm:!px-2"
               >
-                <span className={toolbarW >= 740 || toolbarW < 640 ? 'inline' : 'sr-only'}>Add zoom</span>
+                <span className={actionWidth >= 740 ? 'inline' : 'sr-only'}>Add zoom</span>
               </ToolbarButton>
             </div>
           )}
@@ -1170,7 +1174,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 icon={<Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 className="max-sm:!h-9 max-sm:!px-2"
               >
-                <span className={toolbarW >= 400 ? 'inline' : 'sr-only'}>Fit</span>
+                <span className={actionWidth >= 430 ? 'inline' : 'sr-only'}>Fit</span>
               </ToolbarButton>
             )}
             {showZoomSlider && (
@@ -1203,7 +1207,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                   className="max-sm:!h-9 max-sm:!px-2"
                   icon={<MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 >
-                  <span className={toolbarW >= 500 ? 'inline' : 'sr-only'}>More</span>
+                  <span className={actionWidth >= 640 ? 'inline' : 'sr-only'}>More</span>
                 </ToolbarButton>
               )}
             />

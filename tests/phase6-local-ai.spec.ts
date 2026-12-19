@@ -202,6 +202,7 @@ test.describe('Phase 6: Local AI, Model Lifecycle, Intelligence & Responsive Pol
 
     // Deterministic cross-browser fetch interception (works cleanly across Chromium, Firefox, AND WebKit)
     await page.addInitScript(() => {
+      let ocrRequests = 0;
       const origFetch = window.fetch.bind(window);
       window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -217,28 +218,16 @@ test.describe('Phase 6: Local AI, Model Lifecycle, Intelligence & Responsive Pol
           const signal = init?.signal;
           const stream = new ReadableStream<Uint8Array>({
             start(controller) {
-              const timer = setTimeout(() => {
-                if (signal?.aborted) {
-                  controller.error(new DOMException('Aborted', 'AbortError'));
-                  return;
-                }
-                const payload = new Uint8Array(total);
-                payload.fill(42);
-                controller.enqueue(payload);
-                controller.close();
-              }, 350);
-              signal?.addEventListener(
-                'abort',
-                () => {
-                  clearTimeout(timer);
-                  try {
-                    controller.error(new DOMException('Aborted', 'AbortError'));
-                  } catch {
-                    // ignore
-                  }
-                },
-                { once: true }
-              );
+              // Keep request one pending until the user's cancellation reaches
+              // fetch. A fixed delay races slow browser input on busy runners.
+              if (++ocrRequests === 1) {
+                const abort = () => controller.error(new DOMException('Aborted', 'AbortError'));
+                if (signal?.aborted) abort();
+                else signal?.addEventListener('abort', abort, { once: true });
+                return;
+              }
+              controller.enqueue(new Uint8Array(total).fill(42));
+              controller.close();
             },
           });
           return new Response(stream, {
@@ -271,7 +260,7 @@ test.describe('Phase 6: Local AI, Model Lifecycle, Intelligence & Responsive Pol
     await expect(ocrCard).not.toContainText(/Offline ready/i);
 
     await page.getByTestId('install-ai-model-tesseract-eng').click();
-    await expect(ocrCard).toContainText(/integrity check failed/i, { timeout: 15_000 });
+    await expect(ocrCard.getByRole('alert')).toContainText(/integrity check failed/i, { timeout: 15_000 });
 
     await page.getByRole('button', { name: 'Close local AI settings' }).click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible();

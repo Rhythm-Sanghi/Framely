@@ -7,7 +7,10 @@ const PHASE2_VIEWPORTS = [
   { width: 375, height: 667 },
   { width: 390, height: 844 },
   { width: 430, height: 932 },
+  { width: 520, height: 720 },
+  { width: 667, height: 768 },
   { width: 768, height: 1024 },
+  { width: 820, height: 1024 },
   { width: 1024, height: 768 },
   { width: 1280, height: 720 },
   { width: 1366, height: 768 },
@@ -221,7 +224,7 @@ async function seedFullStudioProject(page: Page) {
 }
 
 test.describe('Framely Phase 2: Studio UI, Mobile Sheet, Menus, Inspector & Touch Handles', () => {
-  test('maintains collision-free toolbars, usable mobile preview + bottom-sheet inspector, viewport-contained menus, and accessible Overlays track across 10 viewports', async ({
+  test('maintains collision-free toolbars, usable mobile preview + bottom-sheet inspector, viewport-contained menus, and accessible Overlays track across phone, tablet and desktop viewports', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
