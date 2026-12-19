@@ -1,6 +1,8 @@
 @import "tailwindcss" source("./");
 @import "./styles/fonts.css";
 @import "./styles/tokens.css";
+@import "../public/accents.css";
+@import "./styles/framelySurface.css";
 
 @layer base {
   :root {

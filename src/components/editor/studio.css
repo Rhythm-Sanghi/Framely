@@ -1,4 +1,3 @@
-@import '../../styles/framelySurface.css';
 .studio-shell {
   --workbench: #0c0b10;
   /* ── Restrained Semantic Timeline Track Palette ──────────────────────── */
@@ -68,10 +67,10 @@
 }
 
 .studio-shell[data-theme=light] {
-  --track-video-bg: #302c40;
+  --track-video-bg: #2a3043;
   --track-video-border: #898396;
   --track-audio-bg: #eceaf0;
-  --track-audio-wave: #5036ad;
+  --track-audio-wave: var(--text-accent);
   --track-layout-border: #258069;
   --track-overlay-border: #ab621a;
   --track-chapter-border: #258069;

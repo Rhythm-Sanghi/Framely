@@ -1,23 +1,20 @@
 .home-page {
   --paper: #faf9f6;
-  --violet: #6042d7;
   --muted: #605f69;
   background: var(--paper);
   --ink: #19181e;
   color: var(--ink);
   --line: #211b381f;
-  --panel: #edebf8;
+  --panel: var(--bg-selected);
 
   color-scheme: light;
 }
 .home-page[data-theme=dark] {
   color-scheme: dark;
   --paper: #101014;
-  --violet: #b19aff;
-  --button: #6948db;
   --muted: #bcb9c5;
   --line: #e1d9ff24;
-  --panel: #201d30;
+  --panel: #1c2236;
   --ink: #faf8f2;
 }
 .home-theme {
@@ -30,8 +27,8 @@
   --text-primary: #19181e;
   --text-muted: var(--muted,#605f69);
   --text-secondary: var(--muted,#605f69);
-  --bg-interactive: var(--panel,#edebf8);
-  --bg-hover: var(--panel,#edebf8);
+  --bg-interactive: var(--panel,var(--bg-selected));
+  --bg-hover: var(--panel,var(--bg-selected));
 }
 #mobile-navigation :focus-visible { outline-offset: -3px }
 [data-theme=dark] #mobile-navigation {
@@ -39,7 +36,7 @@
   --text-primary: #faf8f2;
 }
 .home-page :is(button, summary) { cursor: pointer }
-.home-page :focus-visible { outline: 3px solid #8666f5; outline-offset: 4px }
+.home-page :focus-visible { outline: 3px solid var(--border-focus); outline-offset: 4px }
 .home-page :is(section, span)[id] { scroll-margin-top: 90px }
 .home-width { width: min(91%, 1176px); margin-inline: auto }
 .home-head { position: sticky; top: 0; z-index: 30; background: var(--paper); border-bottom: 1px solid var(--line) }
@@ -50,20 +47,21 @@
 .home-head > div { height: 78px; gap: 20px }
 .home-head div nav { margin-left: auto; gap: 34px; font-size: 15px; font-weight: 500 }
 .home-head nav :is(button,a) { min-height: 44px; align-content: center }
-.home-head div nav :is(button,a):hover, .home-foot :is(a,button):hover { color: var(--violet) }
+.home-head div nav :is(button,a):hover, .home-foot :is(a,button):hover { color: var(--text-accent) }
 .head-actions { gap: 8px }
 .record-action {
   justify-content: center; gap: 9px; min-height: 45px; border-radius: 99px; padding: 0 21px;
-  background: var(--button,#6042d7); color: white; font-size: 14px; font-weight: 600; letter-spacing: -.02em;
+  background: var(--action-primary); color: var(--text-on-brand); font-size: 14px; font-weight: 600; letter-spacing: -.02em;
   box-shadow: inset 0 1px 1px #ffffff40, 0 3px 8px #371a9124;
 }
-.record-action:hover { background: #4b30bd }
+.record-action:hover { background: var(--action-primary-hover) }
+.record-action:active, .home-page .frame-toggle:active { background: var(--action-primary-pressed) }
 .home-hero { text-align: center; padding-top: clamp(38px,4vw,68px) }
 .home-hero > div:first-child { margin-bottom: 32px; text-align: left; background: var(--bg-panel); color: var(--text-primary) }
 .home-hero h1, .home-page :where(main) h2 {
   font-size: clamp(48px, 5.65vw, 84px); line-height: 1.02; font-weight: 600; letter-spacing: -.065em;
 }
-.home-hero h1 span { color: var(--violet) }
+.home-hero h1 span { color: var(--text-accent) }
 .intro { font-size: clamp(18px,1.48vw,22px); line-height: 1.45; color: var(--muted); letter-spacing: -.032em; margin: 22px auto 0 }
 .product-frame {
   position: relative; overflow: hidden; aspect-ratio: 16/9;
@@ -99,40 +97,40 @@
 .flagship :is(.frame-toggle,.frame-error) {
   top: -80px; bottom: auto; left: 50%; transform: translateX(-50%);
   padding: 11px 20px; gap: 10px; white-space: nowrap;
-  background: var(--panel); color: var(--violet); border-color: var(--line); font-weight: 600;
+  background: var(--panel); color: var(--text-accent); border-color: var(--line); font-weight: 600;
 }
 .flagship button span { border-left: 1px solid var(--line); padding-left: 11px; font-weight: 500 }
-.home-page .frame-toggle:hover { background: var(--button,#6042d7); color: white }
-.flagship input { position: absolute; width: 70%; left: 15%; bottom: 0; height: 24px; accent-color: #362499 }
+.home-page .frame-toggle:hover { background: var(--action-primary); color: var(--text-on-brand) }
+.flagship input { position: absolute; width: 70%; left: 15%; bottom: 0; height: 24px; accent-color: var(--action-primary-pressed) }
 
 .local-note, .home-utilities { justify-content: center; gap: 8px; color: var(--muted); font-size: 14px; letter-spacing: -.015em }
 .local-note { margin-top: 32px }
 .home-utilities { gap: 22px; flex-wrap: wrap; margin-top: 4px }
-.home-utilities button, .home-privacy button { gap: 6px; min-height: 44px; font-weight: 500; color: var(--violet) }
+.home-utilities button, .home-privacy button { gap: 6px; min-height: 44px; font-weight: 500; color: var(--text-accent) }
 .home-utilities button:hover, .home-privacy button:hover { text-decoration: underline }
 .home-page :where(main) h2 { font-size: clamp(40px,4.2vw,64px); line-height: 1.08; text-wrap: balance }
 .story { text-align: center; padding: 135px 0 100px }
 .story ol { display: grid; grid-template-columns: repeat(3,1fr); margin-top: 65px }
 .story li { position: relative; padding-inline: 12% }
-.story svg, .home-privacy svg { color: var(--violet); margin: 0 auto 20px }
+.story svg, .home-privacy svg { color: var(--text-accent); margin: 0 auto 20px }
 .story h3 { font-size: 26px; letter-spacing: -.045em; font-weight: 600; margin-bottom: 8px }
 .step-arrow { position: absolute; right: -12px; top: 35%; opacity: .6 }
 .home-page :is(.story,article,.home-privacy) p { color: var(--muted); line-height: 1.55; font-size: 18px; letter-spacing: -.025em }
 #features article { display: grid; grid-template-columns: 34fr 58fr; align-items: center; gap: 8%; padding: 96px 0; border-top: 1px solid var(--line) }
 #features article:nth-of-type(even) { grid-template-columns: 58fr 34fr }
 #features article:nth-of-type(even) figure { order: -1 }
-.feature-label { font-size: 15px; font-weight: 600; color: var(--violet); gap: 8px; margin-bottom: 19px }
+.feature-label { font-size: 15px; font-weight: 600; color: var(--text-accent); gap: 8px; margin-bottom: 19px }
 #features article h2 { font-size: clamp(34px,3.55vw,52px); margin-bottom: 19px }
 .home-privacy,.home-close { text-align: center; padding: 120px 5% }
 .home-privacy { background: var(--panel); margin-top: 50px }
 .home-privacy p { max-width: 610px; margin: 23px auto 12px }
-.home-privacy a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; margin-inline: 12px; color: var(--violet); text-underline-offset: 0.25em }
+.home-privacy a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; margin-inline: 12px; color: var(--text-accent); text-underline-offset: 0.25em }
 .home-close .record-action { margin: 32px auto 0; font-size: 17px; min-height: 56px; padding-inline: 29px }
 .home-foot { scroll-margin-top: 82px; border-top: 1px solid var(--line); padding-block: 36px; font-size: 14px; color: var(--muted) }
 .foot-row { justify-content: space-between }
 .foot-row nav { gap: 0 24px; flex-wrap: wrap; font-weight: 500 }
 .home-foot :is(a,button) { min-height: 44px; display: flex; align-items: center; gap: 5px }
-.home-foot [aria-expanded=true] { color: var(--violet) }
+.home-foot [aria-expanded=true] { color: var(--text-accent) }
 .home-foot [aria-expanded=true] svg { transform: rotate(180deg) }
 #foot-resources strong { color: var(--ink); font-weight: 600 }
 #foot-resources:not([hidden]) {

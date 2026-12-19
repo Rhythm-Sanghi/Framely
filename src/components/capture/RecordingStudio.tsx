@@ -1,5 +1,4 @@
 import { useFramelyTheme } from '../../hooks/useFramelyTheme';
-import '../../styles/framelySurface.css';
 import './setup.css';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {

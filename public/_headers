@@ -53,6 +53,9 @@
 /downloads/*
   Cache-Control: public, max-age=300
 
+/accents.css
+  Cache-Control: public, max-age=300, must-revalidate
+
 /site-pages.css
   Cache-Control: public, max-age=300, must-revalidate
 

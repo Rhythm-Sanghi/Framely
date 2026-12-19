@@ -47,7 +47,6 @@ import {
   type StoragePersistenceStatus,
 } from '../../engine/storage/storagePersistence';
 import { Button, Dialog, EmptyState, ErrorState, DropdownMenu, Skeleton } from '../ui';
-import '../../styles/framelySurface.css';
 import './projectLibrary.css';
 
 const thumbnailCache = new Map<string, string>();

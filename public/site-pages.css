@@ -1,8 +1,10 @@
+@import "./accents.css";
+
 :root {
   color-scheme: light;
   --bg-canvas: #faf9f6;
   --bg-stage: #f0eeeb;
-  --bg-panel: #edebf8;
+  --bg-panel: var(--bg-selected);
   --bg-elevated: #fffefa;
   --bg-hover: #efedf4;
   --border-subtle: #211b381f;
@@ -10,9 +12,6 @@
   --text-primary: #19181e;
   --text-secondary: #514f5b;
   --text-muted: #605f69;
-  --accent: #6042d7;
-  --accent-hover: #5033bf;
-  --accent-light: #5536c6;
   --shadow: 0 18px 48px #29213b1f;
 }
 
@@ -20,7 +19,7 @@
   color-scheme: dark;
   --bg-canvas: #101014;
   --bg-stage: #0d0c11;
-  --bg-panel: #201d30;
+  --bg-panel: #1c2236;
   --bg-elevated: #1b1a22;
   --bg-hover: #282535;
   --border-subtle: #e1d9ff24;
@@ -28,9 +27,6 @@
   --text-primary: #faf8f2;
   --text-secondary: #d1cdd9;
   --text-muted: #bcb9c5;
-  --accent: #6948db;
-  --accent-hover: #7454e4;
-  --accent-light: #b19aff;
   --shadow: 0 18px 48px #0007;
 }
 
@@ -62,7 +58,7 @@ body {
 }
 
 a {
-  color: var(--accent-light);
+  color: var(--text-accent);
   text-underline-offset: 3px;
 }
 
@@ -73,7 +69,7 @@ a:hover {
 a:focus-visible,
 button:focus-visible,
 summary:focus-visible {
-  outline: 2px solid var(--accent-light);
+  outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
 
@@ -81,8 +77,8 @@ summary:focus-visible {
   position: absolute;
   left: -9999px;
   top: 0;
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--action-primary);
+  color: var(--text-on-brand);
   padding: 0.6rem 1rem;
   font-size: 0.875rem;
   font-weight: 600;
@@ -187,7 +183,7 @@ summary:focus-visible {
 }
 
 .top-nav a[aria-current="page"] {
-  color: var(--text-primary);
+  color: var(--text-accent);
   background: var(--bg-panel);
 }
 
@@ -213,8 +209,8 @@ a.cta-link,
   min-height: 44px;
   padding: 0.55rem 1.15rem;
   border-radius: 999px;
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--action-primary);
+  color: var(--text-on-brand);
   font-size: 0.875rem;
   font-weight: 600;
   text-decoration: none;
@@ -224,8 +220,12 @@ a.cta-link,
 a.cta-link:hover,
 .top-nav a.cta-link:hover,
 .header-actions a.cta-link:hover {
-  background: var(--accent-hover);
-  color: #ffffff;
+  background: var(--action-primary-hover);
+  color: var(--text-on-brand);
+}
+
+a.cta-link:active, .header-actions a.cta-link:active, .top-nav a.cta-link:active {
+  background: var(--action-primary-pressed);
 }
 
 .header-actions a.cta-link {
@@ -318,7 +318,7 @@ a.cta-secondary:hover {
 
 .mobile-drawer a[aria-current="page"],
 .mobile-drawer a:hover {
-  color: var(--text-primary);
+  color: var(--text-accent);
   background: var(--bg-panel);
 }
 
@@ -459,8 +459,8 @@ a.cta-secondary:hover {
 }
 
 .media-play-pill:hover {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--action-primary);
+  border-color: var(--action-primary);
 }
 
 .media-play-pill:focus-visible {
@@ -551,7 +551,7 @@ a.cta-secondary:hover {
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: var(--accent-light);
+  color: var(--text-accent);
   margin: 0 0 0.45rem;
 }
 
@@ -630,7 +630,7 @@ a.cta-secondary:hover {
 }
 
 .toc-list a:hover, .toc-list a:focus-visible {
-  color: var(--accent-light);
+  color: var(--text-accent);
   background: var(--bg-hover);
 }
 
@@ -765,7 +765,7 @@ tr:last-child td {
 .callout {
   border: 1px solid var(--border-strong);
   background: var(--bg-panel);
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--action-primary);
   border-radius: 8px;
   padding: 1rem 1.15rem;
   margin: 1rem 0;
@@ -975,7 +975,7 @@ tr:last-child td {
 }
 
 .footer-resources[open] > summary {
-  color: var(--accent-light);
+  color: var(--text-accent);
 }
 
 .footer-resources .footer-cols {

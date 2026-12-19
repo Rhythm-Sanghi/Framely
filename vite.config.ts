@@ -159,6 +159,7 @@ function generateOfflineServiceWorker(): Plugin {
         '/favicon.ico',
         '/apple-touch-icon.png',
         '/icon-192.png',
+        '/accents.css',
         '/site-pages.css',
         '/site-theme.js',
       ]);

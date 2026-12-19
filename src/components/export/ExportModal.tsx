@@ -1,5 +1,4 @@
 import { useFramelyTheme } from '../../hooks/useFramelyTheme';
-import '../../styles/framelySurface.css';
 import './export.css';
 import { useDialogFocus } from '../ui/Overlay';
 import { useEffect, useMemo, useRef, useState } from 'react';

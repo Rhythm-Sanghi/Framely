@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -103,6 +104,7 @@ export function Dialog({
 }: DialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { theme } = useFramelyTheme();
   const titleId = useId();
   const descId = useId();
 
@@ -112,7 +114,8 @@ export function Dialog({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-center bg-black/75 backdrop-blur-xs ${mobileSheet ? 'items-end sm:items-center sm:p-4' : 'items-center p-4'}`}
+      data-theme={theme}
+      className={`framely-surface fixed inset-0 z-50 flex justify-center bg-black/75 backdrop-blur-xs ${mobileSheet ? 'items-end sm:items-center sm:p-4' : 'items-center p-4'}`}
       onClick={onClose}
     >
       <div
