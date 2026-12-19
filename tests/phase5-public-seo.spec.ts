@@ -7,6 +7,8 @@ const PUBLIC_VIEWPORTS = [
   { name: 'mobile-430', width: 430, height: 932 },
   { name: 'mobile-landscape', width: 667, height: 375 },
   { name: 'tablet-768', width: 768, height: 1024 },
+  { name: 'tablet-820', width: 820, height: 1180 },
+  { name: 'tablet-900', width: 900, height: 1200 },
   { name: 'laptop-1024', width: 1024, height: 768 },
   { name: 'laptop-1280', width: 1280, height: 720 },
   { name: 'laptop-1366', width: 1366, height: 768 },
@@ -26,10 +28,10 @@ const STATIC_PUBLIC_ROUTES = [
   { path: '/for-creators/', canonical: 'https://framely.works/for-creators/', expectedHeading: /One edit\. Ready for desktop and vertical feeds\./i },
   { path: '/loom-alternative/', canonical: 'https://framely.works/loom-alternative/', expectedHeading: /Framely as a free, local-first Loom alternative\./i },
   { path: '/screen-studio-alternative/', canonical: 'https://framely.works/screen-studio-alternative/', expectedHeading: /Framely vs\. Screen Studio for product demos\./i },
-  { path: '/docs/', canonical: 'https://framely.works/docs/', expectedHeading: /Framely User Documentation/i },
+  { path: '/docs/', canonical: 'https://framely.works/docs/', expectedHeading: /Framely documentation/i },
   { path: '/tools/', canonical: 'https://framely.works/tools/', expectedHeading: /Framely Tools/i },
   { path: '/compatibility/', canonical: 'https://framely.works/compatibility/', expectedHeading: /Browser Compatibility/i },
-  { path: '/privacy/', canonical: 'https://framely.works/privacy/', expectedHeading: /Privacy & Local-First Storage/i },
+  { path: '/privacy/', canonical: 'https://framely.works/privacy/', expectedHeading: /Privacy and local storage/i },
 ];
 
 test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verification', () => {
@@ -130,7 +132,7 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
     expect(errors).toEqual([]);
   });
 
-  test('public routes stay overflow-free across 11 viewports and showcase examples + nav + docs links work smoothly', async ({
+  test('public routes stay overflow-free across mobile, tablet, and desktop viewports and showcase examples + nav + docs links work smoothly', async ({
     page,
     baseURL,
   }) => {
@@ -157,5 +159,24 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
         expect(overflow, `${target} overflowed at ${vp.name} (${vp.width}x${vp.height})`).toBe(false);
       }
     }
+  });
+
+  test('privacy and reference pages carry the homepage theme across navigation', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto('/');
+    await page.getByRole('button', { name: /switch to dark mode/i }).click();
+    await page.getByRole('link', { name: 'Your videos stay on your device.' }).click();
+    await expect(page).toHaveURL(/\/privacy\/$/);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.getByRole('link', { name: 'Local storage', exact: true }).click();
+    await expect(page).toHaveURL(/#storage$/);
+
+    await page.getByRole('button', { name: 'Switch to light mode' }).click();
+    await page.getByRole('navigation', { name: 'Footer', exact: true }).getByRole('link', { name: 'For developers' }).click();
+    await expect(page).toHaveURL(/\/for-developers\/$/);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Docs', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Framely documentation' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   });
 });

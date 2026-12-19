@@ -108,10 +108,10 @@ test.describe('Phase 2: Performance, Offline Reliability, Storage & Recovery', (
 
       // Trailing-slash and non-trailing-slash docs/tools routes work consistently offline
       await page.goto(`${baseURL}/docs`, { waitUntil: 'domcontentloaded' });
-      await expect(page.getByRole('heading', { level: 1, name: /Framely User Documentation/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /Framely documentation/i })).toBeVisible();
 
       await page.goto(`${baseURL}/docs/`, { waitUntil: 'domcontentloaded' });
-      await expect(page.getByRole('heading', { level: 1, name: /Framely User Documentation/i })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /Framely documentation/i })).toBeVisible();
 
       await page.goto(`${baseURL}/tools`, { waitUntil: 'domcontentloaded' });
       await expect(page.getByRole('heading', { level: 1, name: /Framely Tools/i })).toBeVisible();

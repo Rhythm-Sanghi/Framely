@@ -160,6 +160,7 @@ function generateOfflineServiceWorker(): Plugin {
         '/apple-touch-icon.png',
         '/icon-192.png',
         '/site-pages.css',
+        '/site-theme.js',
       ]);
 
       // Extract entry JS & CSS from bundle metadata + index.html (never lazy Studio/AI chunks)
@@ -356,6 +357,7 @@ function createOfflineNotFoundResponse(pathname) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex" />
+  <script src="/site-theme.js"></script>
   <link rel="stylesheet" href="/site-pages.css" />
   <title>Page not found — Framely</title>
 </head>
@@ -386,6 +388,7 @@ function createOfflineUnavailableResponse(pathname) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex" />
+  <script src="/site-theme.js"></script>
   <link rel="stylesheet" href="/site-pages.css" />
   <title>Offline — Framely</title>
 </head>

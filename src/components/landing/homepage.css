@@ -126,7 +126,7 @@
 .home-privacy,.home-close { text-align: center; padding: 120px 5% }
 .home-privacy { background: var(--panel); margin-top: 50px }
 .home-privacy p { max-width: 610px; margin: 23px auto 12px }
-.home-privacy button { font-size: 15px; margin-inline: 12px }
+.home-privacy a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; margin-inline: 12px; color: var(--violet); text-underline-offset: 0.25em }
 .home-close .record-action { margin: 32px auto 0; font-size: 17px; min-height: 56px; padding-inline: 29px }
 .home-foot { scroll-margin-top: 82px; border-top: 1px solid var(--line); padding-block: 36px; font-size: 14px; color: var(--muted) }
 .foot-row { justify-content: space-between }
@@ -176,3 +176,5 @@
   .home-page :is(.story,.home-privacy,.home-close) h2 { font-size: 36px }
 }
 @media(max-width: 350px) { .head-actions .record-action svg { display: none } }
+
+.foot-privacy { width: fit-content }

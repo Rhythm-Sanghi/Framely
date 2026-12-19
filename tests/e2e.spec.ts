@@ -2202,6 +2202,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     // Close ExportModal cleanly and return to Landing in the same SPA session so live networkAudit counter persists
     await page.locator('div.fixed.inset-0.z-50 button:has(svg.lucide-x)').first().click();
     await page.getByTitle('Back to Projects').click();
+    await page.getByRole('button', { name: 'Resources', exact: true }).click();
     await expect(page.getByTestId('upload-audit-badge')).toHaveAccessibleName(/No video uploads/i);
     await page.getByTestId('upload-audit-badge').click();
     await expect(page.getByText(/0 B uploaded via fetch\/XHR/i)).toBeVisible();
@@ -3415,6 +3416,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
 
     // 4. Dialog focus placement, body scroll lock, aria-labelledby, and Escape focus restoration
+    await page.getByRole('button', { name: 'Resources', exact: true }).click();
     const badgeBtn = page.getByTestId('upload-audit-badge');
     await badgeBtn.click();
     const diagDialog = page.getByRole('dialog');
@@ -3469,6 +3471,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     }));
 
     // Verify Diagnostics modal opens across all engines and reflects actual WebCodecs support accurately
+    await page.getByRole('button', { name: 'Resources', exact: true }).click();
     await page.getByTestId('upload-audit-badge').click();
     const dlg = page.getByRole('dialog');
     await expect(dlg).toBeVisible();

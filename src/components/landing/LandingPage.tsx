@@ -47,7 +47,6 @@ import { getEditedDurationMs, useProjectStoreBase as useProjectStore } from '../
 import { ShowcaseGallery, SHOWCASE_ARCHIVE } from './ShowcaseGallery';
 import './homepage.css';
 import { HeroProof } from './HeroProof';
-import type { ProductInfoTab } from './ProductInfoModal';
 import { projectHasPrivacyOverlays } from '../../engine/storage/privacyArchiveHelpers';
 
 const ArchiveDisclosureDialog = lazy(() =>
@@ -60,9 +59,6 @@ const ProjectLibrary = lazy(() =>
 
 const DiagnosticsModal = lazy(() =>
   import('../common/DiagnosticsModal').then((m) => ({ default: m.DiagnosticsModal }))
-);
-const ProductInfoModal = lazy(() =>
-  import('./ProductInfoModal').then((m) => ({ default: m.ProductInfoModal }))
 );
 
 function formatDuration(ms: number): string {
@@ -94,8 +90,6 @@ export function LandingPage() {
   const [orphanedSessions, setOrphanedSessions] = useState<OrphanedRecordingSession[]>([]);
   const [isRecovering, setIsRecovering] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [infoModalOpen, setInfoModalOpen] = useState(false);
-  const [infoModalTab, setInfoModalTab] = useState<ProductInfoTab>('privacy');
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -218,11 +212,6 @@ export function LandingPage() {
       void refreshProjectsAndStorage();
     });
   }, []);
-
-  const openInfoModal = (tab: ProductInfoTab) => {
-    setInfoModalTab(tab);
-    setInfoModalOpen(true);
-  };
 
   const handleRecoverSession = async (sessionId: string) => {
     demoRequest.current?.abort();
@@ -792,8 +781,8 @@ export function LandingPage() {
           <h2>Your footage. Your device.</h2>
           <p>Framely edits and exports video in your browser. Your recordings stay on this device.
             Camera and microphone access starts only when you choose to use them.</p>
-          <button onClick={() => openInfoModal('privacy')}>How local storage works</button>
-          <button onClick={() => openInfoModal('compatibility')}>Browser support</button>
+          <a href="/privacy/#storage">How local storage works</a>
+          <a href="/compatibility/">Browser support</a>
         </section>
         <section className="home-close">
           <h2>Create something great.</h2>
@@ -807,14 +796,7 @@ export function LandingPage() {
         <div className="foot-row">
           <div>
             <BrandLockup height={26} theme={theme} />
-            <button type="button" data-testid="upload-audit-badge"
-              onClick={() => setDiagnosticsOpen(true)}
-              title="Open local processing diagnostics"
-              aria-label={`Your videos stay on your device. Engine Status (${isOnline ? 'online' : 'offline'}) · ${
-                networkAudit.uploadedBytes > 0 ? networkAudit.uploadedBytes + ' B request payload logged' : 'No video uploads'
-              }`}>
-              Your videos stay on your device.
-            </button>
+            <a className="foot-privacy" href="/privacy/">Your videos stay on your device.</a>
           </div>
           <nav aria-label="Footer">
             <a href="/privacy/">Privacy</a>
@@ -861,6 +843,14 @@ export function LandingPage() {
           </div>
           <div>
             <strong>Project</strong>
+            <button type="button" data-testid="upload-audit-badge"
+              onClick={() => setDiagnosticsOpen(true)}
+              title="Open local processing diagnostics"
+              aria-label={`Engine diagnostics. Engine Status (${isOnline ? 'online' : 'offline'}) · ${
+                networkAudit.uploadedBytes > 0 ? networkAudit.uploadedBytes + ' B request payload logged' : 'No video uploads'
+              }`}>
+              Your videos stay on your device.
+            </button>
             <a href={SHOWCASE_ARCHIVE} download>Download sample project</a>
             <a href={SUPPORT_CONFIG.githubRepoUrl + '/releases'}>Releases</a>
             <a href={buildGitHubIssueUrl('bug')}>Report an issue</a>
@@ -880,15 +870,6 @@ export function LandingPage() {
       {diagnosticsOpen && (
         <Suspense fallback={null}>
           <DiagnosticsModal open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
-        </Suspense>
-      )}
-      {infoModalOpen && (
-        <Suspense fallback={null}>
-          <ProductInfoModal
-            open={infoModalOpen}
-            initialTab={infoModalTab}
-            onClose={() => setInfoModalOpen(false)}
-          />
         </Suspense>
       )}
       {pendingArchiveProject && (

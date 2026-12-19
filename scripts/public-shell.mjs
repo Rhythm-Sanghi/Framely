@@ -20,7 +20,7 @@ export function renderBrandLockupSvg(height = 28) {
 }
 
 const NAV_LINKS = [
-  { href: '/#examples', label: 'Examples' },
+  { href: '/#features', label: 'Features' },
   { href: '/screen-recorder/', label: 'Recorder' },
   { href: '/video-editor/', label: 'Studio' },
   { href: '/docs/', label: 'Docs' },
@@ -55,6 +55,10 @@ export function renderPublicHeader(activeHref, ctaHref = '/?intent=record', ctaL
           ${desktopLinks}
         </nav>
         <div class="header-actions">
+          <button class="site-theme" type="button" aria-label="Switch to dark mode" hidden>
+            <svg class="theme-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.9 13.35A9 9 0 1 1 10.65 3.1a7 7 0 0 0 10.25 10.25Z"/></svg>
+            <svg class="theme-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+          </button>
           <a class="cta-link" href="${escapeHtml(ctaHref)}">${escapeHtml(ctaLabel)}</a>
           <details class="mobile-nav">
             <summary aria-label="Open navigation menu">
@@ -81,10 +85,17 @@ export function renderPublicFooter() {
             <a class="brand-link" href="/" aria-label="Framely home">
               ${renderBrandLockupSvg(26)}
             </a>
-            <p class="lead" style="font-size:0.875rem;margin:0.75rem 0 0;max-width:34ch;">
-              Free, open-source screen, camera, and voice recorder with a browser video editor built to keep your media on your device.
-            </p>
+            <p class="footer-note">Your videos stay on your device.</p>
           </div>
+          <nav class="footer-links" aria-label="Footer">
+            <a href="/privacy/">Privacy</a>
+            <a href="/docs/">Documentation</a>
+            <a href="/for-developers/">For developers</a>
+            <a href="https://github.com/Rhythm-Sanghi/Framely">GitHub</a>
+          </nav>
+        </div>
+        <details class="footer-resources">
+          <summary>Resources</summary>
           <div class="footer-cols">
             <div class="footer-col">
               <h3>Product</h3>
@@ -126,7 +137,6 @@ export function renderPublicFooter() {
               </ul>
             </div>
           </div>
-        </div>
         <div class="footer-bottom">
           <span>framely.works &middot; Free, ad-free, MIT open source</span>
           <div class="footer-socials" aria-label="Official social channels">
@@ -138,6 +148,7 @@ export function renderPublicFooter() {
             <a href="https://reddit.com/user/framelyworks/" target="_blank" rel="noreferrer">Reddit</a>
           </div>
         </div>
+        </details>
       </div>
     </footer>
     <script src="/site-nav.js" defer></script>`;
