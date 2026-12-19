@@ -1,0 +1,108 @@
+.setup-view {
+  --inset: clamp(16px,3vw,30px);
+  height: 100dvh;
+  background: var(--bg-canvas);
+}
+.setup-view > section {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 18px 54px -25px #140e3645;
+}
+.setup-view > section > div:first-child { flex: none; position: relative }
+.setup-view h1 { font-weight: 600; letter-spacing: -.05em }
+.setup-body {
+  overflow-y: auto;
+  min-height: 0;
+  padding: var(--inset);
+  scroll-padding: 12px;
+}
+.setup-view button:disabled { opacity: .45; cursor: not-allowed }
+.setup-view :is(button,select) { transition: background-color .14s, border-color .14s }
+.setup-view .source-modes {
+  margin-top: 20px;
+  padding: 0;
+  background: none;
+  border: none;
+  gap: 8px;
+}
+.source-modes button {
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-subtle);
+  min-height: 52px;
+  font-size: 14px;
+  gap: 9px;
+}
+.source-modes svg { width: 18px; height: 18px }
+.setup-view :is(.source-modes button,[role=switch]):enabled:hover {
+  border-color: var(--brand-periwinkle);
+  background: var(--bg-hover);
+}
+.setup-view button:is([aria-pressed=true],[aria-checked=true]) {
+  color: var(--text-accent);
+  background: var(--bg-selected);
+  border: 1px solid var(--brand-periwinkle);
+  font-weight: 600;
+}
+.setup-view [role=switch] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 99px;
+  min-width: 66px;
+  color: var(--text-secondary);
+  border-color: var(--border-default);
+}
+.setup-view [role=switch]::before {
+  content: "";
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.setup-view [aria-checked=true]::before { background: currentColor }
+.setup-view .devices { background: var(--bg-chrome); padding: 18px }
+.devices > div + div { border-top: 1px solid var(--divider-subtle); padding-top: 12px }
+.devices p { font-size: 12px }
+.setup-view .camera-preview { background: var(--bg-canvas); padding: 12px }
+.setup-view .camera-preview > div > svg { color: var(--text-accent) }
+.setup-view [data-testid=recording-presets-bar] { background: var(--bg-chrome) }
+.setup-actions {
+  flex: none;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+  padding: 16px var(--inset);
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border-subtle);
+}
+.setup-actions > div:first-child { padding: 0 }
+.record-submit button { border-radius: 99px; font-weight: 600; padding-inline: 24px }
+@media(min-width: 768px) {
+  .setup-view > section > div:first-child > svg { position: absolute; left: 50%; transform: translateX(-50%) }
+}
+@media(max-height: 740px) {
+  .setup-view { padding-block: 8px }
+  .setup-body { padding-block: 14px }
+  .setup-view .camera-preview { min-height: 145px }
+  .setup-view .source-modes { margin-top: 12px }
+  .setup-actions { padding-block: 10px }
+}
+@media(max-width: 639px) {
+  .setup-view { padding: 0 }
+  .setup-view > section { border: none; border-radius: 0; height: 100% }
+  .setup-view .source-modes { gap: 6px; margin-top: 12px }
+  .source-modes button { min-height: 44px; font-size: 12px; padding: 4px; gap: 5px }
+  .source-modes svg { width: 15px; height: 15px }
+  .setup-view .devices { padding: 12px }
+  .setup-view .camera-preview { min-height: 132px }
+  .setup-actions { display: block; padding-block: 8px max(12px,env(safe-area-inset-bottom)) }
+  .setup-actions > div:first-child:not(:empty) { margin-bottom: 6px }
+  .setup-actions > div:first-child button { border: none; background: none; padding: 3px 0 }
+}
+@media(max-height: 450px) {
+  .setup-view { padding: 0 }
+  .setup-view > section { display: block; overflow-y: auto }
+  .setup-body { overflow: visible }
+}

@@ -5,7 +5,11 @@ import {
   resolveAspectCameraPlacement,
   resolveCompositionLayoutForAspect,
 } from '../../../engine/compositor/cameraLayout';
-import { preloadCameraSegmenter } from '../../../engine/vision/cameraSegmenter';
+import {
+  disposeCameraSegmenter,
+  getCameraSegmenterStatus,
+  preloadCameraSegmenter,
+} from '../../../engine/vision/cameraSegmenter';
 import { useProjectStore } from '../../../store/useProjectStore';
 import type {
   CompositionLayoutMode,
@@ -316,6 +320,22 @@ export function CameraLayoutTab() {
 
                 {placement.corner === 'custom' && (
                   <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateWebcamConfig({ corner: 'custom', customX: 0.5 })}
+                        className="h-7 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        Center H
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateWebcamConfig({ corner: 'custom', customY: 0.5 })}
+                        className="h-7 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:text-[var(--text-primary)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer"
+                      >
+                        Center V
+                      </button>
+                    </div>
                     <SliderField
                       label="Custom X"
                       value={Math.round(placement.customX * 100)}
@@ -366,6 +386,24 @@ export function CameraLayoutTab() {
                   max={MAX_WEBCAM_SIZE_PERCENT}
                   unit="%"
                   onChange={(v) => updateWebcamConfig({ sizePercent: v })}
+                />
+
+                <SliderField
+                  label="Camera Opacity"
+                  value={Math.round((webcamConfig.opacity ?? 1) * 100)}
+                  min={15}
+                  max={100}
+                  unit="%"
+                  onChange={(v) => updateWebcamConfig({ opacity: v / 100 })}
+                />
+
+                <SliderField
+                  label="Camera Rotation"
+                  value={Math.round(webcamConfig.rotationDeg ?? 0)}
+                  min={-45}
+                  max={45}
+                  unit="°"
+                  onChange={(v) => updateWebcamConfig({ rotationDeg: Math.abs(v) <= 2 ? 0 : v })}
                 />
 
                 {(placement.shape === 'rounded' || placement.shape === 'vertical') && (
@@ -434,9 +472,18 @@ export function CameraLayoutTab() {
                   <div className="space-y-2 pt-1">
                     <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                       <span>AI Camera Background</span>
-                      {isLoadingModel && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-accent)]" />
-                      )}
+                      <div className="flex items-center gap-2">
+                        {isLoadingModel && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-accent)]" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => useProjectStore.getState().setAiModelsModalOpen(true)}
+                          className="text-[11px] text-[var(--text-accent)] hover:underline cursor-pointer"
+                        >
+                          Model Status
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {BG_MODES.map((m) => {
@@ -477,6 +524,62 @@ export function CameraLayoutTab() {
                         presets={BACKDROP_SWATCHES}
                         onChange={(c) => updateWebcamConfig({ bgBackdropColor: c })}
                       />
+                    )}
+
+                    {webcamConfig.bgMode !== 'original' && (
+                      <div className="space-y-2 pt-1.5 border-t border-[var(--divider-subtle)]">
+                        <SliderField
+                          label="Edge Softness"
+                          value={Number((webcamConfig.bgEdgeSoftness ?? 1.5).toFixed(1))}
+                          min={0.5}
+                          max={3.5}
+                          step={0.5}
+                          unit="px"
+                          onChange={(v) => updateWebcamConfig({ bgEdgeSoftness: v })}
+                        />
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[var(--text-secondary)]">Inference Speed</span>
+                          <div className="flex items-center gap-1" role="group" aria-label="Segmentation quality mode">
+                            {(['balanced', 'crisp'] as const).map((mode) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                aria-pressed={(webcamConfig.bgQuality ?? 'balanced') === mode}
+                                onClick={() => updateWebcamConfig({ bgQuality: mode })}
+                                className={`px-2 py-0.5 rounded-[var(--radius-xs)] border text-[10px] capitalize cursor-pointer ${
+                                  (webcamConfig.bgQuality ?? 'balanced') === mode
+                                    ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {mode}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                          <span>
+                            {(() => {
+                              const st = getCameraSegmenterStatus();
+                              return st.loaded
+                                ? `Active: ${st.delegate ?? 'GPU'} delegate`
+                                : 'Loads verified MediaPipe on frame render';
+                            })()}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="unload-segmenter-btn"
+                            onClick={() => {
+                              updateWebcamConfig({ bgMode: 'original' });
+                              disposeCameraSegmenter();
+                              addToast('Background segmentation turned off and model unloaded.', 'info');
+                            }}
+                            className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline cursor-pointer"
+                          >
+                            Off &amp; Unload
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </AdvancedSection>

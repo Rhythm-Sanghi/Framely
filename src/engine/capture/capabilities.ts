@@ -1,4 +1,5 @@
 export type CaptureMode = 'screen' | 'camera' | 'audio';
+export type MobilePlatform = 'ios' | 'android' | 'desktop';
 
 export interface CapabilityEnvironment {
   isSecureContext: boolean;
@@ -12,6 +13,9 @@ export interface CapabilityEnvironment {
   hasWebCodecs: boolean;
   hasFilePicker: boolean;
   hasDocPip: boolean;
+  hasRegionCapture?: boolean;
+  hasElementCapture?: boolean;
+  isStandalonePwa?: boolean;
   userAgent?: string;
   maxTouchPoints?: number;
 }
@@ -31,10 +35,14 @@ export interface BrowserCapabilities {
   canExportWebM: boolean;
   canDirectToDisk: boolean;
   hasDocPip: boolean;
+  hasRegionCapture: boolean;
+  hasElementCapture: boolean;
+  isStandalonePwa: boolean;
   videoMimeTypes: string[];
   audioMimeTypes: string[];
   recommendedMode: CaptureMode | null;
   likelyMobileDevice: boolean;
+  mobilePlatform: MobilePlatform;
   displayCaptureLimitationReason: string | null;
 }
 
@@ -59,6 +67,9 @@ export function readBrowserEnvironment(): CapabilityEnvironment {
   const nav = typeof navigator !== 'undefined' ? navigator : undefined;
   const win = typeof window !== 'undefined' ? window : undefined;
   const mr = typeof MediaRecorder !== 'undefined' ? MediaRecorder : undefined;
+  const standalone =
+    Boolean(win?.matchMedia?.('(display-mode: standalone)')?.matches) ||
+    Boolean((nav as unknown as { standalone?: boolean } | undefined)?.standalone);
 
   return {
     isSecureContext: win ? Boolean(win.isSecureContext) : false,
@@ -72,6 +83,9 @@ export function readBrowserEnvironment(): CapabilityEnvironment {
     hasWebCodecs: typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined',
     hasFilePicker: Boolean(win && 'showSaveFilePicker' in win),
     hasDocPip: Boolean(win && 'documentPictureInPicture' in win),
+    hasRegionCapture: typeof (globalThis as { CropTarget?: unknown }).CropTarget !== 'undefined',
+    hasElementCapture: typeof (globalThis as { RestrictionTarget?: unknown }).RestrictionTarget !== 'undefined',
+    isStandalonePwa: standalone,
     userAgent: nav?.userAgent ?? '',
     maxTouchPoints: nav?.maxTouchPoints ?? 0,
   };
@@ -123,7 +137,10 @@ export function evaluateCapabilities(env: CapabilityEnvironment): BrowserCapabil
   const canDirectToDisk = env.isSecureContext && env.hasFilePicker;
 
   const ua = env.userAgent ?? '';
-  const likelyMobileDevice = /Android|iPhone|iPad|iPod/i.test(ua) || (env.maxTouchPoints ?? 0) > 1 && !canRecordScreen;
+  const isIos = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (env.maxTouchPoints ?? 0) > 1);
+  const isAndroid = /Android/i.test(ua);
+  const mobilePlatform: MobilePlatform = isIos ? 'ios' : isAndroid ? 'android' : 'desktop';
+  const likelyMobileDevice = mobilePlatform !== 'desktop' || ((env.maxTouchPoints ?? 0) > 1 && !canRecordScreen);
 
   let displayCaptureLimitationReason: string | null = null;
   if (!canRecordScreen) {
@@ -131,7 +148,11 @@ export function evaluateCapabilities(env: CapabilityEnvironment): BrowserCapabil
       displayCaptureLimitationReason = 'Browser capture requires HTTPS (a secure context).';
     } else if (!env.hasGetDisplayMedia) {
       displayCaptureLimitationReason =
-        'This browser does not allow capturing your screen from a web page. Use your device’s built-in screen recorder and import the video here, or record your camera directly.';
+        mobilePlatform === 'ios'
+          ? 'Safari on iOS/iPadOS does not allow capturing your screen from a web page. Use iOS Control Center’s built-in screen recorder and import the video here, or record your camera or voice directly.'
+          : mobilePlatform === 'android'
+          ? 'This mobile browser does not allow capturing your screen from a web page. Use Android’s built-in screen recorder and import the video here, or record your camera or voice directly.'
+          : 'This browser does not allow capturing your screen from a web page. Use your device’s built-in screen recorder and import the video here, or record your camera directly.';
     } else if (!hasVideoRecorder) {
       displayCaptureLimitationReason =
         'MediaRecorder video encoding is unavailable in this browser.';
@@ -161,10 +182,14 @@ export function evaluateCapabilities(env: CapabilityEnvironment): BrowserCapabil
     canExportWebM,
     canDirectToDisk,
     hasDocPip: env.hasDocPip,
+    hasRegionCapture: Boolean(env.hasRegionCapture),
+    hasElementCapture: Boolean(env.hasElementCapture),
+    isStandalonePwa: Boolean(env.isStandalonePwa),
     videoMimeTypes: [...videoMimeTypes],
     audioMimeTypes: [...audioMimeTypes],
     recommendedMode,
     likelyMobileDevice,
+    mobilePlatform,
     displayCaptureLimitationReason,
   };
 }

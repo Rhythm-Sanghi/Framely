@@ -1,4 +1,5 @@
-import { useRef } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
+import type { FramingSuggestion } from '../../engine/ai/smartEditing';
 import {
   ChevronLeft,
   X,
@@ -17,8 +18,10 @@ import { LookBrowser } from './LookBrowser';
 import { useProjectStore } from '../../store/useProjectStore';
 import {
   DEFAULT_CANVAS_STYLE,
+  DEFAULT_CUSTOM_ASPECT_RATIO,
   DEFAULT_SOURCE_CROP,
   DEFAULT_SPRING_PHYSICS,
+  DEFAULT_STAGE_TRANSFORM,
   type DeviceFrameType,
   type SpringPreset,
   type WindowChromeTone,
@@ -37,12 +40,25 @@ import {
 } from '../ui';
 import { AdvancedSection, SliderField, ToggleField } from './InspectorControls';
 import { EDITOR_TOOLS } from './ToolRail';
-import { CursorTab } from './tabs/CursorTab';
-import { CameraLayoutTab } from './tabs/CameraLayoutTab';
-import { OverlaysTab } from './tabs/OverlaysTab';
-import { AudioTab } from './tabs/AudioTab';
-import { BrandTab } from './tabs/BrandTab';
-import { TranscriptPanel } from './TranscriptPanel';
+
+const CursorTab = lazy(() =>
+  import('./tabs/CursorTab').then((m) => ({ default: m.CursorTab }))
+);
+const CameraLayoutTab = lazy(() =>
+  import('./tabs/CameraLayoutTab').then((m) => ({ default: m.CameraLayoutTab }))
+);
+const OverlaysTab = lazy(() =>
+  import('./tabs/OverlaysTab').then((m) => ({ default: m.OverlaysTab }))
+);
+const AudioTab = lazy(() =>
+  import('./tabs/AudioTab').then((m) => ({ default: m.AudioTab }))
+);
+const BrandTab = lazy(() =>
+  import('./tabs/BrandTab').then((m) => ({ default: m.BrandTab }))
+);
+const TranscriptPanel = lazy(() =>
+  import('./TranscriptPanel').then((m) => ({ default: m.TranscriptPanel }))
+);
 
 const SOLID_COLOR_PRESETS = ['#0C0C0E', '#18181D', '#242429', '#596FC9', '#F7F7F5'];
 
@@ -69,9 +85,55 @@ export function InspectorSidebar({
   const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const isCroppingSource = useProjectStore((s) => s.isCroppingSource);
   const setIsCroppingSource = useProjectStore((s) => s.setIsCroppingSource);
+  const copiedProperties = useProjectStore((s) => s.copiedProperties);
+  const copyProperties = useProjectStore((s) => s.copyProperties);
+  const pasteProperties = useProjectStore((s) => s.pasteProperties);
+  const resetStageTransform = useProjectStore((s) => s.resetStageTransform);
+  const setProjectFps = useProjectStore((s) => s.setProjectFps);
   const addToast = useProjectStore((s) => s.addToast);
 
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const [framingSuggestion, setFramingSuggestion] = useState<FramingSuggestion | null>(null);
+  const [isAnalyzingFraming, setIsAnalyzingFraming] = useState(false);
+
+  const handleAnalyzeSmartFraming = async () => {
+    if (!project) return;
+    setIsAnalyzingFraming(true);
+    try {
+      const [{ loadMediaBlob }, { analyzeSmartFramingFromImageData, sampleVideoFramesRgba }] =
+        await Promise.all([
+          import('../../db/database'),
+          import('../../engine/ai/smartEditing'),
+        ]);
+      const rec = await loadMediaBlob(project.media.screenBlobId);
+      if (!rec) {
+        addToast('Source video not found for framing analysis.', 'error');
+        return;
+      }
+      const nowMs = useProjectStore.getState().currentTimeMs;
+      const frames = await sampleVideoFramesRgba({
+        videoBlob: rec.blob,
+        clips: project.clips,
+        timesMs: [nowMs],
+      });
+      const sample = frames[0];
+      if (!sample) {
+        addToast('Could not sample frame for Smart Framing.', 'error');
+        return;
+      }
+      const suggestion = analyzeSmartFramingFromImageData({
+        rgba: sample.rgba,
+        width: sample.width,
+        height: sample.height,
+        targetAspect: project.canvasStyle.aspectRatio,
+      });
+      setFramingSuggestion(suggestion);
+    } catch {
+      addToast('Smart Framing analysis failed for this frame.', 'error');
+    } finally {
+      setIsAnalyzingFraming(false);
+    }
+  };
 
   if (!project) return null;
   const { canvasStyle, zoomSegments } = project;
@@ -284,16 +346,64 @@ export function InspectorSidebar({
 
         {activeTab === 'frame' && (
           <div className="space-y-5">
+            {canvasStyle.aspectRatio === 'custom' && (
+              <InspectorSection title="Custom Output Dimensions" noBorder>
+                <PropertyRow label="Size (px)">
+                  <ScrubNumberField
+                    label="W"
+                    ariaLabel="Custom aspect width"
+                    value={canvasStyle.customAspectRatio?.width ?? DEFAULT_CUSTOM_ASPECT_RATIO.width}
+                    min={320}
+                    max={3840}
+                    step={2}
+                    unit="px"
+                    onChange={(w) =>
+                      updateCanvasStyle({
+                        customAspectRatio: {
+                          width: w,
+                          height:
+                            canvasStyle.customAspectRatio?.height ??
+                            DEFAULT_CUSTOM_ASPECT_RATIO.height,
+                        },
+                      })
+                    }
+                  />
+                  <ScrubNumberField
+                    label="H"
+                    ariaLabel="Custom aspect height"
+                    value={canvasStyle.customAspectRatio?.height ?? DEFAULT_CUSTOM_ASPECT_RATIO.height}
+                    min={320}
+                    max={3840}
+                    step={2}
+                    unit="px"
+                    onChange={(h) =>
+                      updateCanvasStyle({
+                        customAspectRatio: {
+                          width:
+                            canvasStyle.customAspectRatio?.width ??
+                            DEFAULT_CUSTOM_ASPECT_RATIO.width,
+                          height: h,
+                        },
+                      })
+                    }
+                  />
+                </PropertyRow>
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  Exact output pixels at 1080p export (even integers, 320–3840 px); 720p scales ×0.67 and 4K scales ×2.
+                </p>
+              </InspectorSection>
+            )}
+
             <InspectorSection
-              title="Stage Geometry"
-              noBorder
+              title="Stage Geometry & Timing"
+              noBorder={canvasStyle.aspectRatio !== 'custom'}
               action={
                 <IconButton
                   variant="ghost"
                   size="sm"
                   data-testid="reset-frame-defaults-btn"
                   aria-label="Reset frame defaults"
-                  title="Reset padding, corner radius, shadow, and window chrome"
+                  title="Reset padding, corner radius, shadow, transform, and window chrome"
                   onClick={() =>
                     updateCanvasStyle({
                       paddingPercent: DEFAULT_CANVAS_STYLE.paddingPercent,
@@ -304,6 +414,7 @@ export function InspectorSidebar({
                       macWindowChrome: DEFAULT_CANVAS_STYLE.macWindowChrome,
                       chromeTone: DEFAULT_CANVAS_STYLE.chromeTone,
                       tiltIntensity: 0,
+                      stageTransform: { ...DEFAULT_STAGE_TRANSFORM },
                     })
                   }
                 >
@@ -311,6 +422,27 @@ export function InspectorSidebar({
                 </IconButton>
               }
             >
+              <div className="space-y-1">
+                <span
+                  className="block text-xs text-[var(--text-secondary)]"
+                  title="Sets Studio output-frame step size (← / →). Choose export FPS in the Export dialog."
+                >
+                  Output Step Precision (FPS)
+                </span>
+                <SegmentedControl
+                  ariaLabel="Project frame rate"
+                  className="w-full grid grid-cols-2"
+                  value={String(project.fps ?? 60)}
+                  onChange={(val) => setProjectFps(val === '30' ? 30 : 60)}
+                  options={[
+                    { value: '30', label: '30 fps' },
+                    { value: '60', label: '60 fps' },
+                  ]}
+                />
+                <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                  Sets output-frame stepping (← / →). Export frame rate is chosen in Export.
+                </p>
+              </div>
               <SliderField
                 label="Canvas Padding"
                 value={canvasStyle.paddingPercent}
@@ -421,6 +553,167 @@ export function InspectorSidebar({
             </InspectorSection>
 
             <InspectorSection
+              title="Canvas Transform"
+              action={
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  data-testid="reset-transform-btn"
+                  aria-label="Reset transform"
+                  title="Reset scale, position, rotation, and opacity"
+                  onClick={resetStageTransform}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              }
+            >
+              {(() => {
+                const st = { ...DEFAULT_STAGE_TRANSFORM, ...canvasStyle.stageTransform };
+                return (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            paddingPercent: 6.5,
+                            stageTransform: { ...st, scale: 1, offsetX: 0, offsetY: 0 },
+                          })
+                        }
+                      >
+                        Fit
+                      </Button>
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            paddingPercent: 0,
+                            stageTransform: { ...st, scale: 1.08, offsetX: 0, offsetY: 0 },
+                          })
+                        }
+                      >
+                        Fill
+                      </Button>
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        onClick={() =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, offsetX: 0, offsetY: 0 },
+                          })
+                        }
+                      >
+                        Center
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <Button
+                        variant="subtle"
+                        size="sm"
+                        data-testid="copy-transform-btn"
+                        onClick={() => copyProperties('all-style')}
+                      >
+                        Copy Style
+                      </Button>
+                      {copiedProperties && (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="paste-transform-btn"
+                            onClick={() => pasteProperties(['transform'])}
+                          >
+                            Paste Transform
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            data-testid="paste-appearance-btn"
+                            onClick={() => pasteProperties(['appearance', 'crop'])}
+                          >
+                            Paste Appearance
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    <AdvancedSection title="Fine Transform & Opacity">
+                      <PropertyRow label="Position">
+                        <ScrubNumberField
+                          label="X"
+                          ariaLabel="Stage X offset percent"
+                          value={Math.round(st.offsetX * 100)}
+                          min={-40}
+                          max={40}
+                          unit="%"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, offsetX: v / 100 },
+                            })
+                          }
+                        />
+                        <ScrubNumberField
+                          label="Y"
+                          ariaLabel="Stage Y offset percent"
+                          value={Math.round(st.offsetY * 100)}
+                          min={-40}
+                          max={40}
+                          unit="%"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, offsetY: v / 100 },
+                            })
+                          }
+                        />
+                      </PropertyRow>
+                      <PropertyRow label="Scale & Rot">
+                        <ScrubNumberField
+                          label="Scale"
+                          ariaLabel="Stage scale percent"
+                          value={Math.round(st.scale * 100)}
+                          min={40}
+                          max={160}
+                          unit="%"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, scale: v / 100 },
+                            })
+                          }
+                        />
+                        <ScrubNumberField
+                          label="Rot"
+                          ariaLabel="Stage rotation degrees"
+                          value={Math.round(st.rotationDeg)}
+                          min={-45}
+                          max={45}
+                          unit="°"
+                          onChange={(v) =>
+                            updateCanvasStyle({
+                              stageTransform: { ...st, rotationDeg: v },
+                            })
+                          }
+                        />
+                      </PropertyRow>
+                      <SliderField
+                        label="Stage Opacity"
+                        value={Math.round(st.opacity * 100)}
+                        min={10}
+                        max={100}
+                        unit="%"
+                        onChange={(v) =>
+                          updateCanvasStyle({
+                            stageTransform: { ...st, opacity: v / 100 },
+                          })
+                        }
+                      />
+                    </AdvancedSection>
+                  </>
+                );
+              })()}
+            </InspectorSection>
+
+            <InspectorSection
               title="Source Crop"
               action={
                 <Button
@@ -475,6 +768,55 @@ export function InspectorSidebar({
                   16:9 Clean
                 </Button>
               </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full mt-1.5"
+                loading={isAnalyzingFraming}
+                data-testid="suggest-smart-framing-btn"
+                onClick={() => void handleAnalyzeSmartFraming()}
+              >
+                Analyze Smart Framing ({canvasStyle.aspectRatio})
+              </Button>
+              {framingSuggestion && (
+                <div
+                  data-testid="smart-framing-review"
+                  className="mt-2 p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/40 space-y-1.5 text-[11px]"
+                >
+                  <p className="font-medium text-[var(--text-primary)]">
+                    Suggested Crop: L {Math.round(framingSuggestion.sourceCrop.left * 100)}% · R{' '}
+                    {Math.round(framingSuggestion.sourceCrop.right * 100)}%
+                  </p>
+                  <p className="text-[var(--text-secondary)] leading-snug">
+                    {framingSuggestion.reason}
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      data-testid="apply-smart-framing-btn"
+                      onClick={() => {
+                        if (project.trackSettings?.video?.locked) {
+                          addToast('Video track is locked. Unlock it to apply framing crop.', 'info');
+                          return;
+                        }
+                        updateCanvasStyle({ sourceCrop: framingSuggestion.sourceCrop });
+                        setFramingSuggestion(null);
+                        addToast('Applied Smart Framing crop (Ctrl+Z to undo).', 'success');
+                      }}
+                    >
+                      Apply Crop
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setFramingSuggestion(null)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              )}
             </InspectorSection>
 
             <AdvancedSection title="Advanced Frame & Shadow">
@@ -507,7 +849,7 @@ export function InspectorSidebar({
 
         {activeTab === 'zoom' && (
           <div className="space-y-5">
-            {!selectedZoom && <Button
+            {!selectedZoom && zoomSegments.length > 0 && <Button
               variant="primary"
               size="md"
               className="w-full"
@@ -675,24 +1017,83 @@ export function InspectorSidebar({
                     </PropertyRow>
                   </InspectorSection>
 
-                  <InspectorSection title="Zoom easing" collapsible defaultOpen={false}>
-                    <div className="grid grid-cols-4 gap-1">
-                      {(['snappy', 'smooth', 'bouncy', 'custom'] as SpringPreset[]).map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          aria-pressed={selectedZoom.preset === preset}
-                          onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
-                          className={`h-7 rounded-[var(--radius-xs)] capitalize text-xs font-medium border transition-colors cursor-pointer ${
-                            selectedZoom.preset === preset
-                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
-                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {preset}
-                        </button>
-                      ))}
+                  <InspectorSection
+                    title="Motion & Easing"
+                    collapsible
+                    defaultOpen={true}
+                    action={
+                      <IconButton
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Reset motion easing"
+                        title="Reset easing curve to snappy default"
+                        onClick={() =>
+                          updateZoomSegment(selectedZoom.id, {
+                            preset: 'snappy',
+                            transitionDurationMs: 420,
+                          })
+                        }
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    }
+                  >
+                    <div className="space-y-2">
+                      <span className="block text-[11px] text-[var(--text-muted)]">Spring Physics</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(['snappy', 'smooth', 'bouncy', 'custom'] as SpringPreset[]).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={selectedZoom.preset === preset}
+                            onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
+                            className={`h-7 rounded-[var(--radius-xs)] capitalize text-xs font-medium border transition-colors cursor-pointer ${
+                              selectedZoom.preset === preset
+                                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="block text-[11px] text-[var(--text-muted)]">Easing Curves</span>
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            ['linear', 'Linear'],
+                            ['ease-in', 'Ease In'],
+                            ['ease-out', 'Ease Out'],
+                            ['ease-in-out', 'In-Out'],
+                          ] as [SpringPreset, string][]
+                        ).map(([preset, label]) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={selectedZoom.preset === preset}
+                            onClick={() => updateZoomSegment(selectedZoom.id, { preset })}
+                            className={`h-7 rounded-[var(--radius-xs)] text-[11px] font-medium border transition-colors cursor-pointer ${
+                              selectedZoom.preset === preset
+                                ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    <SliderField
+                      label="Transition Duration"
+                      value={selectedZoom.transitionDurationMs ?? 420}
+                      min={150}
+                      max={1200}
+                      step={20}
+                      unit="ms"
+                      onChange={(ms) =>
+                        updateZoomSegment(selectedZoom.id, { transitionDurationMs: ms })
+                      }
+                    />
                     <SpringCurvePreview
                       preset={selectedZoom.preset}
                       customPhysics={canvasStyle.springPhysics}
@@ -759,8 +1160,12 @@ export function InspectorSidebar({
               <EmptyState
                 icon={<ZoomIn className="w-4 h-4" strokeWidth={1.75} />}
                 title="No Zoom Selected"
-                description="Select a zoom block on the timeline or add one at the playhead."
-                actionLabel="Add Zoom at Playhead"
+                description={
+                  zoomSegments.length === 0
+                    ? 'Select a zoom block on the timeline or add one at the playhead.'
+                    : 'Choose a zoom keyframe below or on the timeline to adjust target, scale, and easing.'
+                }
+                actionLabel={zoomSegments.length === 0 ? 'Add Zoom at Playhead' : undefined}
                 onAction={() => {
                   const nowMs = useProjectStore.getState().currentTimeMs;
                   addZoomSegment({
@@ -807,17 +1212,19 @@ export function InspectorSidebar({
           </div>
         )}
 
-        {activeTab === 'cursor' && <CursorTab />}
+        <Suspense fallback={<div className="p-4 text-xs text-[var(--text-muted)]">Loading panel...</div>}>
+          {activeTab === 'cursor' && <CursorTab />}
 
-        {activeTab === 'captions' && <TranscriptPanel />}
+          {activeTab === 'captions' && <TranscriptPanel />}
 
-        {activeTab === 'overlays' && <OverlaysTab />}
+          {activeTab === 'overlays' && <OverlaysTab />}
 
-        {activeTab === 'camera' && <CameraLayoutTab />}
+          {activeTab === 'camera' && <CameraLayoutTab />}
 
-        {activeTab === 'audio' && <AudioTab />}
+          {activeTab === 'audio' && <AudioTab />}
 
-        {activeTab === 'brand' && <BrandTab />}
+          {activeTab === 'brand' && <BrandTab />}
+        </Suspense>
       </div>
     </aside>
   );

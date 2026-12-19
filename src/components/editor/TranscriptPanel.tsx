@@ -1,13 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Download,
+  GitMerge,
   RotateCcw,
+  Scissors,
+  Search,
   Sparkles,
+  Split,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../db/database';
 import { decodeAudioFromBlob } from '../../engine/analysis/audioAnalyzer';
+import {
+  detectContextualFillers,
+  exportTranscriptToPlainText,
+  mergeTranscriptChunks,
+  mergeTranscriptEntryWithNext,
+  splitAudioIntoChunks,
+  splitTranscriptEntry,
+  type FillerCandidate,
+} from '../../engine/ai/captionSegmentation';
+import { classifyLocalAiError, startLocalAiTask, type LocalAiTaskHandle } from '../../engine/ai/taskRunner';
 import {
   clearAiModelCache,
   getAiModelCacheSummary,
@@ -62,6 +76,7 @@ export function TranscriptPanel() {
   const resetCaptionStyling = useProjectStore((s) => s.resetCaptionStyling);
   const addToast = useProjectStore((s) => s.addToast);
 
+  const setEditingWordIdRef = useRef<((id: string | null) => void) | null>(null);
   const [modelId, setModelId] = useState<
     'onnx-community/whisper-tiny.en' | 'onnx-community/whisper-base'
   >('onnx-community/whisper-tiny.en');
@@ -70,12 +85,18 @@ export function TranscriptPanel() {
   const [statusText, setStatusText] = useState('');
   const [progressPct, setProgressPct] = useState(0);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
+  const [fillerReviewOpen, setFillerReviewOpen] = useState(false);
+  const [selectedFillerIds, setSelectedFillerIds] = useState<string[]>([]);
   const [aiCache, setAiCache] = useState<AiModelCacheSummary | null>(null);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const workerRef = useRef<Worker | null>(null);
+  const activeTaskRef = useRef<LocalAiTaskHandle<TranscriptWord[]> | null>(null);
   const srtInputRef = useRef<HTMLInputElement>(null);
+  setEditingWordIdRef.current = setEditingWordId;
 
   const refreshAiCache = async () => {
     const summary = await getAiModelCacheSummary();
@@ -103,76 +124,167 @@ export function TranscriptPanel() {
   const timingLabel = phraseTiming ? 'phrase' : 'word';
   const sourceTimeMs = mapTimelineToSource(project.clips, currentTimeMs)?.sourceTimeMs ?? 0;
   const transcriptEndMs = Math.max(project.media.durationMs, activeWords.at(-1)?.endMs ?? 0);
-  const fillerCount = activeWords.filter((w) => w.isFiller).length;
+  const fillerCandidates: FillerCandidate[] = detectContextualFillers(activeWords);
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const visibleWords = normalizedSearch
+    ? activeWords.filter((w) => w.word.toLowerCase().includes(normalizedSearch))
+    : activeWords;
   const captionConfig = project.captionConfig ?? DEFAULT_CAPTION_CONFIG;
 
-  const handleTranscribe = async () => {
+  const executeTranscribe = async () => {
+    setConfirmOverwriteOpen(false);
     setIsTranscribing(true);
     setProgressPct(0);
     setStatusText('Extracting audio for Whisper...');
 
-    try {
-      const rec = await loadMediaBlob(project.media.screenBlobId);
-      if (!rec) throw new Error('Source media not found.');
-      const decoded = await decodeAudioFromBlob(rec.blob);
-      if (!decoded || decoded.length === 0) {
-        throw new Error('No audio track detected in this video.');
-      }
+    let accumulatedWords: TranscriptWord[] = [];
+    const targetProjectId = project.id;
 
-      const audio16k = await resampleTo16kMono(decoded);
-      const worker = new Worker(
-        new URL('../../workers/whisperWorker.ts', import.meta.url),
-        { type: 'module' }
-      );
-      workerRef.current = worker;
+    const handle = startLocalAiTask<TranscriptWord[]>({
+      label: 'On-device transcription',
+      projectId: targetProjectId,
+      onProgress: (pct, msg) => {
+        if (typeof pct === 'number') setProgressPct(pct);
+        if (msg) setStatusText(msg);
+      },
+      run: async (ctx) => {
+        let decoded: AudioBuffer | null = null;
+        if (project.media.hasAudio !== false) {
+          const rec = await loadMediaBlob(project.media.screenBlobId);
+          if (rec) decoded = await decodeAudioFromBlob(rec.blob);
+        }
+        // Fallback to primary voiceover track when screen recording contains no audio
+        if ((!decoded || decoded.length === 0) && project.voiceoverClips?.length) {
+          const voRec = await loadMediaBlob(project.voiceoverClips[0].blobId);
+          if (voRec) decoded = await decodeAudioFromBlob(voRec.blob);
+        }
+        if (!decoded || decoded.length === 0) {
+          throw new Error('No decodable audio track detected in video or voiceover.');
+        }
 
-      const words = await new Promise<TranscriptWord[]>((resolve, reject) => {
-        worker.onmessage = (ev) => {
-          const d = ev.data;
-          if (d.type === 'STATUS') {
-            setStatusText(d.status);
-          } else if (d.type === 'PROGRESS') {
-            setProgressPct(d.percent);
-          } else if (d.type === 'DONE') {
-            resolve(d.words as TranscriptWord[]);
-          } else if (d.type === 'ERROR') {
-            reject(new Error(d.error));
-          }
-        };
-        worker.onerror = (err) => reject(new Error(err.message || 'Worker error'));
-        worker.postMessage(
-          { type: 'TRANSCRIBE', audio16k, modelId, language },
-          [audio16k.buffer]
+        const audio16k = await resampleTo16kMono(decoded);
+        const slices = splitAudioIntoChunks(audio16k, 16000, 30, 4);
+
+        const worker = new Worker(
+          new URL('../../workers/whisperWorker.ts', import.meta.url),
+          { type: 'module' }
         );
-      });
+        workerRef.current = worker;
 
-      if (useProjectStore.getState().project?.id !== project.id) return;
+        const runSlice = (sliceSamples: Float32Array, chunkIdx: number, totalChunks: number) =>
+          new Promise<TranscriptWord[]>((resolve, reject) => {
+            if (ctx.signal.aborted) {
+              reject(new DOMException('Transcription cancelled', 'AbortError'));
+              return;
+            }
+            const onAbort = () => {
+              worker.terminate();
+              reject(new DOMException('Transcription cancelled', 'AbortError'));
+            };
+            ctx.signal.addEventListener('abort', onAbort, { once: true });
+
+            worker.onmessage = (ev) => {
+              const d = ev.data;
+              if (d.type === 'STATUS') {
+                const prefix = totalChunks > 1 ? `Chunk ${chunkIdx + 1}/${totalChunks}: ` : '';
+                ctx.setProgress(null, `${prefix}${d.status}`);
+              } else if (d.type === 'PROGRESS') {
+                const chunkWeight = 100 / Math.max(1, totalChunks);
+                const pct = Math.round(chunkIdx * chunkWeight + ((d.percent ?? 0) * chunkWeight) / 100);
+                ctx.setProgress(pct);
+              } else if (d.type === 'DONE') {
+                ctx.signal.removeEventListener('abort', onAbort);
+                resolve(d.words as TranscriptWord[]);
+              } else if (d.type === 'ERROR') {
+                ctx.signal.removeEventListener('abort', onAbort);
+                reject(new Error(d.error));
+              }
+            };
+            worker.onerror = (err) => {
+              ctx.signal.removeEventListener('abort', onAbort);
+              reject(new Error(err.message || 'Worker error'));
+            };
+            worker.postMessage(
+              { type: 'TRANSCRIBE', audio16k: sliceSamples, modelId, language },
+              [sliceSamples.buffer]
+            );
+          });
+
+        try {
+          for (const slice of slices) {
+            if (ctx.signal.aborted || ctx.isStale()) break;
+            if (slices.length > 1) {
+              ctx.setProgress(
+                Math.round((slice.index / slices.length) * 100),
+                `Transcribing segment ${slice.index + 1} of ${slices.length}...`
+              );
+            }
+            const sliceWords = await runSlice(slice.samples, slice.index, slices.length);
+            accumulatedWords = mergeTranscriptChunks(accumulatedWords, sliceWords, slice.offsetMs, 4000);
+            ctx.setProgress(Math.round(((slice.index + 1) / slices.length) * 100));
+          }
+        } finally {
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+        }
+
+        return accumulatedWords;
+      },
+    });
+
+    activeTaskRef.current = handle;
+
+    try {
+      const words = await handle.promise;
+      if (useProjectStore.getState().project?.id !== targetProjectId) return;
       void refreshAiCache();
       if (words.length === 0) {
         addToast('Whisper did not detect speech in this recording.', 'info');
         return;
       }
-      setEditingWordId(null);
+      setEditingWordIdRef.current?.(null);
       setTranscript(words);
       const unit = words.some((word) => word.timing === 'phrase') ? 'phrase' : 'word';
       addToast(`Transcribed ${words.length} ${unit}${words.length === 1 ? '' : 's'} locally.`, 'success');
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : 'Transcription failed';
-      const offlineHint = !navigator.onLine;
-      addToast(
-        offlineHint
-          ? 'Whisper AI weights unavailable offline — connect once to cache the model, or import an .srt/.vtt subtitle file.'
-          : rawMsg,
-        'error'
-      );
+      const classified = classifyLocalAiError(err);
+      if (classified.kind === 'cancelled') {
+        if (accumulatedWords.length > 0 && useProjectStore.getState().project?.id === targetProjectId) {
+          setTranscript(accumulatedWords);
+          addToast(
+            `Cancelled remaining chunks; preserved ${accumulatedWords.length} transcribed cues.`,
+            'info'
+          );
+        } else {
+          addToast('Transcription cancelled.', 'info');
+        }
+      } else if (classified.kind !== 'stale') {
+        const offlineHint = !navigator.onLine;
+        addToast(
+          offlineHint
+            ? 'Whisper AI weights unavailable offline — connect once to cache the model, or import an .srt/.vtt subtitle file.'
+            : classified.message,
+          'error'
+        );
+      }
     } finally {
+      activeTaskRef.current = null;
       workerRef.current?.terminate();
       workerRef.current = null;
       setIsTranscribing(false);
     }
   };
 
+  const handleTranscribe = () => {
+    if (activeWords.length > 0) {
+      setConfirmOverwriteOpen(true);
+      return;
+    }
+    void executeTranscribe();
+  };
+
   const handleCancelTranscription = () => {
+    activeTaskRef.current?.cancel();
     if (workerRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
@@ -180,20 +292,24 @@ export function TranscriptPanel() {
     setIsTranscribing(false);
     setProgressPct(0);
     setStatusText('');
-    addToast('Transcription cancelled.', 'info');
   };
 
   const handleRemoveFillers = () => {
-    const fillerIds = activeWords.filter((w) => w.isFiller).map((w) => w.id);
-    if (fillerIds.length === 0) {
-      addToast('No filler words found.', 'info');
+    const ids =
+      selectedFillerIds.length > 0
+        ? selectedFillerIds
+        : fillerCandidates.filter((f) => f.kind === 'hesitation').map((f) => f.wordId);
+    if (ids.length === 0) {
+      addToast('Select at least one filler candidate to cut.', 'info');
       return;
     }
-    deleteTranscriptWordsAndCut(fillerIds);
-    addToast(`Removed ${fillerIds.length} filler word(s) & cut video cleanly!`, 'success');
+    deleteTranscriptWordsAndCut(ids);
+    setSelectedFillerIds([]);
+    setFillerReviewOpen(false);
+    addToast(`Removed ${ids.length} filler cue(s) & updated timeline cleanly!`, 'success');
   };
 
-  const downloadText = (content: string, ext: 'srt' | 'vtt') => {
+  const downloadText = (content: string, ext: 'srt' | 'vtt' | 'txt') => {
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -247,13 +363,23 @@ export function TranscriptPanel() {
           title={`Transcript (${activeWords.length} ${timingLabel}${activeWords.length === 1 ? '' : 's'})`}
           noBorder
           action={
-            fillerCount > 0 ? (
+            fillerCandidates.length > 0 ? (
               <Button
                 variant="danger"
                 size="sm"
-                onClick={handleRemoveFillers}
+                data-testid="review-fillers-btn"
+                onClick={() => {
+                  if (!fillerReviewOpen) {
+                    setSelectedFillerIds(
+                      fillerCandidates.filter((f) => f.kind === 'hesitation').map((f) => f.wordId)
+                    );
+                  }
+                  setFillerReviewOpen((v) => !v);
+                }}
               >
-                Cut {fillerCount} Filler{fillerCount === 1 ? '' : 's'}
+                {fillerReviewOpen
+                  ? 'Close Fillers'
+                  : `Find Fillers (${fillerCandidates.length})`}
               </Button>
             ) : undefined
           }
@@ -263,8 +389,88 @@ export function TranscriptPanel() {
               Phrase timing is editable. Automatic word highlighting is unavailable for this result.
             </p>
           )}
+          <div className="relative">
+            <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              data-testid="transcript-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search transcript words..."
+              aria-label="Search transcript"
+              className="h-7 w-full rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-7 pr-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            />
+          </div>
+          {fillerReviewOpen && fillerCandidates.length > 0 && (
+            <div
+              data-testid="filler-review-panel"
+              className="p-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5"
+            >
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Review Filler Candidates</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedFillerIds(fillerCandidates.map((c) => c.wordId))}
+                  className="text-[var(--text-accent)] hover:underline cursor-pointer"
+                >
+                  Select all
+                </button>
+              </div>
+              <div className="max-h-28 overflow-y-auto space-y-1">
+                {fillerCandidates.map((fc) => {
+                  const checked = selectedFillerIds.includes(fc.wordId);
+                  return (
+                    <label
+                      key={fc.wordId}
+                      className="flex items-center justify-between gap-2 text-[11px] px-1.5 py-1 rounded bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedFillerIds((prev) =>
+                              e.target.checked
+                                ? [...prev, fc.wordId]
+                                : prev.filter((id) => id !== fc.wordId)
+                            )
+                          }
+                        />
+                        <span className="font-medium text-[var(--text-primary)] truncate">
+                          &ldquo;{fc.word}&rdquo;
+                        </span>
+                        <span className="text-[10px] text-[var(--text-muted)] shrink-0">
+                          {fc.kind === 'contextual' ? 'Review' : 'Filler'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          seekToWord(fc.startMs, fc.endMs);
+                        }}
+                        className="font-mono text-[10px] text-[var(--text-accent)] hover:underline shrink-0 cursor-pointer"
+                      >
+                        {(fc.startMs / 1000).toFixed(1)}s
+                      </button>
+                    </label>
+                  );
+                })}
+              </div>
+              <Button
+                variant="danger"
+                size="sm"
+                className="w-full"
+                data-testid="cut-selected-fillers-btn"
+                iconLeft={<Scissors className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={handleRemoveFillers}
+              >
+                Cut Selected ({selectedFillerIds.length})
+              </Button>
+            </div>
+          )}
           <div className="max-h-44 overflow-y-auto p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex flex-wrap gap-1 leading-relaxed">
-            {activeWords.map((w) => {
+            {visibleWords.map((w) => {
               const isActive = sourceTimeMs >= w.startMs && sourceTimeMs < w.endMs;
               return (
                 <span key={w.id} className="group inline-flex items-center rounded-[var(--radius-xs)] bg-[var(--bg-elevated)]">
@@ -330,17 +536,48 @@ export function TranscriptPanel() {
                   onChange={(seconds) => updateTranscriptWord(editingWord.id, { endMs: Math.round(seconds * 1000) })}
                 />
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                {editingWord.word.trim().includes(' ') && (
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    data-testid="split-caption-cue-btn"
+                    iconLeft={<Split className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => {
+                      const next = splitTranscriptEntry(transcript, editingWord.id);
+                      setTranscript(next);
+                      setEditingWordId(`${editingWord.id}_a`);
+                    }}
+                  >
+                    Split Cue
+                  </Button>
+                )}
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  data-testid="merge-caption-cue-btn"
+                  iconLeft={<GitMerge className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => {
+                    const next = mergeTranscriptEntryWithNext(transcript, editingWord.id);
+                    if (next !== transcript) {
+                      setTranscript(next);
+                    }
+                  }}
+                >
+                  Merge Next
+                </Button>
+              </div>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <Button
               variant="subtle"
               size="sm"
               iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
               onClick={() => downloadText(exportTranscriptToSrt(transcript, project.clips), 'srt')}
             >
-              Export .SRT
+              .SRT
             </Button>
             <Button
               variant="subtle"
@@ -348,7 +585,16 @@ export function TranscriptPanel() {
               iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
               onClick={() => downloadText(exportTranscriptToVtt(transcript, project.clips), 'vtt')}
             >
-              Export .VTT
+              .VTT
+            </Button>
+            <Button
+              variant="subtle"
+              size="sm"
+              data-testid="export-txt-transcript-btn"
+              iconLeft={<Download className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => downloadText(exportTranscriptToPlainText(transcript, project.clips), 'txt')}
+            >
+              .TXT
             </Button>
           </div>
         </InspectorSection>
@@ -395,37 +641,66 @@ export function TranscriptPanel() {
               ? 'First run downloads weights once (~40–75 MB)'
               : 'Offline · Connect once or import .SRT/.VTT'}
           </span>
-          {aiCache && aiCache.entryCount > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              data-testid="clear-ai-cache-btn"
-              onClick={async () => {
-                const removed = await clearAiModelCache();
-                await refreshAiCache();
-                addToast(
-                  removed > 0
-                    ? `Cleared ${removed} cached AI model file(s). Recordings are untouched.`
-                    : 'No cached AI model files to clear.',
-                  'info'
-                );
-              }}
-              className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer shrink-0"
+              data-testid="open-ai-models-btn"
+              onClick={() => useProjectStore.getState().setAiModelsModalOpen(true)}
+              className="text-[var(--text-accent)] hover:underline underline-offset-2 cursor-pointer"
             >
-              Clear cache
+              AI Models
             </button>
-          )}
+            {aiCache && aiCache.entryCount > 0 && (
+              <button
+                type="button"
+                data-testid="clear-ai-cache-btn"
+                onClick={async () => {
+                  const removed = await clearAiModelCache();
+                  await refreshAiCache();
+                  addToast(
+                    removed > 0
+                      ? `Cleared ${removed} cached AI model file(s). Recordings are untouched.`
+                      : 'No cached AI model files to clear.',
+                    'info'
+                  );
+                }}
+                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
 
-        <Button
-          variant="primary"
-          size="sm"
-          className="w-full"
-          loading={isTranscribing}
-          iconLeft={!isTranscribing ? <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} /> : undefined}
-          onClick={() => void handleTranscribe()}
-        >
-          {isTranscribing ? 'Transcribing...' : 'Generate AI Captions'}
-        </Button>
+        {confirmOverwriteOpen ? (
+          <div
+            data-testid="confirm-overwrite-captions"
+            className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--status-warning)]/40 space-y-2 text-[11px]"
+          >
+            <p className="text-[var(--text-primary)] leading-snug">
+              Replace existing transcript edits? (Undoable with Ctrl+Z)
+            </p>
+            <div className="flex items-center gap-1.5">
+              <Button variant="primary" size="sm" onClick={() => void executeTranscribe()}>
+                Replace Captions
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setConfirmOverwriteOpen(false)}>
+                Keep Current
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            variant="primary"
+            size="sm"
+            className="w-full"
+            loading={isTranscribing}
+            iconLeft={!isTranscribing ? <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} /> : undefined}
+            onClick={handleTranscribe}
+          >
+            {isTranscribing ? 'Transcribing...' : 'Generate AI Captions'}
+          </Button>
+        )}
 
         <input
           ref={srtInputRef}
@@ -562,6 +837,12 @@ export function TranscriptPanel() {
           unit="%"
           onChange={(v) => updateCaptionConfig({ verticalPosition: v })}
         />
+        <ToggleField
+          label="Keep Inside Portrait Safe Zone"
+          description="Keeps default/enabled captions above social UI margins on 9:16 and 4:5."
+          checked={captionConfig.safeAreaAware !== false}
+          onChange={(v) => updateCaptionConfig({ safeAreaAware: v })}
+        />
         <SliderField
           label="Words Per Line"
           value={captionConfig.maxWordsPerLine}
@@ -569,6 +850,37 @@ export function TranscriptPanel() {
           max={8}
           unit=""
           onChange={(v) => updateCaptionConfig({ maxWordsPerLine: v })}
+        />
+        <div className="space-y-1">
+          <span className="block text-xs text-[var(--text-secondary)]">Max Lines per Caption</span>
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Max lines per caption">
+            {([1, 2] as const).map((lineCap) => {
+              const active = (captionConfig.maxLines ?? 2) === lineCap;
+              return (
+                <button
+                  key={lineCap}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateCaptionConfig({ maxLines: lineCap })}
+                  className={`h-7 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {lineCap} {lineCap === 1 ? 'Line' : 'Lines'}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <SliderField
+          label="Max Chars Per Line"
+          value={captionConfig.maxCharsPerLine ?? 42}
+          min={22}
+          max={64}
+          unit=""
+          onChange={(v) => updateCaptionConfig({ maxCharsPerLine: v })}
         />
 
         <div className="space-y-2 pt-1">

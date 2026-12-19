@@ -10,7 +10,7 @@ import {
 } from '../../engine/capture/captureEngine';
 import { getAiModelCacheSummary } from '../../engine/storage/aiModelCache';
 import { formatAuditBytes, getNetworkAuditSnapshot } from '../../engine/storage/networkAudit';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 import { Dialog } from '../ui';
 
 interface DiagCheck {

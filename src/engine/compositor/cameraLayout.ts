@@ -79,6 +79,9 @@ export function resolveSceneLayout(
   project: Project,
   timelineMs: number
 ): CompositionLayoutMode | 'screen-only' {
+  if (project.trackSettings?.layout?.hidden) {
+    return resolveCompositionLayoutForAspect(project);
+  }
   const segment = getActiveLayoutSegmentAtTime(
     project.layoutSegments,
     timelineMs,

@@ -62,30 +62,6 @@
   --status-danger-text: #FDA4AF;
   --status-info: #8FA2F2;
 
-  /* ── Restrained Semantic Timeline Track Palette ──────────────────────── */
-  --track-video-bg: #1B1D24;
-  --track-video-border: rgba(255, 255, 255, 0.16);
-  --track-video-selected: #596FC9;
-  --track-audio-bg: rgba(12, 12, 14, 0.45);
-  --track-audio-wave: rgba(143, 162, 242, 0.72);
-  --track-zoom-bg: rgba(89, 111, 201, 0.20);
-  --track-zoom-border: rgba(143, 162, 242, 0.42);
-  --track-zoom-selected: #596FC9;
-  --track-layout-bg: rgba(16, 185, 129, 0.14);
-  --track-layout-border: rgba(110, 231, 183, 0.36);
-  --track-layout-selected: #059669;
-  --track-overlay-bg: rgba(245, 158, 11, 0.14);
-  --track-overlay-border: rgba(252, 211, 77, 0.36);
-  --track-overlay-selected: #D97706;
-  --track-freeze-bg: rgba(245, 158, 11, 0.12);
-  --track-freeze-border: rgba(245, 158, 11, 0.42);
-  --track-chapter-bg: rgba(16, 185, 129, 0.16);
-  --track-chapter-border: rgba(110, 231, 183, 0.38);
-  --track-silence-bg: rgba(244, 63, 94, 0.18);
-  --track-silence-border: rgba(244, 63, 94, 0.48);
-  --playhead-color: #F43F5E;
-  --snap-guide-color: #8FA2F2;
-
   /* ── Typography Scale ────────────────────────────────────────────────── */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
@@ -116,6 +92,8 @@
   --timeline-marker-height: 22px;
   --timeline-header-width: 108px;
   --statusbar-height: 26px;
+  --control-height-sm: 32px;
+  --control-height-touch: 44px;
 
   /* ── Corner Radius Scale ─────────────────────────────────────────────── */
   --radius-xs: 4px;    /* compact controls, numeric fields, keycaps */

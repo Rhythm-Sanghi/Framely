@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Download, type Page } from '@playwright/test';
 
-const EVIDENCE_DIR =
-  'C:\\Users\\Test\\.gemini\\antigravity\\brain\\80ab20cb-ec48-43ef-ad38-d68e79241c97\\phase8_evidence';
+const EVIDENCE_DIR = path.resolve(
+  process.env.FRAMELY_EVIDENCE_DIR ||
+    path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase8_evidence')
+);
 
 function attachRuntimeGuards(page: Page) {
   const pageErrors: string[] = [];
@@ -237,13 +240,15 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page2.getByRole('button', { name: /Back to Projects/i }).click();
     await expect(page2.getByText('Tab2 Newer Revision').first()).toBeVisible({ timeout: 10_000 });
     // Re-open Conflict Copy in Tab 2 via Project Library card, delete it in Tab 1 -> Tab 2 must detect deleted-remotely!
-    await page2.locator('#local-projects').getByText('Tab1 Unsaved Edit (Conflict Copy)').first().click();
+    await page2.getByRole('button', { name: 'Open project Tab1 Unsaved Edit (Conflict Copy)' }).click();
     await expect(page2.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 15_000 });
 
     await page1.bringToFront();
     await page1.getByRole('button', { name: /Back to Projects/i }).click();
-    await expect(page1.getByLabel('Delete Tab1 Unsaved Edit (Conflict Copy)')).toBeVisible({ timeout: 10_000 });
-    await page1.getByLabel('Delete Tab1 Unsaved Edit (Conflict Copy)').click();
+    const actions = page1.getByRole('button', { name: 'More actions for Tab1 Unsaved Edit (Conflict Copy)' });
+    await expect(actions).toBeVisible({ timeout: 10_000 });
+    await actions.click();
+    await page1.getByRole('menuitem', { name: 'Delete' }).click();
     await page1.getByRole('button', { name: /Delete Permanently/i }).click();
 
     await page2.bringToFront();
@@ -422,15 +427,19 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.getByRole('group', { name: 'Export format' }).getByRole('button', { name: 'Batch Pack' }).click();
     await page.getByTestId('batch-include-1x1').check();
 
-    const batchDownloads: { filename: string; path: string }[] = [];
-    page.on('download', async (dl) => {
-      const savePath = path.join(testInfo.outputDir, `${batchDownloads.length}_${dl.suggestedFilename()}`);
-      await dl.saveAs(savePath);
-      batchDownloads.push({ filename: dl.suggestedFilename(), path: savePath });
-    });
-
+    // Export Complete can paint before the final download finishes saving.
+    const pending: Promise<{ filename: string; path: string }>[] = [];
+    const saveBatchItem = (dl: Download) => {
+      const filename = dl.suggestedFilename();
+      const savePath = path.join(testInfo.outputDir, `${pending.length}_${filename}`);
+      pending.push(dl.saveAs(savePath).then(() => ({ filename, path: savePath })));
+    };
+    page.on('download', saveBatchItem);
     await page.getByRole('button', { name: 'Run Batch Export Pack' }).click();
     await expect(page.getByText('Export Complete')).toBeVisible({ timeout: 120_000 });
+    await expect.poll(() => pending.length).toBe(5);
+    page.off('download', saveBatchItem);
+    const batchDownloads = await Promise.all(pending);
     expect(batchDownloads.map((d) => d.filename).join('|')).toMatch(/16x9.*\.mp4/);
     expect(batchDownloads.map((d) => d.filename).join('|')).toMatch(/9x16-vertical.*\.mp4/);
     expect(batchDownloads.map((d) => d.filename).join('|')).toMatch(/1x1-square.*\.mp4/);
@@ -490,8 +499,6 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
 
-    // Create a genuine noisy 3-second 1080p clip and split/duplicate via timeline or repeated clip entries to >= 28s
-    // so 4K @ 60fps Lossless (~51 Mbps) produces an authentic >150 MB MP4 into OPFS without mocking sizes.
     // Create a genuine 3s high-entropy clip (640x360 @ 18 Mbps preserves sharp pixel noise & fast VP8 seek),
     // repeated cleanly to 28.0s so 4K @ 60fps Lossless (~51 Mbps) produces an authentic >150 MB MP4 into OPFS.
     const noisyClip = path.join(testInfo.outputDir, 'noisy-hd.webm');
@@ -536,14 +543,6 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page.getByRole('button', { name: 'Resume latest' }).click();
     await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 20_000 });
 
-    // Clean preexisting OPFS temp files
-    await page.evaluate(async () => {
-      const root = await navigator.storage.getDirectory();
-      for await (const [name] of (root as unknown as { entries: () => AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-        if (name.startsWith('framely_stream_')) await root.removeEntry(name).catch(() => {});
-      }
-    });
-
     await page.getByRole('button', { name: 'Export Video' }).click();
     await page.getByRole('button', { name: '4k' }).click();
     await page.getByRole('button', { name: '60 fps' }).click();
@@ -562,6 +561,10 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     // Confirm genuine >150 MB file without any mocking or threshold override
     expect(stat1.size).toBeGreaterThan(150 * 1024 * 1024);
     const hash1 = await sha256File(p1!);
+    console.log('[OPFS_SHA256]', hash1);
+    if (process.env.FRAMELY_STRESS_FILE) {
+      await dl1.saveAs(process.env.FRAMELY_STRESS_FILE);
+    }
 
     // Verify OPFS temp file remains active while modal is open and Download Again matches SHA-256
     const opfsWhileOpen = await page.evaluate(async () => {

@@ -2,7 +2,7 @@ name: Framely CI
 
 on:
   push:
-    branches: [main, 'refine/**', 'improve/**', 'hotfix/**']
+    branches: [main, 'release/**', 'refine/**', 'improve/**', 'hotfix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -46,6 +46,9 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Enforce bundle and precache budgets
+        run: npm run check:perf
+
       - name: Verify build does not modify tracked files
         run: git diff --exit-code
 
@@ -82,6 +85,9 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Enforce bundle and precache budgets
+        run: npm run check:perf
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
@@ -114,6 +120,9 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Enforce bundle and precache budgets
+        run: npm run check:perf
 
       - name: Install Playwright Firefox & WebKit
         run: npx playwright install --with-deps firefox webkit

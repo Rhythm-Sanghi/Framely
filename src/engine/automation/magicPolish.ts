@@ -23,9 +23,11 @@ export async function computeMagicPolish(project: Project): Promise<MagicPolishR
   let removedSilencesCount = 0;
 
   const screenRec = await loadMediaBlob(project.media.screenBlobId);
+  const videoLocked = Boolean(project.trackSettings?.video?.locked);
+  const zoomLocked = Boolean(project.trackSettings?.zoom?.locked);
 
-  // 1. Audio dead-air & silence cleanup
-  if (screenRec && project.media.hasAudio && !project.audioConfig.muted) {
+  // 1. Audio dead-air & silence cleanup (only if video track is unlocked)
+  if (!videoLocked && screenRec && project.media.hasAudio && !project.audioConfig.muted) {
     const audioBuf = await decodeAudioFromBlob(screenRec.blob);
     if (audioBuf && audioBuf.length > 0) {
       const totalMs = getEditedDurationMs(workingClips);
@@ -108,15 +110,15 @@ export async function computeMagicPolish(project: Project): Promise<MagicPolishR
     changes.push(`Removed ${removedSilencesCount} silence${removedSilencesCount === 1 ? '' : 's'}`);
   }
 
-  // 2. Smart Zooms (Click telemetry priority -> Motion hotspot fallback)
+  // 2. Smart Zooms (only if zoom track is unlocked)
   let nextZooms: ZoomSegment[] = [...project.zoomSegments];
-  if (project.telemetry && project.telemetry.cursorEvents.some((e) => e.type === 'click')) {
+  if (!zoomLocked && project.telemetry && project.telemetry.cursorEvents.some((e) => e.type === 'click')) {
     const clickZooms = generateAutoZoomsFromClicks(project.telemetry, workingClips);
     if (clickZooms.length > 0) {
       nextZooms = clickZooms;
       changes.push(`Added ${clickZooms.length} click zoom${clickZooms.length === 1 ? '' : 's'}`);
     }
-  } else if (screenRec && nextZooms.length === 0) {
+  } else if (!zoomLocked && screenRec && nextZooms.length === 0) {
     const motionZooms = await suggestZoomsFromMotion(screenRec.blob, workingClips);
     if (motionZooms.length > 0) {
       nextZooms = motionZooms;
@@ -125,6 +127,9 @@ export async function computeMagicPolish(project: Project): Promise<MagicPolishR
   }
 
   // 3. Studio Aesthetic & Voice Enhance
+  if (videoLocked || zoomLocked) {
+    changes.push('Kept locked track(s) untouched');
+  }
   changes.push('Applied studio frame & elevation');
   if (project.media.hasAudio && !project.audioConfig.muted) {
     changes.push('Enhanced voice');

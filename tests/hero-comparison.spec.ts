@@ -1,137 +1,108 @@
 import { expect, test } from '@playwright/test';
 
-test('hero switches on the same frame while paused and keeps playing through a switch', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'The reset media is verified in Chromium.');
-  const mp4: string[] = [];
-  page.on('request', (request) => {
-    if (request.url().includes('/reset/') && request.url().endsWith('.mp4')) mp4.push(request.url());
-  });
-  await page.goto('/');
-  const stage = page.getByTestId('hero-media-stage');
-  const figure = page.locator('figure').filter({ has: stage });
-  const raw = stage.locator('video[data-version=raw]');
-  const finished = stage.locator('video[data-version=finished]');
-  const rawButton = figure.getByRole('button', { name: 'Raw capture', exact: true });
-  const finishButton = figure.getByRole('button', { name: 'Finished walkthrough', exact: true });
-  const times = () => stage.locator('video').evaluateAll((items) => items.map((item) => (item as HTMLVideoElement).currentTime));
-  await expect(figure.getByRole('button', { name: 'Play finished walkthrough' })).toBeVisible();
-  expect(mp4).toEqual([]);
-  const box = await stage.boundingBox();
-
-  await figure.getByRole('button', { name: 'Play finished walkthrough' }).press('Enter');
-  await figure.getByRole('button', { name: 'Pause finished walkthrough' }).press('Enter');
-  const seek = figure.getByRole('slider', { name: 'Walkthrough position' });
-  await seek.press('End');
-  await seek.press('ArrowLeft');
-  await rawButton.press('Enter');
-  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
-  // The two crops put the pointer in different places. Swap without blending them.
-  expect(await raw.locator('..').evaluate((element) => parseFloat(getComputedStyle(element).transitionDuration)))
-    .toBeLessThan(.001);
-  await expect.poll(async () => {
-    const [a, b] = await times();
-    return Math.abs(a - b);
-  }).toBeLessThanOrEqual(.05);
-  await expect(raw).toHaveJSProperty('paused', true);
-  expect(await raw.evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(5.4);
-  expect(await stage.boundingBox()).toEqual(box);
-
-  await seek.press('Home');
-  await expect.poll(async () => raw.evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeLessThan(.06);
-  await figure.getByRole('button', { name: 'Play raw capture' }).press('Enter');
-  await expect.poll(async () => raw.evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(.65);
-  const before = await raw.evaluate((video) => (video as HTMLVideoElement).currentTime);
-  await finishButton.press('Enter');
-  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(figure.getByRole('button', { name: 'Pause finished walkthrough' })).toBeVisible();
-  expect(await finished.evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeGreaterThanOrEqual(before - .05);
-  await expect(finished).toHaveJSProperty('paused', false);
-  expect(mp4).toHaveLength(2);
-});
-
-test('phone selects a dedicated portrait pair and swaps immediately under reduced motion', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'The reset media is verified in Chromium.');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+test('homepage poster stays visible on slow mobile with reduced motion and failed playback', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
-  const stage = page.getByTestId('hero-media-stage');
-  const figure = page.locator('figure').filter({ has: stage });
-  const first = await stage.boundingBox();
-  const raw = stage.locator('video[data-version=raw]');
-  const rawLayer = raw.locator('..');
-  const rawButton = figure.getByRole('button', { name: 'Raw capture', exact: true });
-  await rawButton.press('Enter');
-  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
-  expect(await rawLayer.evaluate((element) => parseFloat(getComputedStyle(element).transitionDuration)))
-    .toBeLessThan(.001);
-  await figure.getByRole('button', { name: 'Play raw capture' }).press('Enter');
-  await expect(figure.getByRole('button', { name: 'Pause raw capture' })).toBeVisible();
-  await expect(raw).toHaveJSProperty('videoWidth', 1080);
-  await expect(raw).toHaveJSProperty('videoHeight', 1920);
-  expect(await stage.boundingBox()).toEqual(first);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  if (browserName === 'chromium') {
+    const session = await page.context().newCDPSession(page);
+    await session.send('Network.enable');
+    await session.send('Network.emulateNetworkConditions', {
+      offline: false, latency: 150, downloadThroughput: 180_000, uploadThroughput: 80_000,
+    });
+  }
+  const requests: string[] = [];
+  page.on('request', request => requests.push(request.url()));
+  await page.route('**/*.mp4', route => route.abort());
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  const hero = page.locator('.flagship');
+  const box = await hero.boundingBox();
+  await hero.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+  expect(await hero.boundingBox()).toEqual(box);
+  expect(requests.some(url => url.endsWith('feature-review.webp'))).toBe(true);
+  expect(requests.filter(url => url.endsWith('.mp4'))).toEqual([]);
+  await hero.getByRole('button').click();
+  await expect(hero.getByRole('status')).toHaveText('Video unavailable');
+  await expect(hero.locator('img')).toBeVisible();
 });
 
-test('syncs cleanly at start, middle, end/ended state in both directions and survives rapid toggles without errors', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'The reset media is verified in Chromium.');
-  await page.setViewportSize({ width: 1366, height: 768 });
+test('showcase controls play and pause real muted inline clips with the keyboard', async ({ page }) => {
   await page.goto('/');
+  const frames = page.locator('.product-frame');
+  await expect(frames).toHaveCount(5);
+  for (const frame of await frames.all()) {
+    const button = frame.getByRole('button');
+    const video = frame.locator('video');
+    await button.press('Enter');
+    await expect(button).toHaveAccessibleName(/^Pause /);
+    expect(await video.evaluate((v: HTMLVideoElement) =>
+      v.loop && v.muted && v.playsInline && v.videoWidth > 0)).toBe(true);
+    await button.press('Space');
+    await expect(video).toHaveJSProperty('paused', true);
+    await expect(button).toHaveAccessibleName(/^(Play|Watch the edit) /);
+  }
+});
 
-  const stage = page.getByTestId('hero-media-stage');
-  const figure = page.locator('figure').filter({ has: stage });
-  const raw = stage.locator('video[data-version=raw]');
-  const finished = stage.locator('video[data-version=finished]');
-  const rawButton = figure.getByRole('button', { name: 'Raw capture', exact: true });
-  const finishButton = figure.getByRole('button', { name: 'Finished walkthrough', exact: true });
-
-  // Start playback then pause to load both video streams
-  await figure.getByRole('button', { name: 'Play finished walkthrough' }).click();
-  await expect(figure.getByRole('button', { name: 'Pause finished walkthrough' })).toBeVisible();
-  await figure.getByRole('button', { name: 'Pause finished walkthrough' }).click();
-
-  const seek = figure.getByRole('slider', { name: 'Walkthrough position' });
-  await expect(seek).toBeVisible();
-
-  // 1. Toggle at beginning (Home) in both directions
-  await seek.press('Home');
-  await rawButton.click();
-  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
-  await finishButton.click();
-  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
-
-  // 2. Toggle near middle (~2.5s)
-  await raw.evaluate((v) => { (v as HTMLVideoElement).currentTime = 2.5; });
-  await finished.evaluate((v) => { (v as HTMLVideoElement).currentTime = 2.5; });
-  await rawButton.click();
-  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
-  await finishButton.click();
-  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
-
-  // 3. Drive finished video all the way to actual ended state and toggle back and forth
-  await finished.evaluate((v) => {
-    const vid = v as HTMLVideoElement;
-    vid.currentTime = Math.max(0, vid.duration - 0.12);
-    return vid.play();
+test('homepage entry points and setup keep capture opt-in', async ({ page }) => {
+  const calls: string[] = [];
+  await page.exposeFunction('recordRequest', (key: string) => calls.push(key));
+  await page.addInitScript(() => {
+    for (const key of ['getUserMedia', 'getDisplayMedia'] as const) {
+      if (navigator.mediaDevices?.[key]) navigator.mediaDevices[key] = async () => {
+        await (window as Window & { recordRequest: (name: string) => Promise<void> }).recordRequest(key);
+        throw new DOMException('Permission denied', 'NotAllowedError');
+      };
+    }
   });
-  await expect(finished).toHaveJSProperty('ended', true, { timeout: 5_000 });
-  await rawButton.click();
-  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
-  await finishButton.click();
-  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
+  await page.goto('/');
+  const footer = page.getByRole('contentinfo');
+  await expect(footer.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy/');
+  await expect(footer.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', /\/blob\/main\/LICENSE$/);
+  await expect(footer.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/Rhythm-Sanghi/Framely');
+  if (await page.evaluate(() => Boolean(navigator.mediaDevices?.getDisplayMedia && window.MediaRecorder))) {
+    for (const action of [page.getByRole('button', { name: 'Start recording' }), page.getByRole('link', { name: 'Start recording' })]) {
+      await action.click();
+      await expect(page.getByTestId('capture-mode-screen')).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      expect(calls).toEqual([]);
+      await page.getByRole('button', { name: /Back/ }).first().click();
+    }
+  }
+  expect(calls).toEqual([]);
+});
 
-  // 4. Rapid repeated toggles while playing must not lock or show errors
-  await seek.press('Home');
-  await figure.getByRole('button', { name: 'Replay finished walkthrough' }).or(figure.getByRole('button', { name: 'Play finished walkthrough' })).click();
-  await rawButton.click();
-  await finishButton.click();
-  await rawButton.click();
-  await finishButton.click();
-  await rawButton.click();
-  await expect(rawButton).toHaveAttribute('aria-pressed', 'true');
-  await expect(figure.getByText(/matching frame could not load/i)).toHaveCount(0);
-  // Controls stay responsive after rapid sequence
-  await finishButton.click();
-  await expect(finishButton).toHaveAttribute('aria-pressed', 'true');
+test('homepage follows system changes until a keyboard choice, then remembers both modes', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  const home = page.locator('.home-page');
+  await expect(home).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(home).toHaveAttribute('data-theme', 'dark');
+  for (const theme of ['light', 'dark'] as const) {
+    const toggle = page.getByRole('button', { name: 'Switch to ' + theme + ' mode' });
+    await toggle.press('Enter');
+    await page.emulateMedia({ colorScheme: theme === 'light' ? 'dark' : 'light' });
+    await page.reload();
+    await expect(home).toHaveAttribute('data-theme', theme);
+  }
+});
+
+test('hero stays in reach and seeking works with reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const play = page.getByRole('button', { name: /Watch the edit/ });
+  for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1280, 600], [1440, 950]]) {
+    await page.setViewportSize({ width, height });
+    await expect(play).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.head-actions .record-action')).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await play.press('Enter');
+  const pause = page.locator('.flagship button');
+  await expect(pause).toHaveAccessibleName(/^Pause /);
+  await pause.press('Space');
+  await page.keyboard.press('Tab');
+  const seek = page.getByRole('slider', { name: 'Seek preview' });
+  await expect(seek).toBeFocused();
+  await seek.press('End');
+  await expect.poll(() => page.locator('.flagship video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1);
 });

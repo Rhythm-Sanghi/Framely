@@ -1,5 +1,9 @@
 /// <reference lib="webworker" />
 import { pipeline, env } from '@huggingface/transformers';
+import {
+  WHISPER_BASE_REVISION,
+  WHISPER_TINY_EN_REVISION,
+} from '../engine/ai/modelRegistry';
 import { readWhisperTimings, isWordTimingUnsupported, type WhisperOutput } from '../engine/compositor/whisperTimings';
 
 declare const __WHISPER_RUNTIME_PATH__: string;
@@ -49,6 +53,13 @@ interface TranscribeRequest {
   language?: string;
 }
 
+interface PreloadRequest {
+  type: 'PRELOAD';
+  modelId: 'onnx-community/whisper-tiny.en' | 'onnx-community/whisper-base';
+}
+
+type WorkerRequest = TranscribeRequest | PreloadRequest;
+
 type AsrPipeline = (audio: Float32Array, options: Record<string, unknown>) => Promise<WhisperOutput>;
 
 let cachedPipe: AsrPipeline | null = null;
@@ -57,10 +68,20 @@ let cachedDevice: 'webgpu' | 'wasm' = 'wasm';
 
 async function detectDevice(): Promise<'webgpu' | 'wasm'> {
   try {
-    const navGpu = (navigator as unknown as { gpu?: { requestAdapter: () => Promise<unknown> } }).gpu;
+    const navGpu = (
+      navigator as unknown as {
+        gpu?: {
+          requestAdapter: () => Promise<{
+            isFallbackAdapter?: boolean;
+            info?: { isFallbackAdapter?: boolean };
+          } | null>;
+        };
+      }
+    ).gpu;
     if (navGpu) {
       const adapter = await navGpu.requestAdapter();
-      if (adapter) return 'webgpu';
+      const isFallback = Boolean(adapter?.isFallbackAdapter || adapter?.info?.isFallbackAdapter);
+      if (adapter && !isFallback) return 'webgpu';
     }
   } catch {
     // Fallback to WASM
@@ -68,27 +89,40 @@ async function detectDevice(): Promise<'webgpu' | 'wasm'> {
   return 'wasm';
 }
 
-const ALLOWED_WHISPER_MODELS = new Set([
-  'onnx-community/whisper-tiny.en',
-  'onnx-community/whisper-base',
+const PINNED_WHISPER_REVISIONS = new Map<string, string>([
+  ['onnx-community/whisper-tiny.en', WHISPER_TINY_EN_REVISION],
+  ['onnx-community/whisper-base', WHISPER_BASE_REVISION],
 ]);
 
-self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const msg = event.data;
-  if (!msg || msg.type !== 'TRANSCRIBE') return;
+  if (!msg || (msg.type !== 'TRANSCRIBE' && msg.type !== 'PRELOAD')) return;
 
-  if (!ALLOWED_WHISPER_MODELS.has(msg.modelId) || !(msg.audio16k instanceof Float32Array)) {
+  const pinnedRevision = PINNED_WHISPER_REVISIONS.get(msg.modelId);
+  if (!pinnedRevision) {
+    self.postMessage({ type: 'ERROR', error: 'Invalid transcription model request.' });
+    return;
+  }
+  if (msg.type === 'TRANSCRIBE' && !(msg.audio16k instanceof Float32Array)) {
     self.postMessage({ type: 'ERROR', error: 'Invalid transcription request payload.' });
     return;
   }
 
   try {
     const device = await detectDevice();
-    self.postMessage({ type: 'STATUS', status: `Initializing Whisper (${device.toUpperCase()})...`, device });
+    self.postMessage({
+      type: 'STATUS',
+      status: `Initializing Whisper (${device.toUpperCase()})...`,
+      device,
+      revision: pinnedRevision,
+    });
 
     await prepareRuntime();
+    // Force every HuggingFace metadata check and weight download to hit the immutable commit hash
+    env.remotePathTemplate = `{model}/resolve/${pinnedRevision}/`;
     if (!cachedPipe || cachedModelId !== msg.modelId || cachedDevice !== device) {
       const created = await pipeline('automatic-speech-recognition', msg.modelId, {
+        revision: pinnedRevision,
         device,
         dtype: device === 'webgpu' ? 'fp32' : 'q8',
         progress_callback: (prog: { status?: string; progress?: number; file?: string }) => {
@@ -104,6 +138,16 @@ self.onmessage = async (event: MessageEvent<TranscribeRequest>) => {
       cachedPipe = created as unknown as AsrPipeline;
       cachedModelId = msg.modelId;
       cachedDevice = device;
+    }
+
+    if (msg.type === 'PRELOAD') {
+      self.postMessage({
+        type: 'PRELOAD_DONE',
+        modelId: msg.modelId,
+        revision: pinnedRevision,
+        device,
+      });
+      return;
     }
 
     self.postMessage({ type: 'STATUS', status: 'Transcribing audio locally...', device });

@@ -1,3 +1,4 @@
+import '../../styles/slider.css';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useProjectStore } from '../../store/useProjectStore';
 import { InspectorSection, ScrubNumberField, Switch } from '../ui';

@@ -16,13 +16,75 @@ import {
   DEFAULT_CANVAS_STYLE,
   DEFAULT_WEBCAM_CONFIG,
   ensureProjectDefaults,
+  type AspectRatio,
   type ChapterMarker,
   type Project,
 } from '../../types/project';
 import { DEFAULT_CURSOR_CONFIG, type TelemetryTrack } from '../../types/telemetry';
+import { requestPersistentStorageOnce } from '../storage/storagePersistence';
 import { fixWebmDuration, probeVideoMetadata } from './webmDurationFix';
 
-export type RecordingQualityPreset = '720p30' | '1080p30' | '1080p60';
+export type RecordingQualityPreset =
+  | '720p30'
+  | '720p60'
+  | '1080p30'
+  | '1080p60'
+  | '1440p30'
+  | '1440p60'
+  | '2160p30'
+  | '2160p60';
+
+export type RecordingResolutionTier = '720p' | '1080p' | '1440p' | '2160p';
+
+export function parseRecordingQualityPreset(preset: RecordingQualityPreset = '1080p30'): {
+  resolution: RecordingResolutionTier;
+  width: number;
+  height: number;
+  fps: 30 | 60;
+  videoBitsPerSecond: number;
+} {
+  const fps: 30 | 60 = preset.endsWith('60') ? 60 : 30;
+  if (preset.startsWith('720p')) {
+    return { resolution: '720p', width: 1280, height: 720, fps, videoBitsPerSecond: fps === 60 ? 8_000_000 : 6_000_000 };
+  }
+  if (preset.startsWith('1440p')) {
+    return { resolution: '1440p', width: 2560, height: 1440, fps, videoBitsPerSecond: fps === 60 ? 20_000_000 : 16_000_000 };
+  }
+  if (preset.startsWith('2160p')) {
+    return { resolution: '2160p', width: 3840, height: 2160, fps, videoBitsPerSecond: fps === 60 ? 30_000_000 : 24_000_000 };
+  }
+  return { resolution: '1080p', width: 1920, height: 1080, fps, videoBitsPerSecond: fps === 60 ? 13_000_000 : 10_000_000 };
+}
+
+export interface RecordingStorageProgress {
+  persistedBytes: number;
+  estimatedBytesPerSec: number;
+  chunkCount: number;
+  hasWriteError: boolean;
+}
+
+export function estimateRemainingRecordingSeconds(
+  freeBytes: number | null,
+  estimatedBytesPerSec: number
+): number | null {
+  if (freeBytes === null || !Number.isFinite(freeBytes) || freeBytes <= 0) return null;
+  if (!Number.isFinite(estimatedBytesPerSec) || estimatedBytesPerSec < 8_000) return null;
+  // Reserve 32 MB safety cushion against browser eviction/header assembly overhead
+  const usable = Math.max(0, freeBytes - 32 * 1024 * 1024);
+  return Math.max(0, Math.floor(usable / estimatedBytesPerSec));
+}
+
+export class RecordingFinalizationError extends Error {
+  readonly recoverableBlob?: Blob;
+  readonly recoverableMimeType?: string;
+
+  constructor(message: string, opts?: { recoverableBlob?: Blob; recoverableMimeType?: string }) {
+    super(message);
+    this.name = 'RecordingFinalizationError';
+    this.recoverableBlob = opts?.recoverableBlob;
+    this.recoverableMimeType = opts?.recoverableMimeType;
+  }
+}
 
 export interface CaptureConfig {
   mode?: 'screen' | 'camera';
@@ -35,6 +97,7 @@ export interface CaptureConfig {
   captureSystemAudio: boolean;
   echoCancellation: boolean;
   noiseSuppression: boolean;
+  preferredAspectRatio?: AspectRatio;
 }
 
 export interface NegotiatedCaptureInfo {
@@ -42,6 +105,10 @@ export interface NegotiatedCaptureInfo {
   height?: number;
   frameRate?: number;
   facingMode?: string;
+  hasSystemAudio?: boolean;
+  hasMic?: boolean;
+  micSampleRate?: number;
+  constraintFallbackReason?: string;
 }
 
 export interface RecordingDiagnosticsSnapshot {
@@ -86,8 +153,55 @@ export function getLastSessionDiagnostics(): RecordingDiagnosticsSnapshot | null
 
 const SESSION_MODE_PREFIX = 'framely_rec_mode_';
 const SESSION_BOOKMARK_PREFIX = 'framely_rec_bm_';
+const SESSION_AUDIO_META_PREFIX = 'framely_rec_audio_meta_';
 
-function persistSessionMode(sessionId: string, mode: 'screen' | 'camera'): void {
+interface AudioSessionMeta {
+  durationMs: number;
+  mimeType: string;
+  startedAt: number;
+}
+
+function persistAudioSessionMeta(sessionId: string, meta: AudioSessionMeta): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`, JSON.stringify(meta));
+    }
+  } catch {
+    // Ignore restricted storage environments
+  }
+}
+
+function readAudioSessionMeta(sessionId: string): AudioSessionMeta | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<AudioSessionMeta>;
+      if (parsed && typeof parsed.durationMs === 'number') {
+        return {
+          durationMs: Math.max(0, parsed.durationMs),
+          mimeType: typeof parsed.mimeType === 'string' ? parsed.mimeType : 'audio/webm',
+          startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : Date.now(),
+        };
+      }
+    }
+  } catch {
+    // Ignore malformed metadata
+  }
+  return null;
+}
+
+function clearAudioSessionMetaTag(sessionId: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${SESSION_AUDIO_META_PREFIX}${sessionId}`);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function persistSessionMode(sessionId: string, mode: 'screen' | 'camera' | 'audio'): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(`${SESSION_MODE_PREFIX}${sessionId}`, mode);
@@ -97,12 +211,11 @@ function persistSessionMode(sessionId: string, mode: 'screen' | 'camera'): void 
   }
 }
 
-function readAndClearSessionMode(sessionId: string): 'screen' | 'camera' {
+function readSessionMode(sessionId: string): 'screen' | 'camera' | 'audio' {
   try {
     if (typeof localStorage !== 'undefined') {
       const val = localStorage.getItem(`${SESSION_MODE_PREFIX}${sessionId}`);
-      localStorage.removeItem(`${SESSION_MODE_PREFIX}${sessionId}`);
-      if (val === 'camera') return 'camera';
+      if (val === 'camera' || val === 'audio') return val;
     }
   } catch {
     // Ignore restricted storage environments
@@ -130,11 +243,10 @@ function persistSessionBookmarks(sessionId: string, bookmarks: ChapterMarker[]):
   }
 }
 
-function readAndClearSessionBookmarks(sessionId: string): ChapterMarker[] {
+function readSessionBookmarks(sessionId: string): ChapterMarker[] {
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
-      localStorage.removeItem(`${SESSION_BOOKMARK_PREFIX}${sessionId}`);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -235,7 +347,8 @@ export function pickSupportedMimeType(hasAudio: boolean): string {
 function startChunkRecorder(
   stream: MediaStream,
   options: MediaRecorderOptions,
-  onChunk: (blob: Blob) => void
+  onChunk: (blob: Blob) => void,
+  onError?: (err: Error) => void
 ): { recorder: MediaRecorder; mimeType: string } {
   const candidates = recordingMimeTypes(stream.getAudioTracks().length > 0);
   let startError: unknown;
@@ -246,6 +359,12 @@ function startChunkRecorder(
       const recorder = new MediaRecorder(stream, { ...options, mimeType });
       recorder.ondataavailable = ({ data }) => {
         if (data.size > 0) onChunk(data);
+      };
+      recorder.onerror = (ev) => {
+        const err = (ev as { error?: DOMException }).error;
+        onError?.(
+          err instanceof Error ? err : new Error('MediaRecorder encountered an encoding error.')
+        );
       };
       recorder.start(500);
       return { recorder, mimeType: recorder.mimeType || mimeType };
@@ -272,20 +391,31 @@ export class StudioRecorderSession {
   private webcamMime = 'video/webm';
   private screenChunkIdx = 0;
   private webcamChunkIdx = 0;
+  private persistedBytes = 0;
   private pendingChunkWrites = new Set<Promise<void>>();
   private chunkWriteError: Error | null = null;
   private sessionLock: RecordingSessionLock | null = null;
 
   private startTimestamp = 0;
   private accumulatedMs = 0;
+  private pauseStartedAt = 0;
+  private pausedAccumulatedMs = 0;
   private isPaused = false;
   private didPause = false;
   private isStopping = false;
+  private isAborted = false;
+  private micMuted = false;
+  private defaultWebcamVisible = true;
+  private preferredAspectRatio?: AspectRatio;
   private requestedPreset: RecordingQualityPreset = '1080p30';
+  private constraintFallbackReason?: string;
   private bookmarks: ChapterMarker[] = [];
+  private trackCleanups: (() => void)[] = [];
   private onEndedExternally?: () => void;
   private onTrackLost?: (kind: 'webcam' | 'mic') => void;
+  private onTrackStateChange?: (info: { kind: 'screen' | 'webcam' | 'mic'; state: 'muted' | 'unmuted' }) => void;
   private onChunkError?: (err: Error) => void;
+  private onRecorderError?: (err: Error) => void;
 
   getMode(): 'screen' | 'camera' {
     return this.mode;
@@ -299,15 +429,50 @@ export class StudioRecorderSession {
     return this.webcamStream;
   }
 
+  getAudioMonitorStream(): MediaStream | null {
+    return this.micStream;
+  }
+
+  hasSystemAudioTrack(): boolean {
+    return Boolean(this.screenStream?.getAudioTracks().some((t) => t.readyState === 'live'));
+  }
+
+  hasLiveMicTrack(): boolean {
+    return Boolean(this.micStream?.getAudioTracks().some((t) => t.readyState === 'live'));
+  }
+
+  setMicMuted(muted: boolean): boolean {
+    const tracks = this.micStream?.getAudioTracks() ?? [];
+    if (tracks.length === 0) return false;
+    this.micMuted = Boolean(muted);
+    for (const t of tracks) {
+      t.enabled = !this.micMuted;
+    }
+    return this.micMuted;
+  }
+
+  isMicMuted(): boolean {
+    return this.micMuted;
+  }
+
+  setDefaultWebcamVisible(visible: boolean): void {
+    this.defaultWebcamVisible = Boolean(visible);
+  }
+
   getNegotiatedCaptureInfo(): NegotiatedCaptureInfo {
     const track = this.screenStream?.getVideoTracks()[0];
-    if (!track || typeof track.getSettings !== 'function') return {};
-    const s = track.getSettings();
+    const micTrack = this.micStream?.getAudioTracks()[0];
+    const s = track && typeof track.getSettings === 'function' ? track.getSettings() : {};
+    const ms = micTrack && typeof micTrack.getSettings === 'function' ? micTrack.getSettings() : {};
     return {
       width: s.width,
       height: s.height,
       frameRate: s.frameRate ? Math.round(s.frameRate) : undefined,
       facingMode: (s as MediaTrackSettings & { facingMode?: string }).facingMode,
+      hasSystemAudio: this.hasSystemAudioTrack(),
+      hasMic: this.hasLiveMicTrack(),
+      micSampleRate: typeof ms.sampleRate === 'number' ? ms.sampleRate : undefined,
+      constraintFallbackReason: this.constraintFallbackReason,
     };
   }
 
@@ -319,6 +484,32 @@ export class StudioRecorderSession {
     if (this.startTimestamp === 0) return this.accumulatedMs;
     if (this.isPaused) return this.accumulatedMs;
     return this.accumulatedMs + (performance.now() - this.startTimestamp);
+  }
+
+  getPausedMs(): number {
+    if (this.isPaused && this.pauseStartedAt > 0) {
+      return this.pausedAccumulatedMs + (performance.now() - this.pauseStartedAt);
+    }
+    return this.pausedAccumulatedMs;
+  }
+
+  getStorageProgress(): RecordingStorageProgress {
+    const activeSec = Math.max(0.5, this.getElapsedMs() / 1000);
+    return {
+      persistedBytes: this.persistedBytes,
+      estimatedBytesPerSec: this.persistedBytes > 0 ? this.persistedBytes / activeSec : 0,
+      chunkCount: this.screenChunkIdx + this.webcamChunkIdx,
+      hasWriteError: Boolean(this.chunkWriteError),
+    };
+  }
+
+  flushChunkRequest(): void {
+    try {
+      if (this.screenRecorder?.state === 'recording') this.screenRecorder.requestData();
+      if (this.webcamRecorder?.state === 'recording') this.webcamRecorder.requestData();
+    } catch {
+      // Some engines ignore requestData when state transitions
+    }
   }
 
   addBookmark(title?: string): ChapterMarker {
@@ -338,28 +529,61 @@ export class StudioRecorderSession {
     return this.bookmarks.length;
   }
 
+  private registerTrackListeners(
+    track: MediaStreamTrack | undefined,
+    kind: 'screen' | 'webcam' | 'mic',
+    onEnded: () => void
+  ): void {
+    if (!track) return;
+    const endedHandler = () => {
+      if (!this.isStopping) onEnded();
+    };
+    const muteHandler = () => {
+      if (!this.isStopping) this.onTrackStateChange?.({ kind, state: 'muted' });
+    };
+    const unmuteHandler = () => {
+      if (!this.isStopping) this.onTrackStateChange?.({ kind, state: 'unmuted' });
+    };
+    track.addEventListener('ended', endedHandler);
+    track.addEventListener('mute', muteHandler);
+    track.addEventListener('unmute', unmuteHandler);
+    this.trackCleanups.push(() => {
+      track.removeEventListener('ended', endedHandler);
+      track.removeEventListener('mute', muteHandler);
+      track.removeEventListener('unmute', unmuteHandler);
+    });
+  }
+
   async prepareStreams(
     config: CaptureConfig,
     callbacks?: {
       onExternalStop?: () => void;
       onTrackLost?: (kind: 'webcam' | 'mic') => void;
+      onTrackStateChange?: (info: { kind: 'screen' | 'webcam' | 'mic'; state: 'muted' | 'unmuted' }) => void;
       onChunkError?: (err: Error) => void;
+      onRecorderError?: (err: Error) => void;
     }
-  ): Promise<{ webcamError?: string; micError?: string }> {
+  ): Promise<{ webcamError?: string; micError?: string; constraintFallbackReason?: string }> {
     this.mode = config.mode ?? 'screen';
     this.requestedPreset = config.qualityPreset ?? '1080p30';
+    this.preferredAspectRatio = config.preferredAspectRatio;
     this.bookmarks = [];
+    this.constraintFallbackReason = undefined;
+    this.isAborted = false;
+    this.micMuted = false;
+    this.defaultWebcamVisible = true;
     this.onEndedExternally = callbacks?.onExternalStop;
     this.onTrackLost = callbacks?.onTrackLost;
+    this.onTrackStateChange = callbacks?.onTrackStateChange;
     this.onChunkError = callbacks?.onChunkError;
+    this.onRecorderError = callbacks?.onRecorderError;
     this.isStopping = false;
 
     let webcamError: string | undefined;
     let micError: string | undefined;
-    const preset = config.qualityPreset ?? '1080p30';
-    const targetFps = preset === '1080p60' ? 60 : 30;
-    const targetW = preset === '720p30' ? 1280 : 1920;
-    const targetH = preset === '720p30' ? 720 : 1080;
+    const { width: targetW, height: targetH, fps: targetFps } = parseRecordingQualityPreset(
+      this.requestedPreset
+    );
 
     try {
       if (this.mode === 'camera') {
@@ -383,8 +607,13 @@ export class StudioRecorderSession {
             audio: false,
           });
         } catch (firstErr) {
-          // If an explicit deviceId constraint over-constrained mobile hardware, retry generic facingMode
-          if (config.webcamDeviceId) {
+          const isConstraintErr =
+            firstErr instanceof DOMException &&
+            (firstErr.name === 'OverconstrainedError' || firstErr.name === 'NotFoundError');
+          if (config.webcamDeviceId || isConstraintErr) {
+            this.constraintFallbackReason = config.webcamDeviceId
+              ? 'Selected camera device or target rate unavailable; using default camera settings.'
+              : 'Requested camera resolution/fps unavailable; using browser default.';
             this.screenStream = await navigator.mediaDevices.getUserMedia({
               video: { facingMode: config.facingMode ?? 'user' },
               audio: false,
@@ -393,12 +622,14 @@ export class StudioRecorderSession {
             throw firstErr;
           }
         }
+        if (this.isAborted) {
+          this.releaseStreams();
+          throw new DOMException('Recording cancelled.', 'AbortError');
+        }
 
         const primaryCamTrack = this.screenStream.getVideoTracks()[0];
-        primaryCamTrack?.addEventListener('ended', () => {
-          if (!this.isStopping) {
-            this.onEndedExternally?.();
-          }
+        this.registerTrackListeners(primaryCamTrack, 'webcam', () => {
+          this.onEndedExternally?.();
         });
       } else {
         this.screenStream = await navigator.mediaDevices.getDisplayMedia({
@@ -415,15 +646,15 @@ export class StudioRecorderSession {
               }
             : false,
         });
+        if (this.isAborted) {
+          this.releaseStreams();
+          throw new DOMException('Recording cancelled.', 'AbortError');
+        }
 
         const screenVideoTrack = this.screenStream.getVideoTracks()[0];
-        if (screenVideoTrack) {
-          screenVideoTrack.addEventListener('ended', () => {
-            if (!this.isStopping) {
-              this.onEndedExternally?.();
-            }
-          });
-        }
+        this.registerTrackListeners(screenVideoTrack, 'screen', () => {
+          this.onEndedExternally?.();
+        });
 
         if (config.captureWebcam) {
           try {
@@ -437,13 +668,26 @@ export class StudioRecorderSession {
               },
               audio: false,
             });
+            if (this.isAborted) {
+              this.releaseStreams();
+              throw new DOMException('Recording cancelled.', 'AbortError');
+            }
             const camTrack = this.webcamStream.getVideoTracks()[0];
-            camTrack?.addEventListener('ended', () => {
-              if (!this.isStopping) {
-                this.onTrackLost?.('webcam');
+            this.registerTrackListeners(camTrack, 'webcam', () => {
+              // Cleanly stop only the webcam recorder while keeping captured webcam chunks intact
+              try {
+                if (this.webcamRecorder && this.webcamRecorder.state !== 'inactive') {
+                  this.webcamRecorder.stop();
+                }
+              } catch {
+                // Ignore
               }
+              this.webcamStream?.getTracks().forEach((t) => t.stop());
+              this.webcamStream = null;
+              this.onTrackLost?.('webcam');
             });
           } catch (err) {
+            if (this.isAborted) throw err;
             this.webcamStream = null;
             webcamError =
               err instanceof Error ? err.message : 'Camera access was denied or unavailable.';
@@ -453,22 +697,43 @@ export class StudioRecorderSession {
 
       if (config.captureMic) {
         try {
-          this.micStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: config.micDeviceId ? { exact: config.micDeviceId } : undefined,
-              echoCancellation: config.echoCancellation,
-              noiseSuppression: config.noiseSuppression,
-              autoGainControl: true,
-            },
-            video: false,
-          });
-          const micTrack = this.micStream.getAudioTracks()[0];
-          micTrack?.addEventListener('ended', () => {
-            if (!this.isStopping) {
-              this.onTrackLost?.('mic');
+          try {
+            this.micStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                deviceId: config.micDeviceId ? { exact: config.micDeviceId } : undefined,
+                echoCancellation: config.echoCancellation,
+                noiseSuppression: config.noiseSuppression,
+                autoGainControl: true,
+              },
+              video: false,
+            });
+          } catch (micConstraintErr) {
+            if (config.micDeviceId) {
+              this.constraintFallbackReason =
+                this.constraintFallbackReason ??
+                'Selected microphone unavailable; using browser default input.';
+              this.micStream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  echoCancellation: config.echoCancellation,
+                  noiseSuppression: config.noiseSuppression,
+                  autoGainControl: true,
+                },
+                video: false,
+              });
+            } else {
+              throw micConstraintErr;
             }
+          }
+          if (this.isAborted) {
+            this.releaseStreams();
+            throw new DOMException('Recording cancelled.', 'AbortError');
+          }
+          const micTrack = this.micStream.getAudioTracks()[0];
+          this.registerTrackListeners(micTrack, 'mic', () => {
+            this.onTrackLost?.('mic');
           });
         } catch (err) {
+          if (this.isAborted) throw err;
           this.micStream = null;
           micError =
             err instanceof Error ? err.message : 'Microphone access was denied or unavailable.';
@@ -519,7 +784,7 @@ export class StudioRecorderSession {
       }
 
       this.mixedStream = new MediaStream(tracksToRecord);
-      return { webcamError, micError };
+      return { webcamError, micError, constraintFallbackReason: this.constraintFallbackReason };
     } catch (err) {
       this.isStopping = true;
       this.releaseStreams();
@@ -528,6 +793,7 @@ export class StudioRecorderSession {
   }
 
   private trackChunkWrite(track: 'screen' | 'webcam', index: number, blob: Blob): void {
+    this.persistedBytes += blob.size;
     const write = appendRecordingChunk(this.sessionId, track, index, blob)
       .catch((err) => {
         if (!this.chunkWriteError) {
@@ -550,19 +816,26 @@ export class StudioRecorderSession {
     }
     persistSessionMode(this.sessionId, this.mode);
     this.didPause = false;
+    this.pausedAccumulatedMs = 0;
+    this.pauseStartedAt = 0;
 
     const hasAudio = this.mixedStream.getAudioTracks().length > 0;
+    const { videoBitsPerSecond } = parseRecordingQualityPreset(this.requestedPreset);
     this.screenChunkIdx = 0;
     this.webcamChunkIdx = 0;
+    this.persistedBytes = 0;
     this.chunkWriteError = null;
 
     const screen = startChunkRecorder(
       this.mixedStream,
       {
-        videoBitsPerSecond: 10_000_000,
+        videoBitsPerSecond,
         audioBitsPerSecond: hasAudio ? 192_000 : undefined,
       },
-      (blob) => this.trackChunkWrite('screen', this.screenChunkIdx++, blob)
+      (blob) => this.trackChunkWrite('screen', this.screenChunkIdx++, blob),
+      (err) => {
+        if (!this.isStopping) this.onRecorderError?.(err);
+      }
     );
     this.screenRecorder = screen.recorder;
     this.screenMime = screen.mimeType;
@@ -573,7 +846,13 @@ export class StudioRecorderSession {
         const webcam = startChunkRecorder(
           this.webcamStream,
           { videoBitsPerSecond: 3_500_000 },
-          (blob) => this.trackChunkWrite('webcam', this.webcamChunkIdx++, blob)
+          (blob) => this.trackChunkWrite('webcam', this.webcamChunkIdx++, blob),
+          (err) => {
+            if (!this.isStopping) {
+              this.onTrackLost?.('webcam');
+              void err;
+            }
+          }
         );
         this.webcamRecorder = webcam.recorder;
         this.webcamMime = webcam.mimeType;
@@ -593,6 +872,7 @@ export class StudioRecorderSession {
   pause(): void {
     if (this.isPaused || !this.screenRecorder) return;
     this.accumulatedMs += performance.now() - this.startTimestamp;
+    this.pauseStartedAt = performance.now();
     this.isPaused = true;
     this.didPause = true;
     if (this.screenRecorder.state === 'recording') this.screenRecorder.pause();
@@ -601,6 +881,10 @@ export class StudioRecorderSession {
 
   resume(): void {
     if (!this.isPaused || !this.screenRecorder) return;
+    if (this.pauseStartedAt > 0) {
+      this.pausedAccumulatedMs += performance.now() - this.pauseStartedAt;
+      this.pauseStartedAt = 0;
+    }
     this.startTimestamp = performance.now();
     this.isPaused = false;
     if (this.screenRecorder.state === 'paused') this.screenRecorder.resume();
@@ -608,6 +892,7 @@ export class StudioRecorderSession {
   }
 
   async discardAndCleanup(): Promise<void> {
+    this.isAborted = true;
     await this.stopWithoutProject(true);
   }
 
@@ -679,12 +964,14 @@ export class StudioRecorderSession {
 
     const hadMixedAudio = (this.mixedStream?.getAudioTracks().length ?? 0) > 0;
     const negotiatedSnapshot = this.getNegotiatedCaptureInfo();
-    const persistedBookmarks = readAndClearSessionBookmarks(this.sessionId);
+    const persistedBookmarks = readSessionBookmarks(this.sessionId);
     const mergedBookmarks = [...persistedBookmarks, ...this.bookmarks].filter(
       (b, idx, arr) => arr.findIndex((x) => x.id === b.id) === idx
     );
     let screenBlobId: string | undefined;
     let webcamBlobId: string | undefined;
+    let fixedScreenBlob: Blob | undefined;
+    let assembledMime = this.screenMime;
 
     try {
       await Promise.all(stopPromises);
@@ -704,6 +991,7 @@ export class StudioRecorderSession {
             : 'No screen recording data was captured.'
         );
       }
+      assembledMime = assembledScreen.mimeType;
 
       // Probe true decoded duration first before patching EBML Segment Info once.
       // Exclude countdown / pause drift when WebM container PTS inflates beyond active elapsed time.
@@ -711,7 +999,8 @@ export class StudioRecorderSession {
       const hasContainerInflation = this.didPause || rawMeta.durationMs > finalElapsedMs + 1000;
       const durationMs =
         !hasContainerInflation && rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
-      const { blob: fixedScreenBlob } = await fixWebmDuration(assembledScreen.blob, durationMs);
+      const repaired = await fixWebmDuration(assembledScreen.blob, durationMs);
+      fixedScreenBlob = repaired.blob;
 
       recordLastSessionDiagnostics({
         mode: this.mode,
@@ -773,11 +1062,16 @@ export class StudioRecorderSession {
         zoomSegments: [],
         canvasStyle: {
           ...DEFAULT_CANVAS_STYLE,
-          aspectRatio: isPortraitPrimary ? 'auto' : DEFAULT_CANVAS_STYLE.aspectRatio,
+          aspectRatio:
+            this.preferredAspectRatio && this.preferredAspectRatio !== 'auto'
+              ? this.preferredAspectRatio
+              : isPortraitPrimary
+              ? 'auto'
+              : DEFAULT_CANVAS_STYLE.aspectRatio,
         },
         webcamConfig: {
           ...DEFAULT_WEBCAM_CONFIG,
-          enabled: !isCameraOnly && Boolean(webcamBlobId),
+          enabled: !isCameraOnly && Boolean(webcamBlobId) && this.defaultWebcamVisible,
         },
         audioConfig: { ...DEFAULT_AUDIO_CONFIG },
         chapters: mergedBookmarks
@@ -794,10 +1088,19 @@ export class StudioRecorderSession {
       await saveProject(project);
       await clearSessionChunks(this.sessionId, { force: true });
       clearSessionModeTag(this.sessionId);
+      clearSessionBookmarksTag(this.sessionId);
+      void requestPersistentStorageOnce();
       return project;
     } catch (err) {
       if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
       if (webcamBlobId) await deleteMediaBlob(webcamBlobId).catch(() => {});
+      if (fixedScreenBlob) {
+        const msg = err instanceof Error ? err.message : 'Failed to save recording locally.';
+        throw new RecordingFinalizationError(msg, {
+          recoverableBlob: fixedScreenBlob,
+          recoverableMimeType: assembledMime,
+        });
+      }
       throw err;
     } finally {
       this.sessionLock?.release();
@@ -819,6 +1122,14 @@ export class StudioRecorderSession {
   }
 
   private releaseStreams(): void {
+    while (this.trackCleanups.length > 0) {
+      const fn = this.trackCleanups.pop();
+      try {
+        fn?.();
+      } catch {
+        // Ignore
+      }
+    }
     for (const stream of [this.screenStream, this.webcamStream, this.micStream, this.mixedStream]) {
       stream?.getTracks().forEach((t) => t.stop());
     }
@@ -834,7 +1145,138 @@ export class StudioRecorderSession {
 }
 
 /**
+ * Probes an assembled audio blob for real browser playability/decodability and duration.
+ */
+export async function probeAudioBlob(blob: Blob): Promise<{
+  playable: boolean;
+  durationMs: number;
+}> {
+  if (!blob || blob.size === 0) {
+    return { playable: false, durationMs: 0 };
+  }
+
+  let elementDurationMs = 0;
+  let elementPlayable = false;
+
+  if (typeof document !== 'undefined') {
+    const url = URL.createObjectURL(blob);
+    const audio = document.createElement('audio');
+    audio.preload = 'auto';
+    audio.muted = true;
+    audio.src = url;
+    try {
+      elementPlayable = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const done = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          audio.removeEventListener('loadeddata', onReady);
+          audio.removeEventListener('canplay', onReady);
+          audio.removeEventListener('loadedmetadata', onMeta);
+          audio.removeEventListener('error', onError);
+          resolve(ok);
+        };
+        const onReady = () => done(true);
+        const onMeta = () => {
+          if (audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            done(true);
+          }
+        };
+        const onError = () => done(false);
+        const timer = setTimeout(() => {
+          done(audio.readyState >= HTMLMediaElement.HAVE_METADATA);
+        }, 2500);
+        audio.addEventListener('loadeddata', onReady);
+        audio.addEventListener('canplay', onReady);
+        audio.addEventListener('loadedmetadata', onMeta);
+        audio.addEventListener('error', onError);
+      });
+
+      if (elementPlayable) {
+        if (!Number.isFinite(audio.duration) || audio.duration <= 0) {
+          audio.currentTime = 1e7;
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              audio.removeEventListener('seeked', finish);
+              resolve();
+            };
+            audio.addEventListener('seeked', finish, { once: true });
+            setTimeout(finish, 800);
+          });
+        }
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          elementDurationMs = Math.round(audio.duration * 1000);
+        }
+      }
+    } finally {
+      audio.removeAttribute('src');
+      audio.load();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  if (elementPlayable && elementDurationMs > 0) {
+    return { playable: true, durationMs: elementDurationMs };
+  }
+
+  // Verify or rescue duration via AudioContext.decodeAudioData (also catches corrupt containers)
+  if (typeof AudioContext !== 'undefined') {
+    const audioCtx = new AudioContext();
+    try {
+      const buf = await blob.slice(0, Math.min(blob.size, 32 * 1024 * 1024)).arrayBuffer();
+      const decoded = await audioCtx.decodeAudioData(buf);
+      if (decoded.length > 0 && decoded.sampleRate > 0) {
+        return {
+          playable: true,
+          durationMs: Math.round((decoded.length / decoded.sampleRate) * 1000),
+        };
+      }
+    } catch {
+      return { playable: elementPlayable, durationMs: elementDurationMs };
+    } finally {
+      await audioCtx.close().catch(() => {});
+    }
+  }
+
+  return { playable: elementPlayable, durationMs: elementDurationMs };
+}
+
+async function assemblePlayableAudioChunks(
+  sessionId: string,
+  fallbackMimeType: string,
+  fallbackDurationMs?: number
+): Promise<{ blob: Blob; mimeType: string; durationMs: number } | null> {
+  const assembled = await assembleSessionChunks(sessionId, 'audio', fallbackMimeType);
+  if (!assembled || assembled.blob.size === 0) return null;
+
+  let probe = await probeAudioBlob(assembled.blob);
+  let validBlob = assembled.blob;
+
+  // Handle incomplete or corrupt trailing chunk after sudden browser/tab termination
+  if (!probe.playable && assembled.chunkBlobs.length > 1) {
+    const trimmed = new Blob(assembled.chunkBlobs.slice(0, -1), { type: assembled.mimeType });
+    const trimmedProbe = await probeAudioBlob(trimmed);
+    if (trimmedProbe.playable) {
+      validBlob = trimmed;
+      probe = trimmedProbe;
+    }
+  }
+
+  if (!probe.playable || validBlob.size === 0) {
+    return null;
+  }
+
+  const durationMs =
+    probe.durationMs > 200
+      ? probe.durationMs
+      : Math.max(250, Math.round(fallbackDurationMs ?? 1000));
+  return { blob: validBlob, mimeType: assembled.mimeType, durationMs };
+}
+
+/**
  * Reassembles persisted chunks from an interrupted recording tab/crash into a playable Project.
+ * Supports screen, camera, and voice-only ('audio') sessions.
  */
 export async function recoverOrphanedRecordingSession(sessionId: string): Promise<Project | null> {
   if (await isRecordingSessionActive(sessionId)) {
@@ -843,8 +1285,63 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 
   const assembledScreen = await assembleSessionChunks(sessionId, 'screen', 'video/webm');
   if (!assembledScreen || assembledScreen.blob.size === 0) {
-    await clearSessionChunks(sessionId);
-    return null;
+    const audioMeta = readAudioSessionMeta(sessionId);
+    const recoveredAudio = await assemblePlayableAudioChunks(
+      sessionId,
+      audioMeta?.mimeType || 'audio/webm',
+      audioMeta?.durationMs
+    );
+    if (!recoveredAudio) {
+      await clearSessionChunks(sessionId);
+      clearSessionModeTag(sessionId);
+      clearSessionBookmarksTag(sessionId);
+      clearAudioSessionMetaTag(sessionId);
+      return null;
+    }
+
+    const now = Date.now();
+    const audioBlobId = `media_audio_recovered_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    try {
+      await saveMediaBlob(audioBlobId, recoveredAudio.blob, recoveredAudio.mimeType);
+      const project = ensureProjectDefaults({
+        id: `proj_rec_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        title: `Recovered Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        createdAt: now,
+        updatedAt: now,
+        media: {
+          screenBlobId: audioBlobId,
+          captureSource: 'audio',
+          width: 1280,
+          height: 720,
+          durationMs: recoveredAudio.durationMs,
+          hasAudio: true,
+          mimeType: recoveredAudio.mimeType,
+        },
+        clips: [
+          {
+            id: `clip_${Math.random().toString(36).slice(2, 9)}`,
+            sourceStartMs: 0,
+            sourceEndMs: recoveredAudio.durationMs,
+            speed: 1,
+          },
+        ],
+        zoomSegments: [],
+        canvasStyle: { ...DEFAULT_CANVAS_STYLE },
+        webcamConfig: { ...DEFAULT_WEBCAM_CONFIG, enabled: false },
+        audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+        cursorConfig: { ...DEFAULT_CURSOR_CONFIG, enabled: false },
+      });
+      await saveProject(project);
+      await clearSessionChunks(sessionId);
+      clearSessionModeTag(sessionId);
+      clearSessionBookmarksTag(sessionId);
+      clearAudioSessionMetaTag(sessionId);
+      void requestPersistentStorageOnce();
+      return project;
+    } catch (err) {
+      await deleteMediaBlob(audioBlobId).catch(() => {});
+      throw err;
+    }
   }
 
   let screenBlobId: string | undefined;
@@ -867,8 +1364,8 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
       await saveMediaBlob(webcamBlobId, fixedCam, assembledWebcam.mimeType);
     }
 
-    const recoveredMode = readAndClearSessionMode(sessionId);
-    const recoveredBookmarks = readAndClearSessionBookmarks(sessionId);
+    const recoveredMode = readSessionMode(sessionId);
+    const recoveredBookmarks = readSessionBookmarks(sessionId);
     const isCameraOnly = recoveredMode === 'camera';
     const isPortraitRecovered = (finalMeta.height || 1080) > (finalMeta.width || 1920);
     const now = Date.now();
@@ -913,6 +1410,10 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 
     await saveProject(project);
     await clearSessionChunks(sessionId);
+    clearSessionModeTag(sessionId);
+    clearSessionBookmarksTag(sessionId);
+    clearAudioSessionMetaTag(sessionId);
+    void requestPersistentStorageOnce();
     return project;
   } catch (err) {
     if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
@@ -921,23 +1422,133 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
   }
 }
 
+export async function createStandaloneVoiceProject(opts: {
+  blob: Blob;
+  mimeType: string;
+  durationMs: number;
+  title?: string;
+}): Promise<Project> {
+  const now = Date.now();
+  const audioBlobId = `media_audio_${now}_${Math.random().toString(36).slice(2, 7)}`;
+  await saveMediaBlob(audioBlobId, opts.blob, opts.mimeType);
+  try {
+    const project = ensureProjectDefaults({
+      id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      title:
+        opts.title?.trim() ||
+        `Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+      createdAt: now,
+      updatedAt: now,
+      media: {
+        screenBlobId: audioBlobId,
+        captureSource: 'audio',
+        width: 1280,
+        height: 720,
+        durationMs: Math.max(250, Math.round(opts.durationMs)),
+        hasAudio: true,
+        mimeType: opts.mimeType,
+      },
+      clips: [
+        {
+          id: `clip_${Math.random().toString(36).slice(2, 9)}`,
+          sourceStartMs: 0,
+          sourceEndMs: Math.max(250, Math.round(opts.durationMs)),
+          speed: 1,
+        },
+      ],
+      zoomSegments: [],
+      canvasStyle: { ...DEFAULT_CANVAS_STYLE },
+      webcamConfig: { ...DEFAULT_WEBCAM_CONFIG, enabled: false },
+      audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+      cursorConfig: { ...DEFAULT_CURSOR_CONFIG, enabled: false },
+    });
+    await saveProject(project);
+    void requestPersistentStorageOnce();
+    return project;
+  } catch (err) {
+    await deleteMediaBlob(audioBlobId).catch(() => {});
+    throw err;
+  }
+}
+
 /**
- * Pure microphone-only audio session for narration & voiceover notes without generating dummy video.
+ * Pure microphone-only audio session for narration & voiceover notes with durable IndexedDB chunk recovery.
  */
 export class StudioAudioRecorderSession {
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
+  private sessionId = '';
+  private chunkIndex = 0;
+  private persistedBytes = 0;
+  private pendingChunkWrites = new Set<Promise<void>>();
+  private writeQueue: Promise<void> = Promise.resolve();
+  private chunkWriteError: Error | null = null;
+  private sessionLock: RecordingSessionLock | null = null;
   private mimeType = 'audio/webm';
   private startTimestamp = 0;
+  private startedAtWall = 0;
   private accumulatedMs = 0;
+  private pauseStartedAt = 0;
+  private pausedAccumulatedMs = 0;
   private isPaused = false;
+  private micMuted = false;
+  private isAborted = false;
+  private trackCleanup: (() => void) | null = null;
   private onTrackLost?: () => void;
+  private onStorageError?: (err: Error) => void;
+  private onRecorderError?: (err: Error) => void;
+
+  getSessionId(): string {
+    return this.sessionId;
+  }
+
+  getAudioMonitorStream(): MediaStream | null {
+    return this.stream;
+  }
+
+  setMicMuted(muted: boolean): boolean {
+    const tracks = this.stream?.getAudioTracks() ?? [];
+    if (tracks.length === 0) return false;
+    this.micMuted = Boolean(muted);
+    for (const t of tracks) {
+      t.enabled = !this.micMuted;
+    }
+    return this.micMuted;
+  }
+
+  isMicMuted(): boolean {
+    return this.micMuted;
+  }
 
   getElapsedMs(): number {
     if (this.startTimestamp === 0) return this.accumulatedMs;
     if (this.isPaused) return this.accumulatedMs;
     return this.accumulatedMs + (performance.now() - this.startTimestamp);
+  }
+
+  getPausedMs(): number {
+    if (this.isPaused && this.pauseStartedAt > 0) {
+      return this.pausedAccumulatedMs + (performance.now() - this.pauseStartedAt);
+    }
+    return this.pausedAccumulatedMs;
+  }
+
+  getStorageProgress(): RecordingStorageProgress {
+    const activeSec = Math.max(0.5, this.getElapsedMs() / 1000);
+    return {
+      persistedBytes: this.persistedBytes,
+      estimatedBytesPerSec: this.persistedBytes > 0 ? this.persistedBytes / activeSec : 0,
+      chunkCount: this.chunkIndex,
+      hasWriteError: Boolean(this.chunkWriteError),
+    };
+  }
+
+  flushChunkRequest(): void {
+    try {
+      if (this.recorder?.state === 'recording') this.recorder.requestData();
+    } catch {
+      // Ignore
+    }
   }
 
   async prepare(
@@ -946,60 +1557,153 @@ export class StudioAudioRecorderSession {
       echoCancellation: boolean;
       noiseSuppression: boolean;
     },
-    onTrackLost?: () => void
+    onTrackLost?: () => void,
+    onStorageError?: (err: Error) => void,
+    onRecorderError?: (err: Error) => void
   ): Promise<void> {
+    this.isAborted = false;
+    this.micMuted = false;
     this.onTrackLost = onTrackLost;
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: opts.micDeviceId ? { exact: opts.micDeviceId } : undefined,
-        echoCancellation: opts.echoCancellation,
-        noiseSuppression: opts.noiseSuppression,
-        autoGainControl: true,
-      },
-      video: false,
-    });
-    const track = this.stream.getAudioTracks()[0];
-    track?.addEventListener('ended', () => {
-      if (this.recorder?.state === 'recording' || this.recorder?.state === 'paused') {
-        this.onTrackLost?.();
+    this.onStorageError = onStorageError;
+    this.onRecorderError = onRecorderError;
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: opts.micDeviceId ? { exact: opts.micDeviceId } : undefined,
+          echoCancellation: opts.echoCancellation,
+          noiseSuppression: opts.noiseSuppression,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+    } catch (err) {
+      if (opts.micDeviceId) {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: opts.echoCancellation,
+            noiseSuppression: opts.noiseSuppression,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } else {
+        throw err;
       }
+    }
+    if (this.isAborted) {
+      this.releaseStreams();
+      throw new DOMException('Recording cancelled.', 'AbortError');
+    }
+    const track = this.stream.getAudioTracks()[0];
+    if (track) {
+      const endedHandler = () => {
+        if (this.recorder?.state === 'recording' || this.recorder?.state === 'paused') {
+          this.onTrackLost?.();
+        }
+      };
+      track.addEventListener('ended', endedHandler);
+      this.trackCleanup = () => track.removeEventListener('ended', endedHandler);
+    }
+  }
+
+  private enqueueChunk(blob: Blob): void {
+    if (!this.sessionId || blob.size === 0 || this.chunkWriteError) return;
+    const idx = this.chunkIndex++;
+    this.persistedBytes += blob.size;
+    const sid = this.sessionId;
+    const elapsed = Math.round(this.getElapsedMs());
+    persistAudioSessionMeta(sid, {
+      durationMs: elapsed,
+      mimeType: this.mimeType,
+      startedAt: this.startedAtWall,
     });
+
+    const p = this.writeQueue
+      .then(() => appendRecordingChunk(sid, 'audio', idx, blob))
+      .catch((err) => {
+        const error = err instanceof Error ? err : new Error('Failed to persist audio chunk.');
+        if (!this.chunkWriteError) {
+          this.chunkWriteError = error;
+          this.onStorageError?.(error);
+        }
+      })
+      .finally(() => {
+        this.pendingChunkWrites.delete(p);
+      });
+    this.writeQueue = p;
+    this.pendingChunkWrites.add(p);
   }
 
   start(): void {
     if (!this.stream) throw new Error('Microphone stream is not prepared.');
     const mimeType = pickSupportedAudioMimeType();
-    this.chunks = [];
+    this.sessionId = `rec_audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    this.chunkIndex = 0;
+    this.persistedBytes = 0;
+    this.pendingChunkWrites.clear();
+    this.writeQueue = Promise.resolve();
+    this.chunkWriteError = null;
+    this.startedAtWall = Date.now();
+    this.accumulatedMs = 0;
+    this.pauseStartedAt = 0;
+    this.pausedAccumulatedMs = 0;
+    this.startTimestamp = performance.now();
+    this.isPaused = false;
+
+    this.sessionLock = acquireRecordingSessionLock(this.sessionId);
+    persistSessionMode(this.sessionId, 'audio');
+
     this.recorder = new MediaRecorder(this.stream, {
       mimeType: MediaRecorder.isTypeSupported(mimeType) ? mimeType : undefined,
       audioBitsPerSecond: 128_000,
     });
     this.mimeType = this.recorder.mimeType || mimeType;
+    persistAudioSessionMeta(this.sessionId, {
+      durationMs: 0,
+      mimeType: this.mimeType,
+      startedAt: this.startedAtWall,
+    });
+
     this.recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this.chunks.push(e.data);
+      if (e.data.size > 0) this.enqueueChunk(e.data);
     };
-    this.recorder.start(250);
-    this.accumulatedMs = 0;
-    this.startTimestamp = performance.now();
-    this.isPaused = false;
+    this.recorder.onerror = (ev) => {
+      const err = (ev as { error?: DOMException }).error;
+      this.onRecorderError?.(
+        err instanceof Error ? err : new Error('Microphone recorder encountered an encoding error.')
+      );
+    };
+    this.recorder.start(500);
   }
 
   pause(): void {
     if (this.isPaused || !this.recorder || this.recorder.state !== 'recording') return;
     this.accumulatedMs += performance.now() - this.startTimestamp;
+    this.pauseStartedAt = performance.now();
     this.isPaused = true;
     this.recorder.pause();
+    if (this.sessionId) {
+      persistAudioSessionMeta(this.sessionId, {
+        durationMs: Math.round(this.accumulatedMs),
+        mimeType: this.mimeType,
+        startedAt: this.startedAtWall,
+      });
+    }
   }
 
   resume(): void {
     if (!this.isPaused || !this.recorder || this.recorder.state !== 'paused') return;
+    if (this.pauseStartedAt > 0) {
+      this.pausedAccumulatedMs += performance.now() - this.pauseStartedAt;
+      this.pauseStartedAt = 0;
+    }
     this.startTimestamp = performance.now();
     this.isPaused = false;
     this.recorder.resume();
   }
 
   async stop(): Promise<{ blob: Blob; mimeType: string; durationMs: number }> {
-    const durationMs = Math.max(250, Math.round(this.getElapsedMs()));
+    const trackedDurationMs = Math.max(250, Math.round(this.getElapsedMs()));
     const rec = this.recorder;
     if (rec && rec.state !== 'inactive') {
       await new Promise<void>((resolve) => {
@@ -1009,6 +1713,7 @@ export class StudioAudioRecorderSession {
         };
         const t = setTimeout(done, 3000);
         rec.addEventListener('stop', done, { once: true });
+        rec.addEventListener('error', done, { once: true });
         try {
           rec.stop();
         } catch {
@@ -1016,15 +1721,52 @@ export class StudioAudioRecorderSession {
         }
       });
     }
-    this.release();
-    const blob = new Blob(this.chunks, { type: this.mimeType });
-    if (blob.size === 0) {
-      throw new Error('No microphone audio data was recorded.');
+    this.releaseStreams();
+    await Promise.allSettled(Array.from(this.pendingChunkWrites));
+    this.pendingChunkWrites.clear();
+
+    const sid = this.sessionId;
+    try {
+      if (!sid) {
+        throw new Error('No audio recording session was started.');
+      }
+      const assembled = await assemblePlayableAudioChunks(sid, this.mimeType, trackedDurationMs);
+      if (!assembled) {
+        if (this.chunkWriteError) throw this.chunkWriteError;
+        throw new Error('No playable microphone audio data was recorded.');
+      }
+      const durationMs =
+        Math.abs(assembled.durationMs - trackedDurationMs) > 1500
+          ? trackedDurationMs
+          : assembled.durationMs;
+      await clearSessionChunks(sid, { force: true });
+      clearSessionModeTag(sid);
+      clearAudioSessionMetaTag(sid);
+      void requestPersistentStorageOnce();
+      return { blob: assembled.blob, mimeType: assembled.mimeType, durationMs };
+    } finally {
+      this.sessionLock?.release();
+      this.sessionLock = null;
     }
-    return { blob, mimeType: this.mimeType, durationMs };
+  }
+
+  async preserveForRecovery(): Promise<void> {
+    try {
+      if (this.recorder && this.recorder.state !== 'inactive') {
+        this.recorder.stop();
+      }
+    } catch {
+      // Ignore already stopped recorder
+    }
+    this.releaseStreams();
+    await Promise.allSettled(Array.from(this.pendingChunkWrites));
+    this.pendingChunkWrites.clear();
+    this.sessionLock?.release();
+    this.sessionLock = null;
   }
 
   discard(): void {
+    this.isAborted = true;
     try {
       if (this.recorder && this.recorder.state !== 'inactive') {
         this.recorder.stop();
@@ -1032,11 +1774,29 @@ export class StudioAudioRecorderSession {
     } catch {
       // Ignore
     }
-    this.release();
-    this.chunks = [];
+    this.releaseStreams();
+    const sid = this.sessionId;
+    this.sessionId = '';
+    const pending = Array.from(this.pendingChunkWrites);
+    this.pendingChunkWrites.clear();
+    this.sessionLock?.release();
+    this.sessionLock = null;
+    if (sid) {
+      clearSessionModeTag(sid);
+      clearAudioSessionMetaTag(sid);
+      void Promise.allSettled(pending).then(() =>
+        clearSessionChunks(sid, { force: true }).catch(() => {})
+      );
+    }
   }
 
-  private release(): void {
+  private releaseStreams(): void {
+    try {
+      this.trackCleanup?.();
+    } catch {
+      // Ignore
+    }
+    this.trackCleanup = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     this.recorder = null;

@@ -1,4 +1,6 @@
-import type { AnnotationSegment, AnnotationType } from '../../types/project';
+import type { AnnotationSegment, AnnotationType, Clip } from '../../types/project';
+import { TESSERACT_ENG_LANG_PATH } from '../ai/modelRegistry';
+import { mapTimelineToSource } from '../compositor/timelineMath';
 
 declare const __OCR_RUNTIME_PATH__: string;
 
@@ -10,22 +12,27 @@ export type PrivacyRedactionType = Extract<
 export interface SensitiveOcrProposal {
   id: string;
   matchedText: string;
-  reason: 'Email' | 'API Key / Token' | 'Credential Label' | 'Card Number';
+  reason: 'Email' | 'API Key / Token' | 'URL Secret' | 'Credential Label' | 'Card Number' | 'JWT Token';
   segment: Omit<AnnotationSegment, 'id'>;
 }
-
-const PINNED_TESSDATA_LANG_PATH =
-  'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int';
 
 const SENSITIVE_RULES: {
   reason: SensitiveOcrProposal['reason'];
   pattern: RegExp;
 }[] = [
   { reason: 'Email', pattern: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/ },
+  { reason: 'JWT Token', pattern: /\beyJ[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{6,}(?:\.[a-zA-Z0-9_-]{4,})?/ },
   { reason: 'API Key / Token', pattern: /\b(?:sk|pk|rk|ghp|gho|xoxb|AIza)[-_a-zA-Z0-9]{8,}\b/i },
+  { reason: 'URL Secret', pattern: /[?&](?:token|secret|api[_-]?key|access_token|auth|password)=[^\s&]{4,}/i },
   { reason: 'Credential Label', pattern: /\b(?:bearer|token|secret|password|apikey)\b/i },
   { reason: 'Card Number', pattern: /\b\d{4}[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}\b/ },
 ];
+
+export function redactPreviewMatch(raw: string): string {
+  const txt = raw.trim();
+  if (txt.length <= 6) return txt;
+  return `${txt.slice(0, 4)}***${txt.slice(-2)}`;
+}
 
 export function matchSensitiveTextReason(text: string): SensitiveOcrProposal['reason'] | null {
   const txt = text.trim();
@@ -72,7 +79,7 @@ export async function proposeSensitiveTextMasks(
     const worker = await Tesseract.createWorker('eng', 1, {
       workerPath,
       corePath,
-      langPath: PINNED_TESSDATA_LANG_PATH,
+      langPath: TESSERACT_ENG_LANG_PATH,
       workerBlobURL: false,
     });
 
@@ -121,7 +128,7 @@ export async function proposeSensitiveTextMasks(
 
         proposals.push({
           id: `ocr_prop_${Math.round(timelineMs)}_${index}`,
-          matchedText: txt.length > 28 ? `${txt.slice(0, 25)}...` : txt,
+          matchedText: reason === 'Credential Label' ? txt.slice(0, 20) : redactPreviewMatch(txt),
           reason,
           segment: {
             type: overlayType,
@@ -158,6 +165,69 @@ export async function proposeSensitiveTextMasks(
       `OCR model unavailable or failed to initialize${detail}. Add Solid Mask, Privacy Blur, or Mosaic boxes manually.`
     );
   }
+}
+
+export async function scanRangeForSensitiveText(options: {
+  video: HTMLVideoElement;
+  clips: Clip[];
+  startMs: number;
+  endMs: number;
+  overlayType?: PrivacyRedactionType;
+  sampleIntervalMs?: number;
+  signal?: AbortSignal;
+  onProgress?: (pct: number) => void;
+}): Promise<SensitiveOcrProposal[]> {
+  const stepMs = Math.max(1200, options.sampleIntervalMs ?? 2500);
+  const start = Math.max(0, Math.round(options.startMs));
+  const end = Math.max(start, Math.round(options.endMs));
+  const times: number[] = [];
+  for (let t = start; t <= end && times.length < 12; t += stepMs) {
+    times.push(t);
+  }
+  if (times.length === 0) times.push(start);
+
+  const collected: SensitiveOcrProposal[] = [];
+  for (let i = 0; i < times.length; i++) {
+    if (options.signal?.aborted) break;
+    const tMs = times[i];
+    const mapping = mapTimelineToSource(options.clips, tMs);
+    if (!mapping) continue;
+    const targetSec = mapping.sourceTimeMs / 1000;
+    if (Math.abs(options.video.currentTime - targetSec) > 0.03) {
+      options.video.currentTime = targetSec;
+      await new Promise<void>((resolve) => {
+        const onSeeked = () => {
+          options.video.removeEventListener('seeked', onSeeked);
+          resolve();
+        };
+        options.video.addEventListener('seeked', onSeeked);
+        setTimeout(resolve, 400);
+      });
+    }
+    if (options.signal?.aborted) break;
+    const hits = await proposeSensitiveTextMasks(
+      options.video,
+      tMs,
+      options.overlayType ?? 'privacy-solid'
+    );
+    for (const hit of hits) {
+      // Merge overlapping identical-reason hits close in time and space
+      const dup = collected.find(
+        (ex) =>
+          ex.reason === hit.reason &&
+          Math.abs(ex.segment.x - hit.segment.x) < 0.06 &&
+          Math.abs(ex.segment.y - hit.segment.y) < 0.04 &&
+          hit.segment.startTimeMs <= ex.segment.endTimeMs + 1000
+      );
+      if (dup) {
+        dup.segment.endTimeMs = Math.max(dup.segment.endTimeMs, hit.segment.startTimeMs + 2500);
+      } else {
+        collected.push({ ...hit, segment: { ...hit.segment, endTimeMs: Math.round(tMs + 2800) } });
+      }
+    }
+    options.onProgress?.(Math.round(((i + 1) / times.length) * 100));
+  }
+  return collected;
 }
 
 export async function scanFrameForSensitiveText(

@@ -13,15 +13,12 @@ import {
   parseStoreZipEntries,
 } from './archiveValidation';
 
-export const UNREDACTED_ARCHIVE_WARNING =
-  'This editable project archive contains original, unredacted source media. Share a rendered video instead if you need to hide sensitive information.';
+import {
+  projectHasPrivacyOverlays,
+  UNREDACTED_ARCHIVE_WARNING,
+} from './privacyArchiveHelpers';
 
-export function projectHasPrivacyOverlays(project: Project | null | undefined): boolean {
-  if (!project) return false;
-  return (project.annotations ?? []).some(
-    (a) => a.type === 'privacy-solid' || a.type === 'privacy-blur' || a.type === 'privacy-mosaic'
-  );
-}
+export { projectHasPrivacyOverlays, UNREDACTED_ARCHIVE_WARNING };
 
 interface ArchiveEntry {
   name: string;
@@ -265,9 +262,7 @@ export async function importFramelyArchive(
     const newId = `media_imp_${now}_${idx++}_${Math.random().toString(36).slice(2, 7)}`;
     blobIdMap.set(oldId, newId);
     const mimeType = mimeMap[oldId] || 'application/octet-stream';
-    const copy = new Uint8Array(data.length);
-    copy.set(data);
-    const blob = new Blob([copy.buffer], { type: mimeType });
+    const blob = new Blob([data], { type: mimeType });
     stagedRecords.push({ id: newId, blob, mimeType, createdAt: now });
   }
 
@@ -280,6 +275,10 @@ export async function importFramelyArchive(
     throw new Error('Corrupted .framely archive: missing primary media track.');
   }
 
+  for (const id of collectProjectBlobIds(srcProj)) {
+    if (!remap(id)) throw new Error('Corrupted .framely archive: missing referenced media.');
+  }
+
   const remapped: Project = {
     ...srcProj,
     title: srcProj.title.trim().slice(0, 160) || 'Restored Project',
@@ -288,6 +287,7 @@ export async function importFramelyArchive(
     media: {
       ...srcProj.media,
       screenBlobId: remappedPrimaryScreen,
+      originalScreenBlobId: remap(srcProj.media.originalScreenBlobId),
       webcamBlobId: remap(srcProj.media.webcamBlobId),
     },
     canvasStyle: {

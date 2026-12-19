@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Trash2 } from 'lucide-react';
-import { cleanupOrphanedStorage, getFreeStorageStatus } from '../../db/database';
-import { useProjectStore } from '../../store/useProjectStore';
+import { cleanupSafeTemporaryStorage, getFreeStorageStatus } from '../../db/database';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 export function LowStorageBanner({ active = true }: { active?: boolean }) {
   const [freeMb, setFreeMb] = useState<number | null>(null);
@@ -25,12 +25,13 @@ export function LowStorageBanner({ active = true }: { active?: boolean }) {
   const handleClean = async () => {
     setIsCleaning(true);
     try {
-      const removed = await cleanupOrphanedStorage();
+      const res = await cleanupSafeTemporaryStorage();
       await checkStorage();
+      const totalItems = res.orphanedMediaRemoved + res.opfsRemoved;
       addToast(
-        removed > 0
-          ? `Cleaned ${removed} orphaned cached media item(s).`
-          : 'No orphaned blobs found. Delete old projects on the home screen to free space.',
+        totalItems > 0
+          ? `Cleaned ${res.orphanedMediaRemoved} orphaned blob(s) and ${res.opfsRemoved} temporary OPFS file(s).`
+          : 'No temporary files to clean. Export .framely backups or delete unused projects to free space.',
         'info'
       );
     } finally {
@@ -56,7 +57,7 @@ export function LowStorageBanner({ active = true }: { active?: boolean }) {
         className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-[11px] font-medium text-amber-100 inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60"
       >
         <Trash2 className="w-3 h-3" />
-        {isCleaning ? 'Cleaning...' : 'Clean Cached Projects'}
+        {isCleaning ? 'Cleaning...' : 'Clean Temporary Cache'}
       </button>
     </div>
   );

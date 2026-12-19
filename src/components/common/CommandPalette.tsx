@@ -118,6 +118,17 @@ export function CommandPalette() {
         },
       },
       {
+        id: 'act-manage-local-ai',
+        category: 'Action',
+        label: 'On-Device Intelligence & AI Models',
+        description: 'Download, manage, or remove offline caption, background, and privacy models',
+        keywords: 'ai models whisper mediapipe tesseract webgpu cache offline',
+        icon: Wand2,
+        run: () => {
+          useProjectStore.getState().setAiModelsModalOpen(true);
+        },
+      },
+      {
         id: 'act-split-clip',
         category: 'Action',
         label: 'Split Clip at Playhead',
@@ -250,10 +261,59 @@ export function CommandPalette() {
         category: 'Action',
         label: 'Export Video / GIF / Frames',
         description: 'Open WebCodecs H.264 MP4, OPFS Disk Stream, GIF & Thumbnail exporter',
+        shortcut: 'Ctrl+E',
         keywords: 'render download mp4 gif png 4k stream opfs',
         icon: Download,
         run: () => {
           useProjectStore.getState().setExportModalOpen(true);
+        },
+      },
+      {
+        id: 'act-duplicate-clip',
+        category: 'Action',
+        label: 'Duplicate Selected Clip(s)',
+        description: 'Insert copies of selected clip(s) immediately after selection',
+        shortcut: 'Ctrl+D',
+        keywords: 'clone copy duplicate clip timeline',
+        icon: Scissors,
+        run: () => {
+          useProjectStore.getState().duplicateSelectedClips();
+        },
+      },
+      {
+        id: 'act-copy-style',
+        category: 'Action',
+        label: 'Copy Stage Style & Audio Properties',
+        description: 'Copy transform, frame styling, crop, clip speed & audio settings',
+        shortcut: 'Ctrl+C',
+        keywords: 'copy style transform crop audio paste',
+        icon: Palette,
+        run: () => {
+          useProjectStore.getState().copyProperties('all-style');
+        },
+      },
+      {
+        id: 'act-paste-style',
+        category: 'Action',
+        label: 'Paste Compatible Style Properties',
+        description: 'Apply previously copied transform, style, crop, or audio properties',
+        shortcut: 'Ctrl+V',
+        keywords: 'paste apply style transform crop audio',
+        icon: SlidersHorizontal,
+        run: () => {
+          useProjectStore.getState().pasteProperties();
+        },
+      },
+      {
+        id: 'act-fit-timeline',
+        category: 'Action',
+        label: 'Fit Timeline to Window',
+        description: 'Zoom out horizontally to fit the full project duration',
+        shortcut: '\\',
+        keywords: 'fit timeline zoom overview',
+        icon: Monitor,
+        run: () => {
+          window.dispatchEvent(new CustomEvent('framely:fit-timeline'));
         },
       },
       {

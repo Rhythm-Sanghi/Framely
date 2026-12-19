@@ -4,7 +4,6 @@ import {
   listBrandPresets,
   saveBrandPreset,
 } from '../db/database';
-import type { SharedPresetPayload } from '../engine/presets/presetUrlCodec';
 import type { BrandPreset, CanvasStyle, Project, WebcamConfig } from '../types/project';
 
 function pickBrandStyleCanvas(cs: Partial<CanvasStyle> | undefined): Partial<CanvasStyle> {
@@ -58,8 +57,6 @@ function pickBrandWebcam(wc: Partial<WebcamConfig> | undefined): Partial<WebcamC
 interface PresetsStoreState {
   presets: BrandPreset[];
   loaded: boolean;
-  stagedSharedPreset: SharedPresetPayload | null;
-  setStagedSharedPreset: (preset: SharedPresetPayload | null) => void;
   loadPresets: () => Promise<void>;
   saveFromProject: (name: string, project: Project) => Promise<BrandPreset>;
   renamePreset: (id: string, nextName: string) => Promise<void>;
@@ -71,8 +68,6 @@ interface PresetsStoreState {
 export const usePresetsStore = create<PresetsStoreState>((set, get) => ({
   presets: [],
   loaded: false,
-  stagedSharedPreset: null,
-  setStagedSharedPreset: (stagedSharedPreset) => set({ stagedSharedPreset }),
 
   loadPresets: async () => {
     const presets = await listBrandPresets();

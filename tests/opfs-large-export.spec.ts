@@ -19,27 +19,24 @@ test.describe('Phase 7 Task 13: Real Browser OPFS Streaming & Integrity Verifica
     await page.locator('input[type="file"][accept*=".framely"]').setInputFiles(fixture);
     await expect(page.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 20_000 });
 
-    // Clean any preexisting framely_stream files first
-    await page.evaluate(async () => {
+    const listFiles = () => page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();
+      const names: string[] = [];
       for await (const [name] of (root as unknown as { entries: () => AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-        if (name.startsWith('framely_stream_')) await root.removeEntry(name).catch(() => {});
+        if (name.startsWith('framely_stream_')) names.push(name);
       }
+      return names;
     });
-
-    // Run OPFS-backed streaming export explicitly via runVideoExport? Or ExportModal checkbox (`streamToDisk`)!
-    // Check Stream to Disk toggle in ExportModal (falls through to OPFS in headless Chromium where navigator.webdriver blocks showSaveFilePicker)
+    expect(await listFiles()).toEqual([]);
     await page.getByRole('button', { name: 'Export Video' }).click();
-
-    // Open Advanced Options if collapsed and check "Stream directly to disk / OPFS"
-    const streamCheckbox = page.getByLabel(/Stream to disk|OPFS/i).first();
-    if (await streamCheckbox.isVisible().catch(() => false)) {
-      await streamCheckbox.check();
-    } else {
-      await page.getByRole('button', { name: /Advanced/i }).click().catch(() => {});
-      const streamCb2 = page.getByLabel(/Stream/i).first();
-      if (await streamCb2.isVisible().catch(() => false)) await streamCb2.check();
-    }
+    const stream = page.getByLabel(/Stream Directly to Disk/i);
+    await stream.check();
+    await page.getByRole('button', { name: 'Export MP4 Video' }).click();
+    // An open writable can expose an additional browser-owned .crswap file.
+    await expect.poll(listFiles).toContainEqual(expect.stringMatching(/\.mp4$/));
+    await page.getByRole('button', { name: 'Cancel Export' }).click({ timeout: 10_000 });
+    await expect.poll(listFiles).toEqual([]);
+    await stream.check();
 
     const [dl1] = await Promise.all([
       page.waitForEvent('download'),
@@ -52,7 +49,15 @@ test.describe('Phase 7 Task 13: Real Browser OPFS Streaming & Integrity Verifica
     const size1 = (await fs.stat(path1!)).size;
     expect(size1).toBeGreaterThan(10_000);
 
-    // Trigger Download Again and verify identical SHA-256 digest!
+    const files = await listFiles();
+    expect(files).toHaveLength(1);
+    const other = await page.context().newPage();
+    await other.goto('/');
+    const canAcquire = await other.evaluate((name) =>
+      navigator.locks.request(`framely_opfs_${name}`, { ifAvailable: true }, (lock) => Boolean(lock)), files[0]);
+    expect(canAcquire).toBe(false);
+    await other.close();
+
     const [dl2] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'Download Again' }).click(),
@@ -64,16 +69,6 @@ test.describe('Phase 7 Task 13: Real Browser OPFS Streaming & Integrity Verifica
 
     // Close modal and verify no leaked framely_stream_* temp files remain in OPFS
     await page.getByRole('button', { name: 'Close export modal' }).click();
-    await page.waitForTimeout(300);
-
-    const remainingAfterClose = await page.evaluate(async () => {
-      const root = await navigator.storage.getDirectory();
-      const names: string[] = [];
-      for await (const [name] of (root as unknown as { entries: () => AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-        if (name.startsWith('framely_stream_')) names.push(name);
-      }
-      return names;
-    });
-    expect(remainingAfterClose).toEqual([]);
+    await expect.poll(listFiles).toEqual([]);
   });
 });

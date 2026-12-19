@@ -8,14 +8,40 @@ export interface CameraTransform {
   activeSegment: ZoomSegment | null;
 }
 
+type SpringOnlyPreset = 'snappy' | 'smooth' | 'bouncy' | 'custom';
+type EasingOnlyPreset = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+
 const SPRING_PARAMS: Record<
-  Exclude<SpringPreset, 'custom'>,
+  Exclude<SpringOnlyPreset, 'custom'>,
   { stiffness: number; damping: number; mass: number }
 > = {
   snappy: { stiffness: 260, damping: 32, mass: 1 },
   smooth: { stiffness: 135, damping: 23, mass: 1 },
   bouncy: { stiffness: 210, damping: 18, mass: 1 },
 };
+
+export function isEasingPreset(preset: SpringPreset): preset is EasingOnlyPreset {
+  return (
+    preset === 'linear' ||
+    preset === 'ease-in' ||
+    preset === 'ease-out' ||
+    preset === 'ease-in-out'
+  );
+}
+
+export function applyEasingCurve(t: number, curve: EasingOnlyPreset): number {
+  const x = Math.max(0, Math.min(1, t));
+  switch (curve) {
+    case 'linear':
+      return x;
+    case 'ease-in':
+      return x * x * x;
+    case 'ease-out':
+      return 1 - Math.pow(1 - x, 3);
+    case 'ease-in-out':
+      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  }
+}
 
 function getSpringConstants(
   preset: SpringPreset,
@@ -28,6 +54,7 @@ function getSpringConstants(
       mass: Math.max(0.3, custom.mass),
     };
   }
+  if (isEasingPreset(preset)) return SPRING_PARAMS.smooth;
   return preset === 'custom' ? SPRING_PARAMS.snappy : SPRING_PARAMS[preset];
 }
 
@@ -65,6 +92,60 @@ export function solveCameraTransform(
 ): CameraTransform {
   if (segments.length === 0) {
     return { scale: 1, targetX: 0.5, targetY: 0.5, velocity: 0, activeSegment: null };
+  }
+
+  // Deterministic easing curve interpolation for segments using linear/ease-in/ease-out/ease-in-out
+  const sorted = [...segments].sort((a, b) => a.startTimeMs - b.startTimeMs);
+  const currentTarget = findTargetAtTime(sorted, timeMs);
+  const seg = currentTarget.segment;
+  const easingPreset = seg?.preset;
+  if (seg && easingPreset && isEasingPreset(easingPreset)) {
+    const rawDur = seg.transitionDurationMs ?? 450;
+    const dur = Math.max(80, Math.min(rawDur, (seg.endTimeMs - seg.startTimeMs) * 0.5));
+    const idx = sorted.indexOf(seg);
+    const prevAdj = idx > 0 && sorted[idx - 1].endTimeMs >= seg.startTimeMs - 40 ? sorted[idx - 1] : null;
+    const fromScale = prevAdj ? prevAdj.scale : 1;
+    const fromX = prevAdj ? prevAdj.targetX : 0.5;
+    const fromY = prevAdj ? prevAdj.targetY : 0.5;
+
+    let scale = seg.scale;
+    let x = seg.targetX;
+    let y = seg.targetY;
+    let vel = 0;
+
+    if (timeMs < seg.startTimeMs + dur) {
+      const p = (timeMs - seg.startTimeMs) / dur;
+      const k = applyEasingCurve(p, easingPreset);
+      scale = fromScale + (seg.scale - fromScale) * k;
+      x = fromX + (seg.targetX - fromX) * k;
+      y = fromY + (seg.targetY - fromY) * k;
+      vel = (Math.abs(seg.scale - fromScale) + Math.hypot(seg.targetX - fromX, seg.targetY - fromY)) / (dur / 1000);
+    } else if (timeMs > seg.endTimeMs - dur && !(idx + 1 < sorted.length && sorted[idx + 1].startTimeMs <= seg.endTimeMs + 40)) {
+      const p = (timeMs - (seg.endTimeMs - dur)) / dur;
+      const k = applyEasingCurve(p, easingPreset);
+      scale = seg.scale + (1 - seg.scale) * k;
+      x = seg.targetX + (0.5 - seg.targetX) * k;
+      y = seg.targetY + (0.5 - seg.targetY) * k;
+      vel = (Math.abs(1 - seg.scale) + Math.hypot(0.5 - seg.targetX, 0.5 - seg.targetY)) / (dur / 1000);
+    }
+
+    const clampedScale = Math.max(1, scale);
+    const halfView = 0.5 / clampedScale;
+    return {
+      scale: clampedScale,
+      targetX: Math.max(halfView, Math.min(1 - halfView, x)),
+      targetY: Math.max(halfView, Math.min(1 - halfView, y)),
+      velocity: vel * 0.45,
+      activeSegment: seg,
+    };
+  }
+
+  // Handle smooth easing tail cleanly right after an easing segment ends if within exit window
+  if (!currentTarget.segment) {
+    const justEnded = [...sorted].reverse().find((s) => s.endTimeMs < timeMs);
+    if (justEnded && isEasingPreset(justEnded.preset)) {
+      return { scale: 1, targetX: 0.5, targetY: 0.5, velocity: 0, activeSegment: null };
+    }
   }
 
   const windowMs = 1400;

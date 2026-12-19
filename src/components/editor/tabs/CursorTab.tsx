@@ -1,16 +1,22 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
+  Check,
   MousePointer2,
   Puzzle,
   RotateCcw,
   Sparkles,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react';
+import { loadMediaBlob } from '../../../db/database';
+import { suggestZoomsFromMotion } from '../../../engine/analysis/motionDetector';
 import {
-  generateAutoZoomsFromClicks,
-  generateDemoTelemetrySimulator,
-} from '../../../engine/compositor/cursorRenderer';
+  suggestSmartZooms,
+  type AutoZoomPresetMode,
+  type ZoomSuggestion,
+} from '../../../engine/ai/smartEditing';
+import { generateDemoTelemetrySimulator } from '../../../engine/compositor/cursorRenderer';
 import { getEditedDurationMs, useProjectStore } from '../../../store/useProjectStore';
 import {
   DEFAULT_CURSOR_CALIBRATION,
@@ -27,11 +33,16 @@ export function CursorTab() {
   const updateCursorConfig = useProjectStore((s) => s.updateCursorConfig);
   const updateKeystrokeHudConfig = useProjectStore((s) => s.updateKeystrokeHudConfig);
   const setTelemetry = useProjectStore((s) => s.setTelemetry);
-  const setZoomSegments = useProjectStore((s) => s.setZoomSegments);
+  const applyZoomSuggestions = useProjectStore((s) => s.applyZoomSuggestions);
+  const setCurrentTimeMs = useProjectStore((s) => s.setCurrentTimeMs);
   const setExtensionModalOpen = useProjectStore((s) => s.setExtensionModalOpen);
   const addToast = useProjectStore((s) => s.addToast);
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const [zoomMode, setZoomMode] = useState<AutoZoomPresetMode>('balanced');
+  const [zoomSuggestions, setZoomSuggestions] = useState<ZoomSuggestion[]>([]);
+  const [selectedSuggestionIds, setSelectedSuggestionIds] = useState<string[]>([]);
+  const [isSuggestingZooms, setIsSuggestingZooms] = useState(false);
 
   if (!project) return null;
 
@@ -51,21 +62,52 @@ export function CursorTab() {
     );
   };
 
-  const handleAutoZoomFromClicks = () => {
-    if (!telemetry) {
-      addToast('No telemetry found. Simulate demo cursor or import .telemetry.json first.', 'info');
+  const handleAutoZoomFromClicks = async () => {
+    setIsSuggestingZooms(true);
+    try {
+      let motionFallback = undefined;
+      if (!telemetry || !telemetry.cursorEvents.some((e) => e.type === 'click' || e.type === 'mousedown')) {
+        const rec = await loadMediaBlob(project.media.screenBlobId);
+        if (rec) {
+          motionFallback = await suggestZoomsFromMotion(rec.blob, project.clips);
+        }
+      }
+      const suggestions = suggestSmartZooms({
+        telemetry,
+        clips: project.clips,
+        existingZooms: project.zoomSegments,
+        motionFallback,
+        mode: zoomMode,
+      });
+      if (suggestions.length === 0) {
+        addToast(
+          'No non-overlapping click, dwell, or hotspot zoom candidates found. Simulate cursor telemetry or adjust existing zooms.',
+          'info'
+        );
+        setZoomSuggestions([]);
+        setSelectedSuggestionIds([]);
+        return;
+      }
+      setZoomSuggestions(suggestions);
+      setSelectedSuggestionIds(suggestions.map((s) => s.id));
+      addToast(`Prepared ${suggestions.length} smart zoom suggestion(s) for review.`, 'info');
+    } catch {
+      addToast('Could not inspect video motion for zoom suggestions.', 'error');
+    } finally {
+      setIsSuggestingZooms(false);
+    }
+  };
+
+  const handleApplySelectedZooms = () => {
+    const picked = zoomSuggestions.filter((s) => selectedSuggestionIds.includes(s.id));
+    if (picked.length === 0) {
+      addToast('Select at least one zoom suggestion to apply.', 'info');
       return;
     }
-    const generated = generateAutoZoomsFromClicks(telemetry, project.clips);
-    if (generated.length === 0) {
-      addToast('No click events found in telemetry.', 'info');
-      return;
-    }
-    setZoomSegments([...project.zoomSegments, ...generated]);
-    addToast(
-      `Created ${generated.length} zoom segment${generated.length === 1 ? '' : 's'} from clicks.`,
-      'success'
-    );
+    applyZoomSuggestions(picked.map((p) => p.segment));
+    setZoomSuggestions([]);
+    setSelectedSuggestionIds([]);
+    addToast(`Applied ${picked.length} smart zoom(s) (Ctrl+Z to undo).`, 'success');
   };
 
   const handleImportJson = async (file: File) => {
@@ -137,12 +179,41 @@ export function CursorTab() {
           </span>
         }
       >
+        <div className="space-y-1.5 pb-1">
+          <span className="block text-[11px] text-[var(--text-secondary)]">Smart Zoom Pacing</span>
+          <div className="grid grid-cols-3 gap-1" role="group" aria-label="Auto-zoom intensity mode">
+            {(
+              [
+                ['restrained', 'Restrained'],
+                ['balanced', 'Balanced'],
+                ['detailed', 'Detailed'],
+              ] as [AutoZoomPresetMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={zoomMode === mode}
+                data-testid={`autozoom-mode-${mode}`}
+                onClick={() => setZoomMode(mode)}
+                className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium cursor-pointer transition-colors ${
+                  zoomMode === mode
+                    ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-1.5">
           <Button
             variant="primary"
             size="sm"
-            onClick={handleAutoZoomFromClicks}
-            iconLeft={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            loading={isSuggestingZooms}
+            data-testid="suggest-smart-zooms-btn"
+            onClick={() => void handleAutoZoomFromClicks()}
+            iconLeft={!isSuggestingZooms ? <Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} /> : undefined}
           >
             Auto-Zoom
           </Button>
@@ -187,6 +258,71 @@ export function CursorTab() {
             }}
           />
         </div>
+        {zoomSuggestions.length > 0 && (
+          <div
+            data-testid="zoom-suggestions-review"
+            className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/40 space-y-2 text-[11px]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-[var(--text-primary)]">
+                Suggested Zooms ({zoomSuggestions.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setZoomSuggestions([]);
+                  setSelectedSuggestionIds([]);
+                }}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-0.5"
+              >
+                <X className="w-3 h-3" /> Dismiss
+              </button>
+            </div>
+            <div className="max-h-32 overflow-y-auto space-y-1">
+              {zoomSuggestions.map((sug) => {
+                const checked = selectedSuggestionIds.includes(sug.id);
+                return (
+                  <div
+                    key={sug.id}
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[var(--bg-elevated)]"
+                  >
+                    <label className="flex items-center gap-1.5 min-w-0 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setSelectedSuggestionIds((prev) =>
+                            e.target.checked
+                              ? [...prev, sug.id]
+                              : prev.filter((id) => id !== sug.id)
+                          )
+                        }
+                      />
+                      <span className="truncate text-[var(--text-primary)]">{sug.reason}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentTimeMs(sug.segment.startTimeMs + 250)}
+                      className="text-[10px] font-mono text-[var(--text-accent)] hover:underline shrink-0 cursor-pointer"
+                    >
+                      {sug.segment.scale}×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              className="w-full"
+              data-testid="apply-zoom-suggestions-btn"
+              iconLeft={<Check className="w-3 h-3" />}
+              onClick={handleApplySelectedZooms}
+            >
+              Apply {selectedSuggestionIds.length} Zoom(s)
+            </Button>
+          </div>
+        )}
       </InspectorSection>
 
       {/* Synthetic Cursor Styling & Physics */}

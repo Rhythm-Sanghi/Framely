@@ -5,21 +5,61 @@ import {
   type BrandPreset,
   type Project,
 } from '../types/project';
-import { isRecordingSessionActive, notifyDataSync } from './recordingSessionLocks';
+import {
+  hasAnyActiveCrossTabOperation,
+  isRecordingSessionActive,
+  notifyDataSync,
+} from './recordingSessionLocks';
+import { isQuotaExceededError, StorageQuotaError } from '../engine/storage/storagePersistence';
 
 export interface MediaBlobRecord {
   id: string;
   blob: Blob;
+  dataBuffer?: ArrayBuffer;
   mimeType: string;
   createdAt: number;
+}
+
+function isBlobSerializationError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = String((err as { message?: string }).message ?? err);
+  if (/preparing Blob|Blob\/File data|DataCloneError/i.test(msg)) return true;
+  const failures = (err as { failures?: unknown[] }).failures;
+  return Array.isArray(failures) && failures.some((f) => isBlobSerializationError(f));
+}
+
+async function serializeMediaForFallback(records: MediaBlobRecord[]): Promise<MediaBlobRecord[]> {
+  return Promise.all(
+    records.map(async (r) => ({
+      id: r.id,
+      blob: undefined as unknown as Blob,
+      dataBuffer: r.dataBuffer ?? (await r.blob.arrayBuffer()),
+      mimeType: r.mimeType,
+      createdAt: r.createdAt,
+    }))
+  );
+}
+
+function normalizeLoadedMediaRecord(rec: MediaBlobRecord | undefined): MediaBlobRecord | undefined {
+  if (!rec) return undefined;
+  if (rec.blob instanceof Blob) return rec;
+  if (rec.dataBuffer) {
+    return {
+      ...rec,
+      blob: new Blob([rec.dataBuffer], { type: rec.mimeType || 'application/octet-stream' }),
+    };
+  }
+  return rec;
 }
 
 export interface RecordingChunkRecord {
   id?: number;
   sessionId: string;
-  track: 'screen' | 'webcam';
+  track: 'screen' | 'webcam' | 'audio';
   index: number;
   blob: Blob;
+  dataBuffer?: ArrayBuffer;
+  mimeType?: string;
   timestamp: number;
 }
 
@@ -82,15 +122,24 @@ export async function keepDemoMediaAndProject(project: Project): Promise<number>
   if (!records) throw new Error('The demo is no longer open.');
 
   let savedTs = project.updatedAt;
-  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    savedTs = await putProject(project);
-    // Include any media the user added while the first writes were in flight.
-    let savedCount = 0;
-    while (savedCount !== records.size) {
-      savedCount = records.size;
-      await db.mediaBlobs.bulkPut([...records.values()]);
-    }
-  });
+  try {
+    await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+      savedTs = await putProject(project);
+      // Include any media the user added while the first writes were in flight.
+      let savedCount = 0;
+      while (savedCount !== records.size) {
+        savedCount = records.size;
+        await db.mediaBlobs.bulkPut([...records.values()]);
+      }
+    });
+  } catch (err) {
+    if (!isBlobSerializationError(err)) throw err;
+    const serialized = await serializeMediaForFallback([...records.values()]);
+    await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+      savedTs = await putProject(project);
+      await db.mediaBlobs.bulkPut(serialized);
+    });
+  }
   if (demoMedia === records) demoMedia = null;
   notifyDataSync('projects-changed');
   return savedTs;
@@ -130,21 +179,26 @@ export async function saveProjectChecked(
   options?: { expectedUpdatedAt?: number; forceOverwrite?: boolean }
 ): Promise<SaveProjectCheckedResult> {
   let result: SaveProjectCheckedResult = { ok: true, updatedAt: project.updatedAt };
-  await db.transaction('rw', db.projects, async () => {
-    const existing = await db.projects.get(project.id);
-    if (!options?.forceOverwrite && options?.expectedUpdatedAt !== undefined) {
-      if (!existing) {
-        result = { ok: false, reason: 'deleted-remotely' };
-        return;
+  try {
+    await db.transaction('rw', db.projects, async () => {
+      const existing = await db.projects.get(project.id);
+      if (!options?.forceOverwrite && options?.expectedUpdatedAt !== undefined) {
+        if (!existing) {
+          result = { ok: false, reason: 'deleted-remotely' };
+          return;
+        }
+        if (existing.updatedAt > options.expectedUpdatedAt) {
+          result = { ok: false, reason: 'conflict', remoteProject: existing };
+          return;
+        }
       }
-      if (existing.updatedAt > options.expectedUpdatedAt) {
-        result = { ok: false, reason: 'conflict', remoteProject: existing };
-        return;
-      }
-    }
-    const nextTs = await putProject(project, existing?.updatedAt);
-    result = { ok: true, updatedAt: nextTs };
-  });
+      const nextTs = await putProject(project, existing?.updatedAt);
+      result = { ok: true, updatedAt: nextTs };
+    });
+  } catch (err) {
+    if (isQuotaExceededError(err)) throw new StorageQuotaError();
+    throw err;
+  }
   if (result.ok) {
     notifyDataSync('projects-changed');
   }
@@ -164,12 +218,27 @@ export async function saveImportedArchiveTransaction(
   mediaRecords: MediaBlobRecord[]
 ): Promise<number> {
   let savedTs = project.updatedAt;
-  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    if (mediaRecords.length > 0) {
-      await db.mediaBlobs.bulkPut(mediaRecords);
+  const writeTx = async (recordsToWrite: MediaBlobRecord[]) => {
+    await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+      if (recordsToWrite.length > 0) {
+        await db.mediaBlobs.bulkPut(recordsToWrite);
+      }
+      savedTs = await putProject(project);
+    });
+  };
+  try {
+    await writeTx(mediaRecords);
+  } catch (err) {
+    if (isQuotaExceededError(err)) throw new StorageQuotaError();
+    if (!isBlobSerializationError(err)) throw err;
+    const serialized = await serializeMediaForFallback(mediaRecords);
+    try {
+      await writeTx(serialized);
+    } catch (retryErr) {
+      if (isQuotaExceededError(retryErr)) throw new StorageQuotaError();
+      throw retryErr;
     }
-    savedTs = await putProject(project);
-  });
+  }
   notifyDataSync('projects-changed');
   return savedTs;
 }
@@ -209,22 +278,15 @@ export async function duplicateProject(source: Project, customTitle?: string): P
     pinned: false,
   };
 
-  await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
-    // If duplicating from live Demo session, ensure all referenced demo media blobs exist in IndexedDB.
-    if (demoMedia) {
-      const records: MediaBlobRecord[] = [];
-      for (const blobId of collectProjectBlobIds(duplicate)) {
-        const rec = demoMedia.get(blobId);
-        if (rec) records.push(rec);
-      }
-      if (records.length > 0) {
-        await db.mediaBlobs.bulkPut(records);
-      }
+  // If duplicating from live Demo session, ensure all referenced demo media blobs exist in IndexedDB.
+  const demoRecords: MediaBlobRecord[] = [];
+  if (demoMedia) {
+    for (const blobId of collectProjectBlobIds(duplicate)) {
+      const rec = demoMedia.get(blobId);
+      if (rec) demoRecords.push(rec);
     }
-    await putProject(duplicate);
-  });
-
-  notifyDataSync('projects-changed');
+  }
+  await saveImportedArchiveTransaction(duplicate, demoRecords);
   return duplicate;
 }
 
@@ -278,7 +340,7 @@ export async function countSharedMediaReferences(project: Project): Promise<{
     } else {
       exclusiveBlobCount += 1;
       const rec = await db.mediaBlobs.get(id);
-      if (rec) exclusiveBytes += rec.blob.size;
+      if (rec) exclusiveBytes += rec.blob?.size ?? rec.dataBuffer?.byteLength ?? 0;
     }
   }
   return { exclusiveBlobCount, sharedBlobCount, exclusiveBytes };
@@ -310,8 +372,15 @@ export async function deleteProjectAndMedia(project: Project): Promise<void> {
 }
 
 export async function cleanupOrphanedStorage(): Promise<number> {
+  const activeOps = await hasAnyActiveCrossTabOperation();
+  if (activeOps.recording) {
+    // Do not sweep unreferenced media blobs while another tab is finalizing a recording
+    return 0;
+  }
+
   let removed = 0;
-  await db.transaction('rw', db.projects, db.mediaBlobs, db.brandPresets, async () => {
+  let candidateIds: string[] = [];
+  await db.transaction('r', db.projects, db.mediaBlobs, db.brandPresets, async () => {
     const [projects, presets] = await Promise.all([
       db.projects.toArray(),
       db.brandPresets.toArray(),
@@ -324,14 +393,115 @@ export async function cleanupOrphanedStorage(): Promise<number> {
     }
 
     const allBlobIds = await db.mediaBlobs.toCollection().primaryKeys();
-    for (const id of allBlobIds) {
-      if (!referenced.has(id)) {
+    candidateIds = allBlobIds.filter((id) => !referenced.has(id));
+  });
+
+  // Delete per-item atomically while re-checking references to prevent cross-tab TOCTOU races
+  for (const id of candidateIds) {
+    try {
+      const deleted = await db.transaction('rw', db.projects, db.mediaBlobs, db.brandPresets, async () => {
+        const [projects, presets] = await Promise.all([
+          db.projects.toArray(),
+          db.brandPresets.toArray(),
+        ]);
+        for (const presetId of collectBrandPresetBlobIds(presets)) {
+          if (presetId === id) return false;
+        }
+        for (const p of projects) {
+          if (collectProjectBlobIds(p).includes(id)) return false;
+        }
         await db.mediaBlobs.delete(id);
-        removed++;
+        return true;
+      });
+      if (deleted) removed += 1;
+    } catch {
+      // Continue cleaning remaining unreferenced entries
+    }
+  }
+  return removed;
+}
+
+// Chromium can also enumerate a browser-owned .crswap during a write.
+export const OPFS_EXPORT_NAME = /^framely_stream_(\d+)(?:_[a-z0-9]+)?\.(?:mp4|wav)$/i;
+
+export async function isOpfsTempLocked(tempName: string): Promise<boolean> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  // Fail conservatively when Web Locks is unsupported: if cross-tab ownership cannot be proven, retain the file
+  if (!locks || typeof locks.request !== 'function') return true;
+  try {
+    const acquired = await locks.request(
+      `framely_opfs_${tempName}`,
+      { mode: 'exclusive', ifAvailable: true },
+      (lock) => Boolean(lock)
+    );
+    return !acquired;
+  } catch {
+    return true;
+  }
+}
+
+export async function cleanupUnlockedOpfsTempFiles(): Promise<{
+  removedCount: number;
+  freedBytes: number;
+  skippedLockedCount: number;
+}> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) {
+    return { removedCount: 0, freedBytes: 0, skippedLockedCount: 0 };
+  }
+  let removedCount = 0;
+  let freedBytes = 0;
+  let skippedLockedCount = 0;
+  try {
+    const root = await navigator.storage.getDirectory();
+    const entriesFn = (
+      root as unknown as { entries?: () => AsyncIterable<[string, FileSystemHandle]> }
+    ).entries;
+    if (typeof entriesFn !== 'function') {
+      return { removedCount: 0, freedBytes: 0, skippedLockedCount: 0 };
+    }
+    const candidates: string[] = [];
+    for await (const [name, handle] of entriesFn.call(root)) {
+      if (handle.kind === 'file' && OPFS_EXPORT_NAME.test(name)) {
+        candidates.push(name);
       }
     }
-  });
-  return removed;
+    for (const name of candidates) {
+      if (await isOpfsTempLocked(name)) {
+        skippedLockedCount += 1;
+        continue;
+      }
+      try {
+        const handle = await root.getFileHandle(name);
+        const file = await handle.getFile().catch(() => null);
+        await root.removeEntry(name);
+        removedCount += 1;
+        if (file) freedBytes += file.size;
+      } catch {
+        // Ignore single-file removal error and continue
+      }
+    }
+  } catch {
+    // Ignore restricted OPFS environments
+  }
+  return { removedCount, freedBytes, skippedLockedCount };
+}
+
+export async function cleanupSafeTemporaryStorage(): Promise<{
+  orphanedMediaRemoved: number;
+  opfsRemoved: number;
+  opfsFreedBytes: number;
+  skippedLockedOpfs: number;
+}> {
+  const [orphanedMediaRemoved, opfsRes] = await Promise.all([
+    cleanupOrphanedStorage(),
+    cleanupUnlockedOpfsTempFiles(),
+  ]);
+  return {
+    orphanedMediaRemoved,
+    opfsRemoved: opfsRes.removedCount,
+    opfsFreedBytes: opfsRes.freedBytes,
+    skippedLockedOpfs: opfsRes.skippedLockedCount,
+  };
 }
 
 export async function getStorageEstimate(): Promise<{
@@ -354,10 +524,10 @@ export async function getStorageEstimate(): Promise<{
 
   let total = 0;
   await db.mediaBlobs.each((rec) => {
-    total += rec.blob.size;
+    total += rec.blob?.size ?? rec.dataBuffer?.byteLength ?? 0;
   });
   await db.recordingChunks.each((chunk) => {
-    total += chunk.blob.size;
+    total += chunk.blob?.size ?? chunk.dataBuffer?.byteLength ?? 0;
   });
   return { usageBytes: total, quotaBytes: null };
 }
@@ -395,17 +565,19 @@ export interface StorageBreakdownReport {
 }
 
 export async function getProjectStorageBreakdown(): Promise<StorageBreakdownReport> {
-  const [projects, presets, blobs, chunks] = await Promise.all([
+  const blobSizeById = new Map<string, number>();
+  let chunkBytes = 0;
+
+  const [projects, presets] = await Promise.all([
     db.projects.orderBy('updatedAt').reverse().toArray(),
     db.brandPresets.toArray(),
-    db.mediaBlobs.toArray(),
-    db.recordingChunks.toArray(),
+    db.mediaBlobs.each((b) => {
+      blobSizeById.set(b.id, b.blob?.size ?? b.dataBuffer?.byteLength ?? 0);
+    }),
+    db.recordingChunks.each((c) => {
+      chunkBytes += c.blob?.size ?? c.dataBuffer?.byteLength ?? 0;
+    }),
   ]);
-
-  const blobSizeById = new Map<string, number>();
-  for (const b of blobs) {
-    blobSizeById.set(b.id, b.blob.size);
-  }
 
   const allReferenced = new Set<string>(collectBrandPresetBlobIds(presets));
   const projectItems: ProjectStorageBreakdownItem[] = [];
@@ -433,16 +605,11 @@ export async function getProjectStorageBreakdown(): Promise<StorageBreakdownRepo
 
   let orphanedBytes = 0;
   let orphanedCount = 0;
-  for (const b of blobs) {
-    if (!allReferenced.has(b.id)) {
-      orphanedBytes += b.blob.size;
+  for (const [id, size] of blobSizeById) {
+    if (!allReferenced.has(id)) {
+      orphanedBytes += size;
       orphanedCount += 1;
     }
-  }
-
-  let chunkBytes = 0;
-  for (const c of chunks) {
-    chunkBytes += c.blob.size;
   }
 
   return {
@@ -460,12 +627,39 @@ export async function saveMediaBlob(id: string, blob: Blob, mimeType: string): P
     mimeType,
     createdAt: Date.now(),
   };
-  if (demoMedia) demoMedia.set(id, record);
-  else await db.mediaBlobs.put(record);
+  if (demoMedia) {
+    demoMedia.set(id, record);
+    return;
+  }
+  try {
+    await db.mediaBlobs.put(record);
+  } catch (err) {
+    if (isQuotaExceededError(err)) throw new StorageQuotaError();
+    if (isBlobSerializationError(err)) {
+      const dataBuffer = await blob.arrayBuffer();
+      try {
+        await db.mediaBlobs.put({
+          id,
+          blob: undefined as unknown as Blob,
+          dataBuffer,
+          mimeType,
+          createdAt: record.createdAt,
+        });
+      } catch (fallbackErr) {
+        if (isQuotaExceededError(fallbackErr)) throw new StorageQuotaError();
+        throw fallbackErr;
+      }
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function loadMediaBlob(id: string): Promise<MediaBlobRecord | undefined> {
-  return demoMedia?.get(id) ?? db.mediaBlobs.get(id);
+  const mem = demoMedia?.get(id);
+  if (mem) return mem;
+  const stored = await db.mediaBlobs.get(id);
+  return normalizeLoadedMediaRecord(stored);
 }
 
 export async function deleteMediaBlob(id: string): Promise<void> {
@@ -473,22 +667,48 @@ export async function deleteMediaBlob(id: string): Promise<void> {
   await db.mediaBlobs.delete(id);
 }
 
-export async function appendRecordingChunk(
-  sessionId: string,
-  track: 'screen' | 'webcam',
-  index: number,
-  blob: Blob
-): Promise<void> {
-  await db.open();
-  const record: RecordingChunkRecord = { sessionId, track, index, blob, timestamp: Date.now() };
+async function writeStrictChunkRecord(record: RecordingChunkRecord): Promise<void> {
   // These chunks are the only copy before Stop & Edit. Default durability can
   // acknowledge a write before the backing store has flushed it.
   await new Promise<void>((resolve, reject) => {
     const transaction = db.backendDB().transaction('recordingChunks', 'readwrite', { durability: 'strict' });
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error('Recording chunk write was interrupted.'));
+    transaction.onabort = () => {
+      const err = transaction.error;
+      if (isQuotaExceededError(err)) {
+        reject(new StorageQuotaError());
+      } else {
+        reject(err ?? new Error('Recording chunk write was interrupted.'));
+      }
+    };
     transaction.objectStore('recordingChunks').add(record);
   });
+}
+
+export async function appendRecordingChunk(
+  sessionId: string,
+  track: 'screen' | 'webcam' | 'audio',
+  index: number,
+  blob: Blob
+): Promise<void> {
+  await db.open();
+  const timestamp = Date.now();
+  const mimeType = blob.type || undefined;
+  try {
+    await writeStrictChunkRecord({ sessionId, track, index, blob, mimeType, timestamp });
+  } catch (err) {
+    if (!isBlobSerializationError(err)) throw err;
+    const dataBuffer = await blob.arrayBuffer();
+    await writeStrictChunkRecord({
+      sessionId,
+      track,
+      index,
+      blob: undefined as unknown as Blob,
+      dataBuffer,
+      mimeType,
+      timestamp,
+    });
+  }
 }
 
 /**
@@ -497,9 +717,9 @@ export async function appendRecordingChunk(
  */
 export async function assembleSessionChunks(
   sessionId: string,
-  track: 'screen' | 'webcam',
+  track: 'screen' | 'webcam' | 'audio',
   fallbackMimeType: string
-): Promise<{ blob: Blob; mimeType: string } | null> {
+): Promise<{ blob: Blob; mimeType: string; chunkBlobs: Blob[] } | null> {
   const chunks = await db.recordingChunks
     .where('[sessionId+track]')
     .equals([sessionId, track])
@@ -507,13 +727,19 @@ export async function assembleSessionChunks(
 
   if (chunks.length === 0) return null;
   const detectedMime =
-    chunks.find((c) => typeof c.blob?.type === 'string' && c.blob.type.length > 0)?.blob.type ||
+    chunks.find((c) => typeof (c.blob?.type || c.mimeType) === 'string' && (c.blob?.type || c.mimeType)!.length > 0)?.blob?.type ||
+    chunks.find((c) => typeof c.mimeType === 'string' && c.mimeType.length > 0)?.mimeType ||
     fallbackMimeType;
-  const blob = new Blob(
-    chunks.map((c) => c.blob),
-    { type: detectedMime }
-  );
-  return { blob, mimeType: detectedMime };
+  const chunkBlobs = chunks
+    .map((c) => {
+      if (c.blob instanceof Blob) return c.blob;
+      if (c.dataBuffer) return new Blob([c.dataBuffer], { type: detectedMime });
+      return null;
+    })
+    .filter((b): b is Blob => Boolean(b && b.size > 0));
+  if (chunkBlobs.length === 0) return null;
+  const blob = new Blob(chunkBlobs, { type: detectedMime });
+  return { blob, mimeType: detectedMime, chunkBlobs };
 }
 
 export async function clearSessionChunks(
@@ -533,37 +759,54 @@ export interface OrphanedRecordingSession {
   totalBytes: number;
   timestamp: number;
   hasWebcam: boolean;
+  hasAudioOnly: boolean;
 }
 
 export async function listOrphanedRecordingSessions(): Promise<OrphanedRecordingSession[]> {
-  const chunks = await db.recordingChunks.toArray();
-  if (chunks.length === 0) return [];
-
-  const grouped = new Map<string, OrphanedRecordingSession>();
-  for (const ch of chunks) {
+  const grouped = new Map<
+    string,
+    OrphanedRecordingSession & { hasScreen: boolean; hasAudio: boolean }
+  >();
+  await db.recordingChunks.each((ch) => {
+    const chunkSize = ch.blob?.size ?? ch.dataBuffer?.byteLength ?? 0;
     const existing = grouped.get(ch.sessionId);
     if (!existing) {
       grouped.set(ch.sessionId, {
         sessionId: ch.sessionId,
         chunkCount: 1,
-        totalBytes: ch.blob.size,
+        totalBytes: chunkSize,
         timestamp: ch.timestamp,
         hasWebcam: ch.track === 'webcam',
+        hasScreen: ch.track === 'screen',
+        hasAudio: ch.track === 'audio',
+        hasAudioOnly: ch.track === 'audio',
       });
     } else {
       existing.chunkCount += 1;
-      existing.totalBytes += ch.blob.size;
+      existing.totalBytes += chunkSize;
       existing.timestamp = Math.max(existing.timestamp, ch.timestamp);
       if (ch.track === 'webcam') existing.hasWebcam = true;
+      if (ch.track === 'screen') existing.hasScreen = true;
+      if (ch.track === 'audio') existing.hasAudio = true;
+      existing.hasAudioOnly = existing.hasAudio && !existing.hasScreen;
     }
-  }
+  });
+
+  if (grouped.size === 0) return [];
 
   const orphaned: OrphanedRecordingSession[] = [];
   for (const session of grouped.values()) {
     if (await isRecordingSessionActive(session.sessionId)) {
       continue;
     }
-    orphaned.push(session);
+    orphaned.push({
+      sessionId: session.sessionId,
+      chunkCount: session.chunkCount,
+      totalBytes: session.totalBytes,
+      timestamp: session.timestamp,
+      hasWebcam: session.hasWebcam,
+      hasAudioOnly: session.hasAudioOnly,
+    });
   }
 
   return orphaned.sort((a, b) => b.timestamp - a.timestamp);

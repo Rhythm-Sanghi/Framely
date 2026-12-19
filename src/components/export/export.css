@@ -1,0 +1,98 @@
+.export-view { background: #080711ab }
+.export-view[data-theme=light] { background: #19172563 }
+.export-view > [role=dialog] {
+  max-width: 620px;
+  border-radius: 18px;
+  box-shadow: 0 22px 75px -20px #07031380;
+}
+.export-view #export-modal-title { font-size: 23px; letter-spacing: -.04em }
+.export-view #export-output-summary { color: var(--text-accent); font-weight: 600 }
+.export-body { scroll-padding: 12px }
+.export-body [aria-label="Output category"] {
+  display: grid;
+  grid-template-columns: repeat(6,1fr);
+  padding: 3px;
+}
+.export-body [aria-label="Output category"] button {
+  padding-inline: 3px;
+  justify-content: center;
+  border-color: transparent;
+  background: none;
+}
+.export-body [aria-label="Export format"] {
+  border: none;
+  background: none;
+  padding: 0;
+}
+.export-body [aria-label="Export format"] button {
+  min-height: 42px;
+  font-size: 13px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-chrome);
+}
+.export-view button[aria-pressed=false]:enabled:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-default);
+}
+.export-view .export-body button[aria-pressed=true] {
+  font-weight: 600;
+  border-color: var(--brand-periwinkle);
+  background: var(--bg-selected);
+  color: var(--text-accent);
+}
+.export-body input:not([type=checkbox]), .export-body select { color: var(--text-primary) }
+.export-body label { font-weight: 500 }
+.export-footer {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-chrome);
+  flex: none;
+}
+.size-summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 10px;
+  flex-wrap: wrap;
+  padding: 12px 18px 0;
+}
+.size-summary strong {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.export-footer .export-actions { border: none; padding-top: 12px }
+.export-actions button:first-child, .export-body [role=status] button { border-radius: 99px }
+.export-body [role=progressbar] { background: var(--bg-active); border: none }
+.export-body [role=status] { color: var(--text-primary); overflow-wrap: anywhere }
+.export-body [role=alert] { overflow-wrap: anywhere }
+.export-body [role=alert] button { min-height: 36px }
+.export-view button:disabled { opacity: .48; cursor: not-allowed }
+@media(max-width: 639px) {
+  .export-view #export-output-summary { white-space: normal; font-size: 12px }
+  .export-view > [role=dialog] { border-radius: 16px 16px 0 0 }
+  .export-body [aria-label="Output category"] { grid-template-columns: repeat(3,1fr) }
+  .size-summary { padding: 8px 12px 0 }
+  .export-footer .export-actions { padding-top: 8px }
+  .export-actions button { padding-inline: 4px }
+}
+@media(max-height: 720px) {
+  .export-view > [role=dialog] { max-height: calc(100dvh - 12px) }
+  .export-view > [role=dialog] > div:first-child { padding-block: 8px }
+  .export-view #export-modal-title { font-size: 20px }
+}
+@media(max-height: 480px) {
+  .export-view > [role=dialog] { display: block; overflow-y: auto }
+  .export-body { overflow: visible }
+}
+
+.export-cancelled {
+  padding: 10px 14px;
+  background: var(--bg-selected);
+  color: var(--text-accent);
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+}

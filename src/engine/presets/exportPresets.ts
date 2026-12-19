@@ -5,7 +5,7 @@ import type {
   ExportResolution,
 } from '../../types/project';
 
-export type ExportQualitySetting = 'draft' | 'standard' | 'high' | 'lossless';
+export type ExportQualitySetting = 'draft' | 'standard' | 'high' | 'lossless' | 'custom';
 
 export function formatExportQualityLabel(quality: ExportQualitySetting | string | undefined): string {
   switch (quality) {
@@ -17,11 +17,14 @@ export function formatExportQualityLabel(quality: ExportQualitySetting | string 
     case 'lossless':
     case 'maximum':
       return 'Maximum';
+    case 'custom':
+      return 'Custom';
     case 'high':
     default:
       return 'High';
   }
 }
+
 export type ExportContainerSetting = 'mp4' | 'webm' | 'gif';
 
 export interface PublishingExportPreset {
@@ -50,6 +53,7 @@ export interface CustomExportPreset {
   gifWidth?: 480 | 720 | 1080;
   gifFps?: 10 | 15 | 24;
   quality: ExportQualitySetting;
+  customBitrateMbps?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -58,30 +62,32 @@ export const PUBLISHING_EXPORT_PRESETS: PublishingExportPreset[] = [
   {
     id: 'high-quality',
     name: 'High Quality',
-    destination: 'Current ratio · 1080p · 60fps MP4',
+    destination: 'Project ratio · 1080p · 60fps MP4',
     aspectRatio: 'auto',
     format: 'mp4',
     resolution: '1080p',
     fps: 60,
     quality: 'high',
     builtIn: true,
-    disclosure: 'Configures 1080p 60fps High quality MP4 while keeping your active aspect ratio and Studio edits intact.',
+    disclosure:
+      'Configures 1080p 60fps High quality MP4 at your saved project aspect ratio without altering saved styling.',
   },
   {
     id: 'quick-share',
     name: 'Quick Sharing',
-    destination: 'Current ratio · 720p · 30fps MP4',
+    destination: 'Project ratio · 720p · 30fps MP4',
     aspectRatio: 'auto',
     format: 'mp4',
     resolution: '720p',
     fps: 30,
     quality: 'standard',
     builtIn: true,
-    disclosure: 'Smaller 720p 30fps MP4 file for messaging or issue reports without modifying your project styling.',
+    disclosure:
+      'Compact 720p 30fps MP4 file for fast messaging or issue reports without modifying your project styling.',
   },
   {
     id: 'youtube-16x9',
-    name: 'YouTube Video',
+    name: 'YouTube Landscape',
     destination: '16:9 · 1080p · 60fps MP4',
     aspectRatio: '16:9',
     format: 'mp4',
@@ -89,11 +95,12 @@ export const PUBLISHING_EXPORT_PRESETS: PublishingExportPreset[] = [
     fps: 60,
     quality: 'high',
     builtIn: true,
-    disclosure: 'Sets output format to 16:9 (1080p60 MP4). Preserves your Studio Look, camera, captions, and audio.',
+    disclosure:
+      'Targets 16:9 landscape (1920×1080 · 60fps H.264 MP4) for export only without silently modifying your saved project composition.',
   },
   {
     id: 'shorts-9x16',
-    name: 'Vertical Social',
+    name: 'YouTube Shorts',
     destination: '9:16 · 1080p · 60fps MP4',
     aspectRatio: '9:16',
     format: 'mp4',
@@ -103,19 +110,74 @@ export const PUBLISHING_EXPORT_PRESETS: PublishingExportPreset[] = [
     recommendedComposition: 'vertical-stack',
     builtIn: true,
     disclosure:
-      'Switches output aspect to 9:16 vertical (1080p60 MP4). Optionally applies Vertical Stack camera framing for 9:16 only — your 16:9 layout remains untouched.',
+      'Targets 9:16 vertical (1080×1920 · 60fps MP4) for export. Your saved project composition remains untouched unless you explicitly apply the framing change.',
+  },
+  {
+    id: 'instagram-reels',
+    name: 'Instagram Reels',
+    destination: '9:16 · 1080p · 30fps MP4',
+    aspectRatio: '9:16',
+    format: 'mp4',
+    resolution: '1080p',
+    fps: 30,
+    quality: 'high',
+    recommendedComposition: 'vertical-stack',
+    builtIn: true,
+    disclosure:
+      'Targets 9:16 portrait (1080×1920 · 30fps MP4) suited for Reels without overwriting your project aspect ratio.',
+  },
+  {
+    id: 'instagram-portrait',
+    name: 'Instagram Portrait',
+    destination: '4:5 · 1080×1350 · 30fps MP4',
+    aspectRatio: '4:5',
+    format: 'mp4',
+    resolution: '1080p',
+    fps: 30,
+    quality: 'high',
+    builtIn: true,
+    disclosure:
+      'Targets 4:5 portrait feed (1080×1350 · 30fps MP4). Platform guidelines may vary over time.',
   },
   {
     id: 'social-1x1',
-    name: 'Square Social',
-    destination: '1:1 · 1080p · 60fps MP4',
+    name: 'Square Social (1:1)',
+    destination: '1:1 · 1080×1080 · 30fps MP4',
     aspectRatio: '1:1',
     format: 'mp4',
     resolution: '1080p',
-    fps: 60,
+    fps: 30,
     quality: 'high',
     builtIn: true,
-    disclosure: 'Sets output aspect to 1:1 square (1080p60 MP4). Preserves your Studio Look, camera, captions, and audio.',
+    disclosure:
+      'Targets 1:1 square feed (1080×1080 · 30fps MP4) for Instagram/LinkedIn square feeds without mutating project settings.',
+  },
+  {
+    id: 'tiktok-9x16',
+    name: 'TikTok Vertical',
+    destination: '9:16 · 1080p · 30fps MP4',
+    aspectRatio: '9:16',
+    format: 'mp4',
+    resolution: '1080p',
+    fps: 30,
+    quality: 'high',
+    recommendedComposition: 'vertical-stack',
+    builtIn: true,
+    disclosure:
+      'Targets 9:16 vertical (1080×1920 · 30fps MP4) without changing your saved project canvas.',
+  },
+  {
+    id: 'linkedin-16x9',
+    name: 'LinkedIn Video',
+    destination: '16:9 · 1080p · 30fps MP4',
+    aspectRatio: '16:9',
+    format: 'mp4',
+    resolution: '1080p',
+    fps: 30,
+    quality: 'high',
+    builtIn: true,
+    disclosure:
+      'Targets 16:9 (1920×1080 · 30fps MP4) suited for LinkedIn video posts. Acceptance rules remain governed by the destination platform.',
   },
   {
     id: 'presentation-1080',
@@ -130,16 +192,17 @@ export const PUBLISHING_EXPORT_PRESETS: PublishingExportPreset[] = [
     disclosure: 'Balanced 16:9 1080p 30fps MP4 suited for crisp UI text and slide recordings.',
   },
   {
-    id: 'lightweight-draft',
-    name: 'Lightweight Export',
-    destination: 'Current ratio · 720p · 30fps Draft',
+    id: 'archive-max',
+    name: 'Local Archive Master',
+    destination: 'Project ratio · 2160p · 60fps Master MP4',
     aspectRatio: 'auto',
     format: 'mp4',
-    resolution: '720p',
-    fps: 30,
-    quality: 'draft',
+    resolution: '4k',
+    fps: 60,
+    quality: 'lossless',
     builtIn: true,
-    disclosure: 'Fastest compact export at 720p 30fps Draft bitrate.',
+    disclosure:
+      'Configures 2160p (4K) 60fps Maximum bitrate MP4 (lossy H.264 highest tier) stored locally via OPFS streaming when large.',
   },
   {
     id: 'docs-gif',
@@ -158,10 +221,11 @@ export const PUBLISHING_EXPORT_PRESETS: PublishingExportPreset[] = [
 ];
 
 const CUSTOM_EXPORT_PRESETS_KEY = 'framely_custom_export_presets_v1';
-const VALID_ASPECTS = new Set<AspectRatio>(['16:9', '9:16', '1:1', '4:3', 'auto']);
+const VALID_ASPECTS = new Set<AspectRatio>(['16:9', '9:16', '1:1', '4:5', '4:3', 'custom', 'auto']);
 const VALID_FORMATS = new Set<ExportContainerSetting>(['mp4', 'webm', 'gif']);
-const VALID_RES = new Set<ExportResolution>(['720p', '1080p', '4k']);
-const VALID_QUALITIES = new Set<ExportQualitySetting>(['draft', 'standard', 'high', 'lossless']);
+const VALID_RES = new Set<ExportResolution>(['720p', '1080p', '1440p', '4k']);
+const VALID_FPS = new Set<ExportFps>([24, 25, 30, 50, 60]);
+const VALID_QUALITIES = new Set<ExportQualitySetting>(['draft', 'standard', 'high', 'lossless', 'custom']);
 
 export function sanitizeCustomExportPreset(raw: unknown): CustomExportPreset | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -179,13 +243,17 @@ export function sanitizeCustomExportPreset(raw: unknown): CustomExportPreset | n
   const resolution = VALID_RES.has(r.resolution as ExportResolution)
     ? (r.resolution as ExportResolution)
     : '1080p';
-  const fps: ExportFps = r.fps === 30 ? 30 : 60;
+  const fps: ExportFps = VALID_FPS.has(r.fps as ExportFps) ? (r.fps as ExportFps) : 60;
   const normalizedQuality = r.quality === 'maximum' ? 'lossless' : r.quality;
   const quality = VALID_QUALITIES.has(normalizedQuality as ExportQualitySetting)
     ? (normalizedQuality as ExportQualitySetting)
     : 'high';
   const gifWidth = r.gifWidth === 480 || r.gifWidth === 720 || r.gifWidth === 1080 ? r.gifWidth : 720;
   const gifFps = r.gifFps === 10 || r.gifFps === 15 || r.gifFps === 24 ? r.gifFps : 15;
+  const customBitrateMbps =
+    typeof r.customBitrateMbps === 'number' && Number.isFinite(r.customBitrateMbps)
+      ? Math.max(0.5, Math.min(80, Number(r.customBitrateMbps.toFixed(1))))
+      : undefined;
 
   return {
     id,
@@ -197,6 +265,7 @@ export function sanitizeCustomExportPreset(raw: unknown): CustomExportPreset | n
     gifWidth,
     gifFps,
     quality,
+    ...(customBitrateMbps !== undefined ? { customBitrateMbps } : {}),
     createdAt: typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : Date.now(),
     updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : Date.now(),
   };

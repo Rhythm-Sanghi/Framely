@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report an issue with recording, Studio editing, local AI models, offline caching, or export
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Framely runs locally in your browser—please never upload private recordings, tokens, or personal credentials.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the expected behavior and what occurred instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include synthetic or sample steps if possible.
+      value: |
+        1. Open Framely and...
+        2. Click...
+        3. Observe...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser & OS
+      placeholder: "e.g., Chrome 132 on Windows 11, Safari 18 on macOS 15"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Engine Diagnostics (optional)
+      description: Paste non-private output from "Tools -> Engine diagnostics" if available.
+      render: json

@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const EVIDENCE_DIR = path.resolve(
-  'C:\\Users\\Test\\.gemini\\antigravity\\brain\\80ab20cb-ec48-43ef-ad38-d68e79241c97\\phase6_evidence'
+  process.env.FRAMELY_EVIDENCE_DIR ||
+    path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase6_evidence')
 );
 
 function attachRuntimeGuards(page: Page) {
@@ -49,14 +51,16 @@ test.describe('Framely Phase 6: High-Value Product Maturity & Workflows', () => 
     const origId = origTestId!.replace('project-card-', '');
 
     // Rename original so search and sort are deterministic
-    await page.getByRole('button', { name: /^Rename / }).first().click();
+    await page.getByRole('button', { name: /^More actions for / }).first().click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
     const renameInput = page.getByLabel('Rename project');
     await renameInput.fill('Alpha Walkthrough');
     await renameInput.press('Enter');
     await expect(page.getByRole('heading', { name: 'Alpha Walkthrough', exact: true })).toBeVisible();
 
     // Duplicate project safely sharing media blobs
-    await page.getByTestId(`duplicate-project-${origId}`).click();
+    await page.getByTestId(`project-card-${origId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
     await expect(cards).toHaveCount(2, { timeout: 10_000 });
     await expect(
       page.getByRole('heading', { name: 'Alpha Walkthrough (Copy)', exact: true })
@@ -67,7 +71,10 @@ test.describe('Framely Phase 6: High-Value Product Maturity & Workflows', () => 
       hasText: 'Alpha Walkthrough (Copy)',
     });
     const dupId = (await dupCard.getAttribute('data-testid'))!.replace('project-card-', '');
-    await page.getByTestId(`pin-project-${dupId}`).click();
+    await page.getByTestId(`project-card-${dupId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+    await expect(cards.first()).toHaveAttribute('data-testid', 'project-card-' + dupId);
+    await expect(cards.first()).toContainText('Pinned');
     await page.getByTestId('project-library-sort').selectOption('name');
     await page.getByTestId('project-library-search').fill('nonexistent-xyz');
     await expect(page.getByTestId('project-library-no-match')).toBeVisible();
@@ -80,7 +87,8 @@ test.describe('Framely Phase 6: High-Value Product Maturity & Workflows', () => 
     });
 
     // Safe delete confirmation for original discloses shared media protection
-    await page.getByTestId(`delete-project-${origId}`).click();
+    await page.getByTestId(`project-card-${origId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     const confirmDialog = page.getByTestId('delete-project-confirm-dialog');
     await expect(confirmDialog).toBeVisible();
     await expect(confirmDialog).toContainText('shared with duplicate projects');
@@ -204,6 +212,7 @@ test.describe('Framely Phase 6: High-Value Product Maturity & Workflows', () => 
 
     // Audio tab: Fade In/Out sliders + Silence scan
     await page.getByTestId('inspector-tab-audio').click();
+    await page.getByRole('button', { name: 'Fades & Advanced Mastering' }).click();
     await expect(page.getByRole('slider', { name: 'Fade In' })).toBeVisible();
     await expect(page.getByRole('slider', { name: 'Fade Out' })).toBeVisible();
     await page.getByTestId('detect-silences-btn').click();

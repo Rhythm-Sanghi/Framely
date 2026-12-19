@@ -1,5 +1,8 @@
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
+import '../../styles/framelySurface.css';
+import './export.css';
 import { useDialogFocus } from '../ui/Overlay';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Download,
@@ -11,19 +14,50 @@ import {
   Image as ImageIcon,
   FileImage,
   Layers,
-  Plus,
-  Edit3,
-  Copy,
-  Trash2,
-  RotateCcw,
+  Music,
+  Captions,
+  Archive,
+  ListChecks,
+  Share2,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../db/database';
-import { renderFrame } from '../../engine/compositor/renderFrame';
-import { getCanvasDimensions, mapTimelineToSource } from '../../engine/compositor/timelineMath';
+import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
+import { getClipTimelineBounds } from '../../engine/compositor/timelineMath';
+import { exportAudioOnly, type AudioOnlyFormat } from '../../engine/export/audioOnlyExporter';
 import {
-  exportAnimatedGif,
-  type GifExportSettings,
-} from '../../engine/export/gifExporter';
+  applyNonDestructiveExportOverrides,
+  estimateAudioOutputBytes,
+  estimateConservativeOpfsRequirementBytes,
+  estimateGifOutputBytes,
+  getEffectiveProjectDurationMs,
+  MAX_CUSTOM_BITRATE_MBPS,
+  MIN_CUSTOM_BITRATE_MBPS,
+  probeExportCapabilities,
+  resolveExportRange,
+  resolveOutputDimensions,
+  resolveVideoBitrateBps,
+  validateCustomBitrateMbps,
+  type ExportCapabilities,
+  type ExportDiagnostics,
+  type ExportOutputCategory,
+} from '../../engine/export/exportConfig';
+import {
+  buildWebmFallbackDisclosure,
+  classifyExportError,
+  type WebmFallbackDisclosure,
+} from '../../engine/export/exportErrorClassifier';
+import {
+  appendExportHistoryEntry,
+  clearExportHistory,
+  loadExportHistory,
+  removeExportHistoryEntry,
+  type ExportHistoryEntry,
+} from '../../engine/export/exportHistory';
+import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
+import { exportAnimatedGif, type GifExportSettings } from '../../engine/export/gifExporter';
+import { exportCompositeImageFrame, type ImageExportFormat } from '../../engine/export/imageExporter';
+import type { OutputValidationResult } from '../../engine/export/outputValidator';
+import { exportSubtitleBlob, type SubtitleOutputFormat } from '../../engine/export/subtitlesExporter';
 import {
   estimateExportBytes,
   estimateExportSizeRange,
@@ -31,50 +65,43 @@ import {
   isWebCodecsSupported,
   type ExportProgress,
 } from '../../engine/export/webcodecsExporter';
-import {
-  buildWebmFallbackDisclosure,
-  classifyExportError,
-  type WebmFallbackDisclosure,
-} from '../../engine/export/exportErrorClassifier';
-import {
-  findSupportedMp4AudioCodec,
-  type Mp4AudioCodecSupport,
-} from '../../engine/export/audioCodecSupport';
-import { projectExpectsAudio } from '../../engine/audio/audioProcessor';
-import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportWithWebmFallback } from '../../engine/export/webmFallback';
-import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
 import {
-  clearCustomExportPresets,
-  formatExportQualityLabel,
   loadCustomExportPresets,
-  persistCustomExportPresets,
   PUBLISHING_EXPORT_PRESETS,
   type CustomExportPreset,
 } from '../../engine/presets/exportPresets';
-import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
-import { LowStorageBanner } from '../common/LowStorageBanner';
-import { AdvancedSection } from '../editor/InspectorControls';
+import { projectHasPrivacyOverlays, UNREDACTED_ARCHIVE_WARNING } from '../../engine/storage/privacyArchiveHelpers';
+import { useProjectStore } from '../../store/useProjectStore';
 import type {
   AspectRatio,
   ExportFps,
+  ExportRangeMode,
+  ExportRangeSpec,
   ExportResolution,
   ExportSettings,
   Project,
 } from '../../types/project';
+import { LowStorageBanner } from '../common/LowStorageBanner';
+import { AdvancedSection } from '../editor/InspectorControls';
+import { ExportHistoryPanel } from './ExportHistoryPanel';
+import { ExportPresetPanel } from './ExportPresetPanel';
+import { ExportQueuePanel, type ExportQueueJob, type QueuedJobKind } from './ExportQueuePanel';
 
 type ExportFormat = 'mp4' | 'webm' | 'gif' | 'batch';
 
 interface CompletedDownload {
   blob: Blob;
   filename: string;
-  extension?: 'mp4' | 'webm';
+  extension?: 'mp4' | 'webm' | 'wav' | 'm4a' | 'gif' | 'png' | 'jpeg' | 'webp' | 'srt' | 'vtt' | 'txt' | 'framely';
   elapsedMs: number;
   url?: string;
   streamedToDisk?: boolean;
   hasAudioTrack?: boolean;
   audioCodec?: 'aac' | 'opus';
   audioOmittedReason?: string;
+  diagnostics?: ExportDiagnostics;
+  validation?: OutputValidationResult;
   cleanup?: () => Promise<void>;
 }
 
@@ -86,50 +113,21 @@ function disposeDownloads(items: CompletedDownload[]): void {
 }
 
 function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function formatMs(ms: number): string {
+  if (ms < 0 || !Number.isFinite(ms)) return 'Calculating...';
   const sec = Math.max(0, Math.round(ms / 1000));
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-async function seekPngFrame(video: HTMLVideoElement, sourceTimeMs: number): Promise<void> {
-  const sourceSec = sourceTimeMs / 1000;
-  const lastFrameSec = Number.isFinite(video.duration) && video.duration > 0.05
-    ? video.duration - 0.03
-    : sourceSec;
-  const targetSec = Math.max(0, Math.min(sourceSec, lastFrameSec));
-  const frameReady = () => !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-  if (Math.abs(video.currentTime - targetSec) <= 0.001 && frameReady()) return;
-
-  await new Promise<void>((resolve, reject) => {
-    const finish = (error?: Error) => {
-      clearTimeout(timeout);
-      video.removeEventListener('seeked', checkFrame);
-      video.removeEventListener('loadeddata', checkFrame);
-      video.removeEventListener('error', onError);
-      if (error) reject(error);
-      else resolve();
-    };
-    const checkFrame = () => {
-      if (frameReady() && Math.abs(video.currentTime - targetSec) <= 0.01) finish();
-    };
-    const onError = () => finish(new Error('Unable to decode the selected PNG frame.'));
-    const timeout = setTimeout(() => {
-      finish(new Error('The selected frame did not finish decoding. Try exporting it again.'));
-    }, 8000);
-    video.addEventListener('seeked', checkFrame);
-    video.addEventListener('loadeddata', checkFrame);
-    video.addEventListener('error', onError);
-    video.currentTime = targetSec;
-  });
-}
-
 export function ExportModal() {
+  const { theme } = useFramelyTheme();
   const isOpen = useProjectStore((s) => s.isExportModalOpen);
   const project = useProjectStore((s) => s.project);
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
@@ -137,12 +135,47 @@ export function ExportModal() {
   const setThumbnailModalOpen = useProjectStore((s) => s.setThumbnailModalOpen);
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying);
   const addToast = useProjectStore((s) => s.addToast);
+  const applyPublishingPreset = useProjectStore((s) => s.applyPublishingPreset);
+  const updateCanvasStyle = useProjectStore((s) => s.updateCanvasStyle);
 
+  const [category, setCategory] = useState<ExportOutputCategory>('video');
   const [format, setFormat] = useState<ExportFormat>('mp4');
   const [resolution, setResolution] = useState<ExportResolution>('1080p');
   const [fps, setFps] = useState<ExportFps>(60);
-  const [quality, setQuality] = useState<'draft' | 'standard' | 'high' | 'lossless'>('high');
+  const [quality, setQuality] = useState<'draft' | 'standard' | 'high' | 'lossless' | 'custom'>('high');
+  const [customBitrateMbps, setCustomBitrateMbps] = useState<number>(12);
+  const [preferredWebmCodec, setPreferredWebmCodec] = useState<'auto' | 'vp9' | 'vp8'>('auto');
+  const [aspectRatioOverride, setAspectRatioOverride] = useState<AspectRatio | undefined>(undefined);
+  const [includeCaptions, setIncludeCaptions] = useState(true);
+  const [outputFilename, setOutputFilename] = useState('');
   const [streamToDisk, setStreamToDisk] = useState(false);
+
+  // Selected export range state
+  const [rangeMode, setRangeMode] = useState<ExportRangeMode>('full');
+  const [rangeStartSec, setRangeStartSec] = useState('0');
+  const [rangeEndSec, setRangeEndSec] = useState('10');
+  const [selectedChapterId, setSelectedChapterId] = useState('');
+  const [selectedClipId, setSelectedClipId] = useState('');
+
+  // Audio-only state
+  const [audioFormat, setAudioFormat] = useState<AudioOnlyFormat>('wav');
+  const [audioSampleRate, setAudioSampleRate] = useState<44100 | 48000>(48000);
+  const [audioChannels, setAudioChannels] = useState<1 | 2>(2);
+
+  // Still-image state
+  const [imageFormat, setImageFormat] = useState<ImageExportFormat>('png');
+  const [imageFrameSec, setImageFrameSec] = useState<string>('0');
+
+  // Subtitle state
+  const [subtitleFormat, setSubtitleFormat] = useState<SubtitleOutputFormat>('srt');
+  const [includeTxtTimestamps, setIncludeTxtTimestamps] = useState(true);
+
+  // GIF state
+  const [gifWidth, setGifWidth] = useState<GifExportSettings['width']>(720);
+  const [gifFps, setGifFps] = useState<GifExportSettings['fps']>(15);
+  const [gifLoop, setGifLoop] = useState(true);
+
+  // Presets state
   const [selectedExportPresetId, setSelectedExportPresetId] = useState<string | null>(null);
   const [applyPresetRecommendedCam, setApplyPresetRecommendedCam] = useState(false);
   const [customPresets, setCustomPresets] = useState<CustomExportPreset[]>(() =>
@@ -152,13 +185,8 @@ export function ExportModal() {
   const [newPresetName, setNewPresetName] = useState('');
   const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const applyPublishingPreset = useProjectStore((s) => s.applyPublishingPreset);
-  const updateCanvasStyle = useProjectStore((s) => s.updateCanvasStyle);
 
-  const [gifWidth, setGifWidth] = useState<GifExportSettings['width']>(720);
-  const [gifFps, setGifFps] = useState<GifExportSettings['fps']>(15);
-  const [gifLoop, setGifLoop] = useState(true);
-
+  // Batch & Sequential Queue state
   const [batchInclude169, setBatchInclude169] = useState(true);
   const [batchInclude916, setBatchInclude916] = useState(true);
   const [batchInclude11, setBatchInclude11] = useState(false);
@@ -168,56 +196,117 @@ export function ExportModal() {
   const [batchQueue, setBatchQueue] = useState<
     { label: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' }[]
   >([]);
+  const [queueJobs, setQueueJobs] = useState<ExportQueueJob[]>([]);
 
-  const [webCodecsReady, setWebCodecsReady] = useState<boolean | null>(null);
-  const [mp4AudioSupport, setMp4AudioSupport] = useState<Mp4AudioCodecSupport | null | 'checking'>(
-    'checking'
-  );
+  // Capabilities & runtime status
+  const [capabilities, setCapabilities] = useState<ExportCapabilities | null>(null);
   const [allowSilentFallback, setAllowSilentFallback] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isCapturingPng, setIsCapturingPng] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [statusPhaseLabel, setStatusPhaseLabel] = useState<string>('Preparing Media...');
+  const [cancellation, setCancellation] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
   const [pendingFallback, setPendingFallback] = useState<{
     disclosure: WebmFallbackDisclosure;
     mode: 'mp4' | 'batch';
   } | null>(null);
   const [results, setResults] = useState<CompletedDownload[]>([]);
+  const [historyEntries, setHistoryEntries] = useState<ExportHistoryEntry[]>(() =>
+    loadExportHistory()
+  );
+  const [aspectPreviewUrl, setAspectPreviewUrl] = useState<string | null>(null);
+  const [isGeneratingAspectPreview, setIsGeneratingAspectPreview] = useState(false);
+  const [allowUncertainPrivacyExport, setAllowUncertainPrivacyExport] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const resultsRef = useRef<CompletedDownload[]>([]);
   resultsRef.current = results;
+  const aspectPreviewUrlRef = useRef<string | null>(null);
+  aspectPreviewUrlRef.current = aspectPreviewUrl;
+  const lastProjectIdRef = useRef<string>('');
+
+  const projectId = project?.id ?? '';
+  const projectTitle = project?.title ?? '';
 
   useEffect(() => {
-    if (isOpen) {
+    if (lastProjectIdRef.current && projectId && lastProjectIdRef.current !== projectId) {
+      setQueueJobs([]);
+      setAllowUncertainPrivacyExport(false);
+    }
+    if (projectId) lastProjectIdRef.current = projectId;
+  }, [projectId]);
+
+  const unreviewedPrivacyMasks = useMemo(
+    () =>
+      (project?.annotations ?? []).filter(
+        (ann) => ann.type.startsWith('privacy-') && Boolean(ann.trackingUncertain)
+      ),
+    [project?.annotations]
+  );
+
+  useEffect(() => {
+    if (isOpen && project) {
       setIsPlaying(false);
-      setWebCodecsReady(null);
-      setMp4AudioSupport('checking');
       setAllowSilentFallback(false);
       setPendingFallback(null);
-      void isWebCodecsSupported(resolution, fps).then(setWebCodecsReady);
-      void findSupportedMp4AudioCodec(48000, 2).then(setMp4AudioSupport);
-    } else {
+      setOutputFilename((prev) => prev || project.title || 'framely-export');
+      const totalSec = (getEffectiveProjectDurationMs(project) / 1000).toFixed(1);
+      setRangeEndSec(totalSec);
+      setImageFrameSec((currentTimeMs / 1000).toFixed(2));
+      if (!selectedChapterId && project.chapters?.length) {
+        setSelectedChapterId(project.chapters[0].id);
+      }
+      if (!selectedClipId && project.clips.length > 0) {
+        setSelectedClipId(project.clips[0].id);
+      }
+      setHistoryEntries(loadExportHistory());
+    } else if (!isOpen) {
       setResults((prev) => {
         disposeDownloads(prev);
         return [];
       });
+      if (aspectPreviewUrlRef.current) {
+        URL.revokeObjectURL(aspectPreviewUrlRef.current);
+        setAspectPreviewUrl(null);
+      }
       setProgress(null);
       setExportError(null);
       setPendingFallback(null);
       setBatchStatus('');
       setBatchQueue([]);
       setCustomPresets(loadCustomExportPresets());
+      setOutputFilename('');
+      setAspectRatioOverride(undefined);
     }
-  }, [isOpen, resolution, fps, setIsPlaying]);
+    // Intentionally sync initialization once per modal open/close & project ID change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, projectId]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const bitrate = resolveVideoBitrateBps(
+      { resolution, fps, quality, customBitrateMbps },
+      'mp4'
+    );
+    void probeExportCapabilities(resolution, fps, bitrate).then((caps) => {
+      if (active) setCapabilities(caps);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, resolution, fps, quality, customBitrateMbps]);
+
+  useEffect(() => {
+    setCancellation('');
     setPendingFallback(null);
-  }, [format, resolution, fps]);
+  }, [format, resolution, fps, category]);
 
   useEffect(() => {
     return () => {
       disposeDownloads(resultsRef.current);
+      if (aspectPreviewUrlRef.current) URL.revokeObjectURL(aspectPreviewUrlRef.current);
     };
   }, []);
 
@@ -245,13 +334,105 @@ export function ExportModal() {
 
   if (!isOpen || !project) return null;
 
-  const ratio = project.canvasStyle.aspectRatio;
-  const dimensions = getCanvasDimensions(ratio, project.media.width, project.media.height, resolution);
-  const outputSpec = format === 'gif'
-    ? `GIF · ${gifWidth}px wide · ${gifFps} fps`
-    : format === 'batch'
-    ? `Batch pack · ${resolution.toUpperCase()} video`
-    : `${format.toUpperCase()} · ${dimensions.width} × ${dimensions.height} · ${fps} fps`;
+  const webCodecsReady = capabilities ? capabilities.mp4H264Supported : null;
+  const mp4AudioSupport = capabilities ? capabilities.mp4AudioCodec : ('checking' as const);
+
+  const buildActiveRangeSpec = (): ExportRangeSpec | undefined => {
+    if (rangeMode === 'full') return undefined;
+    const totalMs = getEffectiveProjectDurationMs(project);
+    if (rangeMode === 'chapter' && project.chapters?.length) {
+      const sorted = [...project.chapters].sort((a, b) => a.timeMs - b.timeMs);
+      const idx = Math.max(0, sorted.findIndex((c) => c.id === selectedChapterId));
+      const ch = sorted[idx];
+      if (ch) {
+        const nextCh = sorted[idx + 1];
+        return {
+          mode: 'chapter',
+          chapterId: ch.id,
+          label: `Chapter: ${ch.title}`,
+          startMs: ch.timeMs,
+          endMs: nextCh ? nextCh.timeMs : totalMs,
+        };
+      }
+    }
+    if (rangeMode === 'clip' && project.clips.length > 0) {
+      const idx = Math.max(0, project.clips.findIndex((c) => c.id === selectedClipId));
+      const bounds = getClipTimelineBounds(project.clips, idx);
+      return {
+        mode: 'clip',
+        clipId: project.clips[idx].id,
+        label: `Clip ${idx + 1}`,
+        startMs: bounds.startMs,
+        endMs: bounds.endMs,
+      };
+    }
+    const sSec = Math.max(0, parseFloat(rangeStartSec) || 0);
+    const eSec = Math.max(sSec + 0.25, parseFloat(rangeEndSec) || totalMs / 1000);
+    return {
+      mode: 'range',
+      label: `Range ${sSec.toFixed(1)}s–${eSec.toFixed(1)}s`,
+      startMs: sSec * 1000,
+      endMs: eSec * 1000,
+    };
+  };
+
+  const activeRangeSpec = buildActiveRangeSpec();
+  const resolvedRange = resolveExportRange(project, activeRangeSpec, fps);
+  const effectiveRatio = aspectRatioOverride ?? project.canvasStyle.aspectRatio;
+  const dimensions = resolveOutputDimensions(project, {
+    resolution,
+    aspectRatioOverride,
+  });
+
+  const activeTranscriptCues = (project.transcript ?? []).filter(
+    (w) => !w.deleted && w.word.trim().length > 0
+  ).length;
+  const captionsWillBurnIn = Boolean(
+    project.captionConfig?.enabled && includeCaptions && activeTranscriptCues > 0
+  );
+
+  const effectiveFilenameStem = outputFilename.trim() || projectTitle || 'framely-export';
+  const expectedExt =
+    category === 'audio'
+      ? audioFormat === 'webm-opus'
+        ? 'webm'
+        : audioFormat
+      : category === 'image'
+      ? imageFormat === 'jpeg'
+        ? 'jpg'
+        : imageFormat
+      : category === 'subtitles'
+      ? subtitleFormat
+      : category === 'archive'
+      ? 'framely'
+      : category === 'queue'
+      ? 'queue'
+      : format === 'batch'
+      ? 'batch'
+      : format;
+
+  const outputSpec =
+    category === 'audio'
+      ? `${audioFormat.toUpperCase()} · ${audioSampleRate / 1000} kHz · ${audioChannels === 1 ? 'Mono' : 'Stereo'}`
+      : category === 'image'
+      ? `${imageFormat.toUpperCase()} · ${dimensions.width} × ${dimensions.height}`
+      : category === 'subtitles'
+      ? `${subtitleFormat.toUpperCase()} UTF-8 · ${activeTranscriptCues} caption words`
+      : category === 'archive'
+      ? '.framely Project Archive (ZIP)'
+      : category === 'queue'
+      ? `Export Queue · ${queueJobs.length} job${queueJobs.length === 1 ? '' : 's'}`
+      : format === 'gif'
+      ? `GIF · ${gifWidth}px wide · ${gifFps} fps`
+      : format === 'batch'
+      ? `Batch pack · ${resolution.toUpperCase()} video`
+      : `${format.toUpperCase()} · ${dimensions.width} × ${dimensions.height} · ${fps} fps`;
+
+  const expectsAudio = projectExpectsAudio(project);
+  const sizeRange = category === 'video' && (format === 'mp4' || format === 'webm')
+    ? estimateExportSizeRange(resolvedRange.durationMs, { resolution, fps, quality, customBitrateMbps }, expectsAudio, format)
+    : null;
+
   const triggerDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
     a.href = url;
@@ -261,131 +442,45 @@ export function ExportModal() {
     document.body.removeChild(a);
   };
 
-  const renderThumbnailPngBlob = async (targetProject: Project): Promise<CompletedDownload> => {
-    const startWall = performance.now();
-    const urls: string[] = [];
-    let sv: HTMLVideoElement | null = null;
-    let wv: HTMLVideoElement | null = null;
-    const loadImage = async (blobId: string | undefined) => {
-      if (!blobId) return null;
-      const record = await loadMediaBlob(blobId);
-      if (!record) return null;
-      const url = URL.createObjectURL(record.blob);
-      urls.push(url);
-      const image = new Image();
-      image.src = url;
-      try {
-        await image.decode();
-        return image;
-      } catch {
-        return null;
-      }
-    };
-    try {
-      const dims = getCanvasDimensions(
-        targetProject.canvasStyle.aspectRatio,
-        targetProject.media.width,
-        targetProject.media.height,
-        resolution
-      );
-      const mapping = mapTimelineToSource(targetProject.clips, currentTimeMs);
-      const screenRec = await loadMediaBlob(mapping?.clip.sourceBlobId ?? targetProject.media.screenBlobId);
-      if (!screenRec) throw new Error('Source media not found.');
-      const screenUrl = URL.createObjectURL(screenRec.blob);
-      urls.push(screenUrl);
-
-      sv = document.createElement('video');
-      sv.muted = true;
-      sv.playsInline = true;
-      sv.preload = 'auto';
-      sv.src = screenUrl;
-      await new Promise<void>((resolve, reject) => {
-        sv!.onloadeddata = () => resolve();
-        sv!.onerror = () => reject(new Error('Unable to decode video frame for PNG capture.'));
-      });
-
-      if (mapping) await seekPngFrame(sv, mapping.sourceTimeMs);
-
-      if (targetProject.media.webcamBlobId && targetProject.webcamConfig.enabled) {
-        const camRec = await loadMediaBlob(targetProject.media.webcamBlobId);
-        if (camRec) {
-          const camUrl = URL.createObjectURL(camRec.blob);
-          urls.push(camUrl);
-          wv = document.createElement('video');
-          wv.muted = true;
-          wv.playsInline = true;
-          wv.preload = 'auto';
-          wv.src = camUrl;
-          await new Promise<void>((r) => {
-            wv!.onloadeddata = () => r();
-            wv!.onerror = () => r();
-          });
-          if (mapping && !wv.error) await seekPngFrame(wv, mapping.sourceTimeMs);
-        }
-      }
-
-      const [logoImg, customBgImage] = await Promise.all([
-        loadImage(targetProject.brandWatermark?.logoBlobId),
-        loadImage(targetProject.canvasStyle.backgroundType === 'image' ? targetProject.canvasStyle.customImageId : undefined),
-      ]);
-
-      const segCam =
-        wv && !wv.error && targetProject.webcamConfig.enabled && targetProject.webcamConfig.bgMode !== 'original'
-          ? await processWebcamFrame(wv, targetProject.webcamConfig)
-          : null;
-
-      const canvas = document.createElement('canvas');
-      canvas.width = dims.width;
-      canvas.height = dims.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Unable to create PNG canvas context.');
-
-      renderFrame(
-        ctx,
-        targetProject,
-        currentTimeMs,
-        {
-          screenVideo: sv,
-          webcamVideo: wv?.error ? null : wv,
-          segmentedWebcam: segCam,
-          brandLogoImage: logoImg,
-          customBgImage,
-        },
-        dims.width,
-        dims.height
-      );
-
-      const pngBlob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/png')
-      );
-      if (!pngBlob) throw new Error('PNG capture failed.');
-
-      return {
-        blob: pngBlob,
-        filename: sanitizeExportFilename(`${targetProject.title || 'framely'}-thumbnail`, 'png'),
-        elapsedMs: performance.now() - startWall,
-      };
-    } finally {
-      if (sv) {
-        sv.pause();
-        sv.removeAttribute('src');
-        sv.load();
-      }
-      if (wv) {
-        wv.pause();
-        wv.removeAttribute('src');
-        wv.load();
-      }
-      urls.forEach((u) => URL.revokeObjectURL(u));
-    }
+  const recordHistory = (item: CompletedDownload, status: ExportHistoryEntry['status'], rangeLabel?: string) => {
+    const next = appendExportHistoryEntry({
+      id: `exp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      projectId: project.id,
+      projectTitle: project.title,
+      filename: item.filename,
+      format: item.extension ?? expectedExt,
+      resolution:
+        item.diagnostics?.width && item.diagnostics?.height
+          ? `${item.diagnostics.width}×${item.diagnostics.height}`
+          : undefined,
+      fps: item.diagnostics?.fps,
+      durationMs: resolvedRange.durationMs,
+      fileSizeBytes: item.blob.size,
+      status,
+      rangeLabel,
+      completedAt: Date.now(),
+    });
+    setHistoryEntries(next);
   };
 
   const handleCaptureThumbnailPng = async () => {
     if (isCapturingPng) return;
     setExportError(null);
     setIsCapturingPng(true);
+    const controller = new AbortController();
     try {
-      const res = await renderThumbnailPngBlob(project);
+      const res = await exportCompositeImageFrame(
+        project,
+        {
+          format: 'png',
+          timelineMs: currentTimeMs,
+          resolution,
+          aspectRatioOverride,
+          includeCaptions,
+          outputFilename: `${effectiveFilenameStem}-thumbnail`,
+        },
+        controller.signal
+      );
       const pngUrl = URL.createObjectURL(res.blob);
       triggerDownload(pngUrl, res.filename);
       setTimeout(() => URL.revokeObjectURL(pngUrl), 5000);
@@ -406,18 +501,32 @@ export function ExportModal() {
     suffix?: string,
     useWebm = false
   ): Promise<CompletedDownload> => {
-    let res: CompletedDownload;
-    if (useWebm) {
-      res = await exportWithWebmFallback(targetProject, settings, setProgress, signal);
-    } else {
-      const canWc = await isWebCodecsSupported(settings.resolution, settings.fps);
-      if (!canWc) {
-        throw new Error(
-          `WebCodecs H.264 configuration is not supported at ${settings.resolution.toUpperCase()} ${settings.fps}fps in this browser.`
-        );
-      }
-      res = await exportWithWebCodecs(targetProject, settings, setProgress, signal);
-    }
+    const onProg = (p: ExportProgress) => {
+      setProgress(p);
+      setStatusPhaseLabel(
+        p.phase === 'encoding'
+          ? 'Rendering & Encoding Frames...'
+          : p.phase === 'audio'
+          ? 'Preparing Audio Mix...'
+          : p.phase === 'muxing'
+          ? 'Finalizing Container...'
+          : p.phase === 'validating'
+          ? 'Validating Output...'
+          : 'Preparing Media...'
+      );
+    };
+
+    let res = useWebm
+      ? await exportWithWebmFallback(targetProject, settings, onProg, signal)
+      : await (async () => {
+          const canWc = await isWebCodecsSupported(settings.resolution, settings.fps);
+          if (!canWc) {
+            throw new Error(
+              `WebCodecs H.264 configuration is not supported at ${settings.resolution.toUpperCase()} ${settings.fps}fps in this browser.`
+            );
+          }
+          return exportWithWebCodecs(targetProject, settings, onProg, signal);
+        })();
 
     if (suffix) {
       const dot = res.filename.lastIndexOf('.');
@@ -430,17 +539,32 @@ export function ExportModal() {
   };
 
   const handleStartExport = async (confirmedWebmFallback = false) => {
+    if (
+      (category === 'video' || category === 'image') &&
+      unreviewedPrivacyMasks.length > 0 &&
+      !allowUncertainPrivacyExport
+    ) {
+      setExportError(
+        `${unreviewedPrivacyMasks.length} moving privacy mask section(s) stopped tracking early. Review them in Overlays or confirm below before exporting.`
+      );
+      return;
+    }
     setResults((prev) => {
       disposeDownloads(prev);
       return [];
     });
+    setCancellation('');
     setExportError(null);
     setPendingFallback(null);
     setProgress(null);
+    setStatusPhaseLabel('Preparing Media...');
     setBatchStatus('');
 
-    // Gate WebCodecs unavailability upfront instead of silently substituting WebM
-    if (!confirmedWebmFallback && format === 'mp4') {
+    if (
+      category === 'video' &&
+      !confirmedWebmFallback &&
+      format === 'mp4'
+    ) {
       const canWc = await isWebCodecsSupported(resolution, fps);
       if (!canWc) {
         setPendingFallback({
@@ -454,6 +578,7 @@ export function ExportModal() {
         return;
       }
     } else if (
+      category === 'video' &&
       !confirmedWebmFallback &&
       format === 'batch' &&
       (batchInclude169 || batchInclude916 || batchInclude11)
@@ -471,11 +596,146 @@ export function ExportModal() {
     const controller = new AbortController();
     abortRef.current = controller;
     setIsExporting(true);
+    useProjectStore.getState().beginBusyOperation('export');
     setBatchQueue([]);
     const completed: CompletedDownload[] = [];
 
     try {
-      if (format === 'batch') {
+      if (category === 'audio') {
+        const res = await exportAudioOnly(
+          project,
+          {
+            format: audioFormat,
+            sampleRate: audioSampleRate,
+            channels: audioChannels,
+            range: activeRangeSpec,
+            outputFilename: effectiveFilenameStem,
+          },
+          (p) => {
+            setStatusPhaseLabel(
+              p.phase === 'audio'
+                ? `Encoding ${audioFormat.toUpperCase()} Audio...`
+                : p.phase === 'muxing'
+                ? 'Finalizing Container...'
+                : p.phase === 'validating'
+                ? 'Validating Output...'
+                : 'Preparing Audio Mix...'
+            );
+            setProgress({
+              phase: p.phase,
+              currentFrame: p.processedChunks ?? 0,
+              totalFrames: p.totalChunks ?? 1,
+              percent: p.percent,
+              elapsedMs: p.elapsedMs,
+              etaMs: p.etaMs,
+            });
+          },
+          controller.signal
+        );
+        const url = URL.createObjectURL(res.blob);
+        const item: CompletedDownload = {
+          blob: res.blob,
+          filename: res.filename,
+          extension: res.format === 'webm-opus' ? 'webm' : res.format,
+          elapsedMs: res.elapsedMs,
+          url,
+          hasAudioTrack: true,
+          audioCodec: res.diagnostics.audioCodec as 'aac' | 'opus' | undefined,
+          diagnostics: res.diagnostics,
+          validation: res.validation,
+          cleanup: res.cleanup,
+        };
+        completed.push(item);
+        triggerDownload(url, item.filename);
+        recordHistory(item, 'completed', resolvedRange.label);
+      } else if (category === 'image') {
+        setStatusPhaseLabel(`Rendering ${imageFormat.toUpperCase()} Frame...`);
+        const targetSec = Math.max(0, parseFloat(imageFrameSec) || 0);
+        const res = await exportCompositeImageFrame(
+          project,
+          {
+            format: imageFormat,
+            timelineMs: Math.min(getEffectiveProjectDurationMs(project), targetSec * 1000),
+            resolution,
+            aspectRatioOverride,
+            includeCaptions,
+            outputFilename: `${effectiveFilenameStem}-frame`,
+          },
+          controller.signal
+        );
+        const url = URL.createObjectURL(res.blob);
+        const item: CompletedDownload = {
+          blob: res.blob,
+          filename: res.filename,
+          extension: res.format,
+          elapsedMs: res.elapsedMs,
+          url,
+          diagnostics: res.diagnostics,
+          validation: res.validation,
+        };
+        completed.push(item);
+        triggerDownload(url, item.filename);
+        recordHistory(item, 'completed');
+      } else if (category === 'subtitles') {
+        setStatusPhaseLabel(`Generating ${subtitleFormat.toUpperCase()} Subtitles...`);
+        const effectiveProj = applyNonDestructiveExportOverrides(project, {
+          includeCaptions: true,
+        });
+        const res = exportSubtitleBlob(effectiveProj, subtitleFormat, {
+          range:
+            resolvedRange.mode === 'full'
+              ? undefined
+              : { startMs: resolvedRange.startMs, endMs: resolvedRange.endMs },
+          includeTimestampsInTxt: includeTxtTimestamps,
+        });
+        const filename = sanitizeExportFilename(effectiveFilenameStem, subtitleFormat);
+        const url = URL.createObjectURL(res.blob);
+        const item: CompletedDownload = {
+          blob: res.blob,
+          filename,
+          extension: subtitleFormat,
+          elapsedMs: res.elapsedMs,
+          url,
+          diagnostics: {
+            encoderLabel: `UTF-8 ${subtitleFormat.toUpperCase()} (${res.cueCount} cues)`,
+            encoderPath: 'text-subtitles',
+            hardwareAccelerationRequested: false,
+            hardwareAccelerationConfirmed: false,
+            softwareFallbackUsed: false,
+            exportDurationMs: res.elapsedMs,
+            warningNotes: [],
+          },
+        };
+        completed.push(item);
+        triggerDownload(url, item.filename);
+        recordHistory(item, 'completed', resolvedRange.label);
+      } else if (category === 'archive') {
+        setStatusPhaseLabel('Packaging Editable .framely Archive...');
+        const startWall = performance.now();
+        const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
+        const res = await exportFramelyArchive(project);
+        const filename = sanitizeExportFilename(effectiveFilenameStem, 'framely');
+        const url = URL.createObjectURL(res.blob);
+        const item: CompletedDownload = {
+          blob: res.blob,
+          filename,
+          extension: 'framely',
+          elapsedMs: performance.now() - startWall,
+          url,
+          diagnostics: {
+            encoderLabel: 'Uncompressed Store-Mode ZIP (.framely)',
+            encoderPath: 'store-zip',
+            hardwareAccelerationRequested: false,
+            hardwareAccelerationConfirmed: false,
+            softwareFallbackUsed: false,
+            exportDurationMs: performance.now() - startWall,
+            warningNotes: projectHasPrivacyOverlays(project) ? [UNREDACTED_ARCHIVE_WARNING] : [],
+          },
+        };
+        completed.push(item);
+        triggerDownload(url, item.filename);
+        recordHistory(item, 'completed');
+      } else if (format === 'batch') {
         const videoContainerLabel = confirmedWebmFallback ? 'WebM' : 'MP4';
         const jobs: { label: string; run: () => Promise<CompletedDownload> }[] = [];
 
@@ -484,8 +744,16 @@ export function ExportModal() {
             label: `Exporting 16:9 1080p60 ${videoContainerLabel}...`,
             run: () =>
               runVideoExport(
-                { ...project, canvasStyle: { ...project.canvasStyle, aspectRatio: '16:9' } },
-                { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
+                project,
+                {
+                  resolution: '1080p',
+                  fps: 60,
+                  quality: 'high',
+                  aspectRatioOverride: '16:9',
+                  includeCaptions,
+                  outputFilename: effectiveFilenameStem,
+                  allowSilentFallback,
+                },
                 controller.signal,
                 '16x9',
                 confirmedWebmFallback
@@ -497,14 +765,16 @@ export function ExportModal() {
             label: `Exporting 9:16 Vertical ${videoContainerLabel}...`,
             run: () =>
               runVideoExport(
+                project,
                 {
-                  ...project,
-                  canvasStyle: {
-                    ...project.canvasStyle,
-                    aspectRatio: '9:16',
-                  },
+                  resolution: '1080p',
+                  fps: 60,
+                  quality: 'high',
+                  aspectRatioOverride: '9:16',
+                  includeCaptions,
+                  outputFilename: effectiveFilenameStem,
+                  allowSilentFallback,
                 },
-                { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
                 controller.signal,
                 '9x16-vertical',
                 confirmedWebmFallback
@@ -516,14 +786,16 @@ export function ExportModal() {
             label: `Exporting 1:1 Square 1080p60 ${videoContainerLabel}...`,
             run: () =>
               runVideoExport(
+                project,
                 {
-                  ...project,
-                  canvasStyle: {
-                    ...project.canvasStyle,
-                    aspectRatio: '1:1',
-                  },
+                  resolution: '1080p',
+                  fps: 60,
+                  quality: 'high',
+                  aspectRatioOverride: '1:1',
+                  includeCaptions,
+                  outputFilename: effectiveFilenameStem,
+                  allowSilentFallback,
                 },
-                { resolution: '1080p', fps: 60, quality: 'high', allowSilentFallback },
                 controller.signal,
                 '1x1-square',
                 confirmedWebmFallback
@@ -533,19 +805,40 @@ export function ExportModal() {
         if (batchIncludeGif) {
           jobs.push({
             label: 'Exporting 720px 15fps GIF...',
-            run: () =>
-              exportAnimatedGif(
+            run: async () => {
+              const g = await exportAnimatedGif(
                 project,
-                { width: 720, fps: 15, loop: true },
-                setProgress,
+                {
+                  width: 720,
+                  fps: 15,
+                  loop: true,
+                  includeCaptions,
+                  outputFilename: effectiveFilenameStem,
+                },
+                (p) => setProgress(p),
                 controller.signal
-              ),
+              );
+              return { ...g, extension: 'gif' as const };
+            },
           });
         }
         if (batchIncludePng) {
           jobs.push({
             label: 'Capturing Cover PNG...',
-            run: () => renderThumbnailPngBlob(project),
+            run: async () => {
+              const img = await exportCompositeImageFrame(
+                project,
+                {
+                  format: 'png',
+                  timelineMs: currentTimeMs,
+                  resolution,
+                  includeCaptions,
+                  outputFilename: `${effectiveFilenameStem}-cover`,
+                },
+                controller.signal
+              );
+              return { ...img, extension: 'png' as const };
+            },
           });
         }
 
@@ -567,11 +860,14 @@ export function ExportModal() {
             const withUrl = { ...item, url };
             completed.push(withUrl);
             triggerDownload(url, item.filename);
+            recordHistory(withUrl, 'completed', 'Batch Pack');
             setBatchQueue((prev) =>
               prev.map((q, qIdx) => (qIdx === idx ? { ...q, status: 'done' } : q))
             );
           } catch (jobErr) {
-            const aborted = controller.signal.aborted || (jobErr instanceof DOMException && jobErr.name === 'AbortError');
+            const aborted =
+              controller.signal.aborted ||
+              (jobErr instanceof DOMException && jobErr.name === 'AbortError');
             setBatchQueue((prev) =>
               prev.map((q, qIdx) =>
                 qIdx === idx
@@ -587,18 +883,49 @@ export function ExportModal() {
       } else if (format === 'gif') {
         const res = await exportAnimatedGif(
           project,
-          { width: gifWidth, fps: gifFps, loop: gifLoop },
-          setProgress,
+          {
+            width: gifWidth,
+            fps: gifFps,
+            loop: gifLoop,
+            range: activeRangeSpec,
+            aspectRatioOverride,
+            includeCaptions,
+            outputFilename: effectiveFilenameStem,
+          },
+          (p) => {
+            setStatusPhaseLabel(
+              p.phase === 'muxing'
+                ? 'Finalizing GIF...'
+                : p.phase === 'validating'
+                ? 'Validating Output...'
+                : 'Encoding GIF Frames...'
+            );
+            setProgress(p);
+          },
           controller.signal
         );
         const url = URL.createObjectURL(res.blob);
-        completed.push({ ...res, url });
-        triggerDownload(url, res.filename);
+        const item: CompletedDownload = { ...res, extension: 'gif', url };
+        completed.push(item);
+        triggerDownload(url, item.filename);
+        recordHistory(item, 'completed', resolvedRange.label);
       } else {
         const useWebm = format === 'webm' || confirmedWebmFallback;
+        const videoSettings: ExportSettings = {
+          resolution,
+          fps,
+          quality,
+          ...(quality === 'custom' ? { customBitrateMbps } : {}),
+          aspectRatioOverride,
+          preferredWebmCodec,
+          includeCaptions,
+          range: activeRangeSpec,
+          outputFilename: effectiveFilenameStem,
+          allowSilentFallback,
+        };
         const estBytes = estimateExportBytes(
-          getEditedDurationMs(project.clips),
-          { resolution, fps, quality },
+          resolvedRange.durationMs,
+          videoSettings,
           projectExpectsAudio(project)
         );
         const shouldStream = !useWebm && (streamToDisk || estBytes > 150 * 1024 * 1024);
@@ -609,7 +936,7 @@ export function ExportModal() {
           'showSaveFilePicker' in window &&
           !navigator.webdriver
         ) {
-          const safeName = `${(project.title || 'demo').replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase()}.mp4`;
+          const safeName = sanitizeExportFilename(effectiveFilenameStem, 'mp4');
           const picker = window as Window & {
             showSaveFilePicker?: (opts: unknown) => Promise<FileSystemFileHandle>;
           };
@@ -629,12 +956,9 @@ export function ExportModal() {
         const res = await runVideoExport(
           project,
           {
-            resolution,
-            fps,
-            quality,
+            ...videoSettings,
             streamToDisk: shouldStream,
             directWritableStream,
-            allowSilentFallback,
           },
           controller.signal,
           undefined,
@@ -642,40 +966,43 @@ export function ExportModal() {
         );
         if (res.streamedToDisk) {
           completed.push(res);
+          recordHistory(res, 'completed', resolvedRange.label);
         } else {
           const url = URL.createObjectURL(res.blob);
-          completed.push({ ...res, url });
+          const item = { ...res, url };
+          completed.push(item);
           triggerDownload(url, res.filename);
+          recordHistory(item, 'completed', resolvedRange.label);
         }
       }
 
       setResults(completed);
-      addToast(
+      if (!dialogRef.current) addToast(
         completed.length > 1
-          ? `Batch exported ${completed.length} files`
+          ? `Exported ${completed.length} files`
           : `Exported ${completed[0].filename}`,
         'success'
       );
     } catch (err) {
       if (completed.length > 0) {
-        // Preserve already-finished outputs when a later batch item fails or is cancelled
         setResults(completed);
       } else {
         disposeDownloads(completed);
       }
       const failure = classifyExportError(err);
       if (failure.kind === 'abort') {
-        addToast(
-          completed.length > 0
-            ? `Batch cancelled — preserved ${completed.length} completed file${completed.length > 1 ? 's' : ''}`
-            : 'Export cancelled',
-          'info'
-        );
+        const message = completed.length > 0
+          ? `Export cancelled — preserved ${completed.length} completed file${completed.length > 1 ? 's' : ''}`
+          : 'Export cancelled';
+        if (dialogRef.current) setCancellation(message);
+        else addToast(message, 'info');
       } else {
         setExportError(failure.message);
-        addToast(failure.message, 'error');
+        // The inline retry alert already announces the error while the settings are visible.
+        if (!dialogRef.current || completed.length > 0) addToast(failure.message, 'error');
         if (
           failure.canOfferWebmFallback &&
+          category === 'video' &&
           (format === 'mp4' ||
             (format === 'batch' && (batchInclude169 || batchInclude916 || batchInclude11)))
         ) {
@@ -697,21 +1024,288 @@ export function ExportModal() {
       }
     } finally {
       setIsExporting(false);
+      useProjectStore.getState().endBusyOperation('export');
       setProgress(null);
       setBatchStatus('');
       abortRef.current = null;
     }
   };
 
+  // Sequential queue handlers with immutable project + settings snapshot
+  const enqueueJob = (kind: QueuedJobKind, aspectOverride?: AspectRatio, customLabel?: string) => {
+    const id = `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const snapshot = structuredClone(project);
+    const effAspect = aspectOverride ?? aspectRatioOverride;
+    const baseLabel =
+      customLabel ??
+      `${kind.toUpperCase()} · ${effAspect ?? project.canvasStyle.aspectRatio} · ${resolution.toUpperCase()} ${fps}fps (${resolvedRange.label})`;
+    const suffix = aspectOverride ? aspectOverride.replace(':', 'x') : undefined;
+    const stem = suffix ? `${effectiveFilenameStem}-${suffix}` : effectiveFilenameStem;
+
+    const job: ExportQueueJob = {
+      id,
+      label: baseLabel,
+      kind,
+      status: 'queued',
+      projectSnapshot: snapshot,
+      ...(kind === 'mp4' || kind === 'webm'
+        ? {
+            videoSettings: {
+              resolution,
+              fps,
+              quality,
+              customBitrateMbps: quality === 'custom' ? customBitrateMbps : undefined,
+              aspectRatioOverride: effAspect,
+              includeCaptions,
+              range: activeRangeSpec,
+              outputFilename: stem,
+              allowSilentFallback,
+              preferredWebmCodec,
+            },
+          }
+        : kind === 'audio'
+        ? {
+            audioSettings: {
+              format: audioFormat,
+              sampleRate: audioSampleRate,
+              channels: audioChannels,
+              range: activeRangeSpec,
+            },
+          }
+        : kind === 'subtitle'
+        ? {
+            subtitleSettings: {
+              format: subtitleFormat,
+              range: activeRangeSpec,
+            },
+          }
+        : {}),
+    };
+    setQueueJobs((prev) => [...prev, job]);
+    addToast(`Added "${baseLabel}" to Export Queue.`, 'info');
+  };
+
+  const enqueueAllChapters = () => {
+    const chapters = [...(project.chapters ?? [])].sort((a, b) => a.timeMs - b.timeMs);
+    if (chapters.length === 0) return;
+    const totalMs = getEffectiveProjectDurationMs(project);
+    const snapshot = structuredClone(project);
+    const newJobs: ExportQueueJob[] = chapters.map((ch, idx) => {
+      const next = chapters[idx + 1];
+      const range: ExportRangeSpec = {
+        mode: 'chapter',
+        chapterId: ch.id,
+        label: ch.title,
+        startMs: ch.timeMs,
+        endMs: next ? next.timeMs : totalMs,
+      };
+      return {
+        id: `q_ch_${idx}_${Date.now().toString(36)}`,
+        label: `Chapter ${idx + 1}: ${ch.title} (${format.toUpperCase()})`,
+        kind: format === 'webm' ? 'webm' : 'mp4',
+        status: 'queued',
+        projectSnapshot: snapshot,
+        videoSettings: {
+          resolution,
+          fps,
+          quality,
+          customBitrateMbps: quality === 'custom' ? customBitrateMbps : undefined,
+          aspectRatioOverride,
+          includeCaptions,
+          range,
+          outputFilename: `${effectiveFilenameStem}-ch${idx + 1}-${ch.title}`,
+          allowSilentFallback,
+          preferredWebmCodec,
+        },
+      };
+    });
+    setQueueJobs((prev) => [...prev, ...newJobs]);
+    addToast(`Queued ${newJobs.length} chapter exports.`, 'info');
+  };
+
+  const handleRunQueue = async () => {
+    const runnable = queueJobs.filter((j) => j.status === 'queued' || j.status === 'failed');
+    if (runnable.length === 0) return;
+
+    setResults((prev) => {
+      disposeDownloads(prev);
+      return [];
+    });
+    setExportError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsExporting(true);
+    useProjectStore.getState().beginBusyOperation('export');
+    const completed: CompletedDownload[] = [];
+
+    try {
+      for (let i = 0; i < queueJobs.length; i++) {
+        const job = queueJobs[i];
+        if (job.status !== 'queued' && job.status !== 'failed') continue;
+        if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+
+        setQueueJobs((prev) =>
+          prev.map((item) =>
+            item.id === job.id ? { ...item, status: 'running', errorMessage: undefined } : item
+          )
+        );
+        setBatchStatus(`Queue ${i + 1} of ${queueJobs.length} · ${job.label}`);
+
+        try {
+          // Verify all referenced source & companion media blobs still exist before starting queued job
+          if (job.kind === 'mp4' || job.kind === 'webm' || job.kind === 'gif' || job.kind === 'audio') {
+            const snap = job.projectSnapshot;
+            const requiredIds = new Set<string>();
+            if (snap.media.screenBlobId) requiredIds.add(snap.media.screenBlobId);
+            if (snap.media.webcamBlobId) requiredIds.add(snap.media.webcamBlobId);
+            for (const clip of snap.clips) {
+              if (!clip.isFreeze && clip.sourceBlobId) requiredIds.add(clip.sourceBlobId);
+            }
+            for (const vo of snap.voiceoverClips ?? []) {
+              if (vo.blobId) requiredIds.add(vo.blobId);
+            }
+            if (snap.musicTrack?.enabled && snap.musicTrack.sourceType === 'upload' && snap.musicTrack.blobId) {
+              requiredIds.add(snap.musicTrack.blobId);
+            }
+            for (const blobId of requiredIds) {
+              const rec = await loadMediaBlob(blobId);
+              if (!rec) {
+                throw new Error(
+                  `Source media for "${snap.title}" is missing from local storage (project or media may have been deleted).`
+                );
+              }
+            }
+          }
+          let out: CompletedDownload;
+          if ((job.kind === 'mp4' || job.kind === 'webm') && job.videoSettings) {
+            out = await runVideoExport(
+              job.projectSnapshot,
+              job.videoSettings,
+              controller.signal,
+              undefined,
+              job.kind === 'webm'
+            );
+          } else if (job.kind === 'audio' && job.audioSettings) {
+            const audioRes = await exportAudioOnly(
+              job.projectSnapshot,
+              {
+                ...job.audioSettings,
+                outputFilename: `${job.projectSnapshot.title || 'framely'}-audio`,
+              },
+              (p) =>
+                setProgress({
+                  phase: p.phase,
+                  currentFrame: p.processedChunks ?? 0,
+                  totalFrames: p.totalChunks ?? 1,
+                  percent: p.percent,
+                  elapsedMs: p.elapsedMs,
+                  etaMs: p.etaMs,
+                }),
+              controller.signal
+            );
+            out = {
+              blob: audioRes.blob,
+              filename: audioRes.filename,
+              extension: audioRes.format === 'webm-opus' ? 'webm' : audioRes.format,
+              elapsedMs: audioRes.elapsedMs,
+              hasAudioTrack: true,
+              audioCodec: audioRes.diagnostics.audioCodec as 'aac' | 'opus' | undefined,
+              diagnostics: audioRes.diagnostics,
+              validation: audioRes.validation,
+              cleanup: audioRes.cleanup,
+            };
+          } else if (job.kind === 'subtitle' && job.subtitleSettings) {
+            const subRes = exportSubtitleBlob(job.projectSnapshot, job.subtitleSettings.format, {
+              range: job.subtitleSettings.range
+                ? {
+                    startMs: job.subtitleSettings.range.startMs,
+                    endMs: job.subtitleSettings.range.endMs,
+                  }
+                : undefined,
+            });
+            out = {
+              blob: subRes.blob,
+              filename: subRes.filename,
+              extension: job.subtitleSettings.format,
+              elapsedMs: subRes.elapsedMs,
+            };
+          } else {
+            throw new Error('Unsupported queue job configuration.');
+          }
+
+          const url = URL.createObjectURL(out.blob);
+          const withUrl = { ...out, url };
+          completed.push(withUrl);
+          triggerDownload(url, withUrl.filename);
+          recordHistory(withUrl, 'completed', job.label);
+          setQueueJobs((prev) =>
+            prev.map((item) =>
+              item.id === job.id ? { ...item, status: 'done', outputFilename: withUrl.filename } : item
+            )
+          );
+        } catch (jobErr) {
+          const aborted =
+            controller.signal.aborted ||
+            (jobErr instanceof DOMException && jobErr.name === 'AbortError');
+          const msg = jobErr instanceof Error ? jobErr.message : 'Queue job failed';
+          setQueueJobs((prev) =>
+            prev.map((item) =>
+              item.id === job.id
+                ? { ...item, status: aborted ? 'cancelled' : 'failed', errorMessage: msg }
+                : item
+            )
+          );
+          if (aborted) throw jobErr;
+        }
+      }
+
+      if (completed.length > 0) {
+        setResults(completed);
+        addToast(`Queue finished: ${completed.length} file${completed.length > 1 ? 's' : ''} exported.`, 'success');
+      } else {
+        setExportError('No queued jobs completed successfully. Review failed items in Export Queue.');
+      }
+    } catch (err) {
+      if (completed.length > 0) setResults(completed);
+      const failure = classifyExportError(err);
+      if (failure.kind === 'abort') {
+        addToast('Queue cancelled; completed outputs preserved.', 'info');
+      }
+    } finally {
+      setIsExporting(false);
+      useProjectStore.getState().endBusyOperation('export');
+      setProgress(null);
+      setBatchStatus('');
+      abortRef.current = null;
+    }
+  };
+
+  const handleShareFile = async (item: CompletedDownload) => {
+    if (!capabilities?.webShareSupported || typeof File === 'undefined') return;
+    try {
+      const file = new File([item.blob], item.filename, {
+        type: item.blob.type || 'application/octet-stream',
+      });
+      if (navigator.canShare && !navigator.canShare({ files: [file] })) {
+        addToast('This device does not support sharing this file directly; use Save/Download.', 'info');
+        return;
+      }
+      await navigator.share({ files: [file], title: item.filename });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      addToast('Native share could not complete; use the Download button instead.', 'info');
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4">
+    <div data-theme={theme} className="framely-surface export-view fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
         aria-describedby="export-output-summary"
-        className="w-full max-w-lg max-h-[calc(100dvh_-_1rem)] sm:max-h-[90dvh] rounded-t-[var(--radius-media)] sm:rounded-[var(--radius-media)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] flex flex-col overflow-hidden"
+        className="w-full max-w-xl max-h-[calc(100dvh_-_0.75rem)] sm:max-h-[90dvh] rounded-t-[var(--radius-media)] sm:rounded-[var(--radius-media)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] shadow-[var(--shadow-dialog)] flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3 shrink-0 bg-[var(--bg-chrome)]">
@@ -723,29 +1317,36 @@ export function ExportModal() {
                 ? 'Rendering Locally'
                 : 'Export Video'}
             </h2>
-            <p id="export-output-summary" className="mt-1.5 text-sm font-medium text-[var(--text-primary)] tabular-nums">
-              Output {ratio === 'auto' ? 'at source ratio' : ratio} <span aria-hidden="true">·</span> {outputSpec}
+            <p id="export-output-summary" className="mt-1 text-sm font-medium text-[var(--text-primary)] tabular-nums truncate">
+              Output {effectiveRatio === 'auto' ? 'at source ratio' : effectiveRatio}{' '}
+              <span aria-hidden="true">·</span> {outputSpec}
             </p>
-            <p className="mt-1 text-xs text-[var(--text-muted)] tabular-nums">
-              Source {project.media.width} × {project.media.height}
-            </p>
+            {results.length === 0 && (
+              <p className="mt-0.5 text-xs text-[var(--text-muted)] tabular-nums truncate">
+                {sanitizeExportFilename(effectiveFilenameStem, expectedExt)} · {resolvedRange.label} ({(resolvedRange.durationMs / 1000).toFixed(1)}s) · Source {project.media.width} × {project.media.height}
+              </p>
+            )}
           </div>
           <button
             type="button"
             ref={closeRef}
             onClick={handleClose}
             aria-label="Close export modal"
-            className="size-10 inline-grid place-items-center shrink-0 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="size-11 sm:size-10 inline-grid place-items-center shrink-0 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="min-h-0 p-4 sm:p-5 space-y-5 overflow-y-auto overscroll-contain">
+        <div className="export-body min-h-0 p-3.5 sm:p-5 space-y-4 overflow-y-auto overscroll-contain">
+          {cancellation && !isExporting && (
+            <div className="export-cancelled" role="status">{cancellation}</div>
+          )}
           {!isExporting && results.length === 0 && (
             <>
               <LowStorageBanner active={isOpen} />
+
               {pendingFallback && (
                 <div
                   role="alert"
@@ -818,17 +1419,20 @@ export function ExportModal() {
                     <AlertTriangle className="w-4 h-4 text-[var(--status-danger-text)] shrink-0 mt-0.5" />
                     <span className="break-words">{exportError}</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleStartExport()}
-                    className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--status-danger)] hover:opacity-90 text-white font-semibold text-[11px] shrink-0 cursor-pointer"
-                  >
-                    Retry Export
-                  </button>
+                  {category !== 'queue' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStartExport()}
+                      className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--status-danger)] hover:opacity-90 text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+                    >
+                      Retry Export
+                    </button>
+                  )}
                 </div>
               )}
 
-              {format === 'mp4' &&
+              {category === 'video' &&
+                format === 'mp4' &&
                 webCodecsReady === true &&
                 mp4AudioSupport === null &&
                 projectExpectsAudio(project) && (
@@ -845,7 +1449,7 @@ export function ExportModal() {
                         </p>
                         <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
                           Neither AAC nor Opus WebCodecs AudioEncoder is supported here. Export WebM
-                          to preserve your audio track, or opt in to silent video-only MP4.
+                          or WAV Audio to preserve your audio track, or opt in to silent video-only MP4.
                         </p>
                       </div>
                     </div>
@@ -872,7 +1476,8 @@ export function ExportModal() {
                   </div>
                 )}
 
-              {format === 'mp4' &&
+              {category === 'video' &&
+                format === 'mp4' &&
                 webCodecsReady === true &&
                 mp4AudioSupport &&
                 mp4AudioSupport !== 'checking' &&
@@ -902,100 +1507,282 @@ export function ExportModal() {
                   </div>
                 )}
 
-
-              {/* Format Switcher */}
+              {/* 1. Output Category Switcher */}
               <div
                 role="group"
-                aria-label="Export format"
-                className="grid grid-cols-4 gap-1.5 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
+                aria-label="Output category"
+                className="flex items-center gap-1 overflow-x-auto pb-1 text-xs"
               >
-                <button
-                  type="button"
-                  aria-pressed={format === 'mp4'}
-                  onClick={() => setFormat('mp4')}
-                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    format === 'mp4'
-                      ? 'bg-[var(--action-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Film className="w-3.5 h-3.5" />
-                  MP4 Video
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={format === 'webm'}
-                  onClick={() => setFormat('webm')}
-                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    format === 'webm'
-                      ? 'bg-[var(--action-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Film className="w-3.5 h-3.5" />
-                  WebM
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={format === 'gif'}
-                  onClick={() => setFormat('gif')}
-                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    format === 'gif'
-                      ? 'bg-[var(--action-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <FileImage className="w-3.5 h-3.5" />
-                  GIF
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={format === 'batch'}
-                  onClick={() => setFormat('batch')}
-                  className={`py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    format === 'batch'
-                      ? 'bg-[var(--action-primary)] text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  Batch Pack
-                </button>
+                {(
+                  [
+                    { id: 'video', label: 'Video', icon: Film },
+                    { id: 'audio', label: 'Audio', icon: Music },
+                    { id: 'image', label: 'Image', icon: ImageIcon },
+                    { id: 'subtitles', label: 'Subtitles', icon: Captions },
+                    { id: 'archive', label: 'Archive', icon: Archive },
+                    { id: 'queue', label: `Queue${queueJobs.length ? ` (${queueJobs.length})` : ''}`, icon: ListChecks },
+                  ] as const
+                ).map((cat) => {
+                  const Icon = cat.icon;
+                  const active = category === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      data-testid={`export-category-${cat.id}`}
+                      aria-pressed={active}
+                      onClick={() => setCategory(cat.id)}
+                      className={`shrink-0 min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] border font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+                      {cat.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              {(format === 'mp4' || format === 'webm') && (
-                <>
-                  <div className="space-y-3 text-xs">
-                    <div className="space-y-1.5">
-                      <label className="text-[var(--text-secondary)] block">Resolution</label>
-                        <div className="grid grid-cols-3 gap-2">
-                        {(['720p', '1080p', '4k'] as ExportResolution[]).map((res) => (
-                          <button
-                            key={res}
-                            type="button"
-                            onClick={() => setResolution(res)}
-                            className={`py-2 rounded-[var(--radius-sm)] border font-medium uppercase cursor-pointer transition-colors ${
-                              resolution === res
-                                ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                                : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {res}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+              {category === 'video' && (
+                <div
+                  role="group"
+                  aria-label="Export format"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={format === 'mp4'}
+                    onClick={() => setFormat('mp4')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'mp4'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    MP4 Video
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={format === 'webm'}
+                    onClick={() => setFormat('webm')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'webm'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    WebM
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={format === 'gif'}
+                    onClick={() => setFormat('gif')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'gif'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <FileImage className="w-3.5 h-3.5" />
+                    GIF
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={format === 'batch'}
+                    onClick={() => setFormat('batch')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'batch'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    Batch Pack
+                  </button>
+                </div>
+              )}
 
-                    <div className="space-y-3">
+              {/* Output Filename & Range selector (shown across applicable output categories) */}
+              {category !== 'queue' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="space-y-1">
+                    <label htmlFor="export-filename-input" className="text-[11px] text-[var(--text-secondary)] block">
+                      Output Filename
+                    </label>
+                    <input
+                      id="export-filename-input"
+                      data-testid="export-filename-input"
+                      type="text"
+                      value={outputFilename}
+                      onChange={(e) => setOutputFilename(e.target.value)}
+                      placeholder={project.title || 'framely-export'}
+                      className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                  {(category === 'video' || category === 'audio' || category === 'subtitles') &&
+                    format !== 'batch' && (
+                      <div className="space-y-1">
+                        <label htmlFor="export-range-select" className="text-[11px] text-[var(--text-secondary)] block">
+                          Export Range
+                        </label>
+                        <select
+                          id="export-range-select"
+                          data-testid="export-range-select"
+                          value={rangeMode}
+                          onChange={(e) => setRangeMode(e.target.value as ExportRangeMode)}
+                          className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                        >
+                          <option value="full">Entire Project</option>
+                          <option value="range">Selected Timeline Range</option>
+                          {project.chapters && project.chapters.length > 0 && (
+                            <option value="chapter">Individual Chapter</option>
+                          )}
+                          <option value="clip">Individual Clip</option>
+                        </select>
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {rangeMode === 'range' &&
+                (category === 'video' || category === 'audio' || category === 'subtitles') &&
+                format !== 'batch' && (
+                  <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] grid grid-cols-2 gap-2 text-xs">
+                    <div className="space-y-1">
+                      <label htmlFor="export-range-start" className="text-[11px] text-[var(--text-secondary)] block">
+                        Start (seconds)
+                      </label>
+                      <input
+                        id="export-range-start"
+                        data-testid="export-range-start"
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={rangeStartSec}
+                        onChange={(e) => setRangeStartSec(e.target.value)}
+                        className="w-full px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] tabular-nums"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="export-range-end" className="text-[11px] text-[var(--text-secondary)] block">
+                        End (seconds)
+                      </label>
+                      <input
+                        id="export-range-end"
+                        data-testid="export-range-end"
+                        type="number"
+                        step="0.1"
+                        min="0.25"
+                        value={rangeEndSec}
+                        onChange={(e) => setRangeEndSec(e.target.value)}
+                        className="w-full px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
+              {rangeMode === 'chapter' &&
+                project.chapters &&
+                project.chapters.length > 0 &&
+                (category === 'video' || category === 'audio' || category === 'subtitles') &&
+                format !== 'batch' && (
+                  <div className="space-y-1 text-xs">
+                    <label htmlFor="export-chapter-select" className="text-[11px] text-[var(--text-secondary)] block">
+                      Select Chapter
+                    </label>
+                    <select
+                      id="export-chapter-select"
+                      data-testid="export-chapter-select"
+                      value={selectedChapterId}
+                      onChange={(e) => setSelectedChapterId(e.target.value)}
+                      className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                    >
+                      {project.chapters.map((ch, idx) => (
+                        <option key={ch.id} value={ch.id}>
+                          {idx + 1}. {ch.title} ({(ch.timeMs / 1000).toFixed(1)}s)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+              {rangeMode === 'clip' &&
+                (category === 'video' || category === 'audio' || category === 'subtitles') &&
+                format !== 'batch' && (
+                  <div className="space-y-1 text-xs">
+                    <label htmlFor="export-clip-select" className="text-[11px] text-[var(--text-secondary)] block">
+                      Select Clip
+                    </label>
+                    <select
+                      id="export-clip-select"
+                      data-testid="export-clip-select"
+                      value={selectedClipId}
+                      onChange={(e) => setSelectedClipId(e.target.value)}
+                      className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                    >
+                      {project.clips.map((c, idx) => {
+                        const b = getClipTimelineBounds(project.clips, idx);
+                        return (
+                          <option key={c.id} value={c.id}>
+                            Clip {idx + 1} ({(b.startMs / 1000).toFixed(1)}s – {(b.endMs / 1000).toFixed(1)}s)
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
+              {/* VIDEO CATEGORY */}
+              {category === 'video' && (
+                <>
+                  {(format === 'mp4' || format === 'webm') && (
+                    <div className="space-y-3 text-xs">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[var(--text-secondary)]">Resolution</label>
+                          {aspectRatioOverride && aspectRatioOverride !== 'auto' && (
+                            <button
+                              type="button"
+                              onClick={() => setAspectRatioOverride(undefined)}
+                              className="text-[11px] text-[var(--text-accent)] hover:underline cursor-pointer"
+                            >
+                              Reset output aspect ({project.canvasStyle.aspectRatio})
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-4 gap-2">
+                          {(['720p', '1080p', '1440p', '4k'] as ExportResolution[]).map((res) => (
+                            <button
+                              key={res}
+                              aria-pressed={resolution === res}
+                              type="button"
+                              onClick={() => setResolution(res)}
+                              className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium uppercase cursor-pointer transition-colors ${
+                                resolution === res
+                                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {res}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
                       <div className="space-y-1.5">
                         <label className="text-[var(--text-secondary)] block">Frame Rate</label>
-                        <div className="grid grid-cols-2 gap-2">
-                          {([30, 60] as ExportFps[]).map((f) => (
+                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                          {([24, 25, 30, 50, 60] as ExportFps[]).map((f) => (
                             <button
                               key={f}
+                              aria-pressed={fps === f}
                               type="button"
                               onClick={() => setFps(f)}
-                              className={`py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
+                              className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
                                 fps === f
                                   ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
                                   : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1009,17 +1796,19 @@ export function ExportModal() {
 
                       <div className="space-y-1.5">
                         <label className="text-[var(--text-secondary)] block">Bitrate Quality</label>
-                        <div className="grid grid-cols-4 gap-2">
+                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                           {(
                             [
                               { id: 'draft', label: 'Draft' },
                               { id: 'standard', label: 'Standard' },
                               { id: 'high', label: 'High' },
                               { id: 'lossless', label: 'Maximum' },
+                              { id: 'custom', label: 'Custom' },
                             ] as const
                           ).map((q) => (
                             <button
                               key={q.id}
+                              aria-pressed={quality === q.id}
                               type="button"
                               onClick={() => {
                                 setQuality(q.id);
@@ -1028,7 +1817,7 @@ export function ExportModal() {
                                   setFps(30);
                                 }
                               }}
-                              className={`py-2 px-2 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
+                              className={`min-h-9 py-2 px-2 rounded-[var(--radius-sm)] border text-xs font-medium cursor-pointer transition-colors ${
                                 quality === q.id
                                   ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
                                   : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1043,514 +1832,634 @@ export function ExportModal() {
                             Highest available bitrate. Larger files with reduced compression artifacts.
                           </p>
                         )}
-                      </div>
-                    </div>
-
-                      {(() => {
-                        const effectiveContainer = format === 'webm' ? 'webm' : 'mp4';
-                        const expectsAudio = projectExpectsAudio(project);
-                        const range = estimateExportSizeRange(
-                          getEditedDurationMs(project.clips),
-                          { resolution, fps, quality },
-                          expectsAudio,
-                          effectiveContainer
-                        );
-                        return (
-                          <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-0.5 text-xs text-[var(--text-secondary)]">
+                        {quality === 'custom' && (
+                          <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span>Approximate size range ({effectiveContainer.toUpperCase()} VBR)</span>
-                              <span
-                                data-testid="export-size-estimate"
-                                className="font-mono tabular-nums text-[var(--text-primary)]"
-                              >
-                                ~{formatBytes(range.lowBytes)} – {formatBytes(range.highBytes)}
-                              </span>
+                              <label htmlFor="custom-bitrate-input" className="text-[11px] text-[var(--text-secondary)]">
+                                Target Video Bitrate (Mbps, VBR {MIN_CUSTOM_BITRATE_MBPS}–{MAX_CUSTOM_BITRATE_MBPS})
+                              </label>
+                              <input
+                                id="custom-bitrate-input"
+                                data-testid="custom-bitrate-input"
+                                type="number"
+                                min={MIN_CUSTOM_BITRATE_MBPS}
+                                max={MAX_CUSTOM_BITRATE_MBPS}
+                                step="0.5"
+                                value={customBitrateMbps}
+                                onChange={(e) =>
+                                  setCustomBitrateMbps(
+                                    validateCustomBitrateMbps(parseFloat(e.target.value), resolution, fps)
+                                  )
+                                }
+                                className="w-20 px-2 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-right tabular-nums text-[var(--text-primary)]"
+                              />
                             </div>
                             <p className="text-[10px] text-[var(--text-muted)]">
-                              Depends on scene motion and encoder rate control ·{' '}
-                              {expectsAudio ? 'Includes audio mix' : 'Video only'}.
+                              Target bitrate guides browser VBR rate control; actual output size depends on scene motion.
                             </p>
                           </div>
-                        );
-                      })()}
-
-                    {format === 'mp4' && (
-                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
-                        <span>Stream Directly to Disk (Zero-RAM for 4K / Long Clips)</span>
-                        <input
-                          type="checkbox"
-                          checked={
-                            streamToDisk ||
-                            estimateExportBytes(
-                              getEditedDurationMs(project.clips),
-                              { resolution, fps, quality },
-                              projectExpectsAudio(project)
-                            ) >
-                              150 * 1024 * 1024
-                          }
-                          onChange={(e) => setStreamToDisk(e.target.checked)}
-                          className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
-                        />
-                      </label>
-                    )}
-
-                    <AdvancedSection title="Advanced Encoder & Fallback">
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs">
-                        <span className="flex items-center gap-2 text-[var(--text-secondary)] shrink-0">
-                          <Cpu className="w-4 h-4 text-[var(--text-accent)]" />
-                          Encoder Engine
-                        </span>
-                        {format === 'webm' ? (
-                          <span className="px-2 py-0.5 rounded-full bg-[var(--action-primary)]/15 text-[var(--text-accent)] border border-[var(--action-primary)]/30 font-medium">
-                            MediaRecorder WebM (Opus audio)
-                          </span>
-                        ) : webCodecsReady === null ? (
-                          <span className="text-[var(--text-muted)]">Checking...</span>
-                        ) : webCodecsReady ? (
-                          <span className="px-2 py-0.5 rounded-full bg-[var(--status-success)]/15 text-[var(--status-success-text)] border border-[var(--status-success)]/30 font-medium text-right">
-                            WebCodecs H.264 MP4
-                            {mp4AudioSupport && mp4AudioSupport !== 'checking'
-                              ? ` + ${mp4AudioSupport.muxerCodec.toUpperCase()}`
-                              : mp4AudioSupport === null
-                              ? ' (video only)'
-                              : ''}
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-[var(--status-warning)]/15 text-[var(--status-warning-text)] border border-[var(--status-warning)]/30 font-medium flex items-center gap-1">
-                            <AlertTriangle className="w-3 h-3" />
-                            WebCodecs MP4 unavailable
-                          </span>
                         )}
                       </div>
-                    </AdvancedSection>
-                  </div>
+
+                      {activeTranscriptCues > 0 && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                          <label className="inline-flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              data-testid="burn-captions-checkbox"
+                              checked={includeCaptions}
+                              onChange={(e) => setIncludeCaptions(e.target.checked)}
+                              className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
+                            />
+                            <span>
+                              {captionsWillBurnIn
+                                ? 'Burn styled captions into video frames'
+                                : project.captionConfig?.enabled
+                                ? 'Export clean video (captions omitted from video frames)'
+                                : 'Captions currently disabled in Studio'}
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setCategory('subtitles')}
+                            className="text-[var(--text-accent)] hover:underline shrink-0 cursor-pointer"
+                          >
+                            Export .SRT/.VTT
+                          </button>
+                        </div>
+                      )}
+
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Depends on scene motion and encoder rate control · {expectsAudio ? 'Includes audio mix' : 'Video only'}
+                        {sizeRange && <> · Est. temp storage ~{formatBytes(estimateConservativeOpfsRequirementBytes(sizeRange.highBytes))}</>}
+                      </p>
+
+                      {format === 'mp4' && (
+                        <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                          <span>Stream Directly to Disk (OPFS Streaming for 4K / Long Clips)</span>
+                          <input
+                            type="checkbox"
+                            checked={
+                              streamToDisk ||
+                              estimateExportBytes(
+                                resolvedRange.durationMs,
+                                { resolution, fps, quality, customBitrateMbps },
+                                projectExpectsAudio(project)
+                              ) >
+                                150 * 1024 * 1024
+                            }
+                            onChange={(e) => setStreamToDisk(e.target.checked)}
+                            className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
+                          />
+                        </label>
+                      )}
+
+                      <AdvancedSection title="Advanced Encoder & Capability Info">
+                        <div className="space-y-2 text-xs">
+                          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                            <span className="flex items-center gap-2 text-[var(--text-secondary)] shrink-0">
+                              <Cpu className="w-4 h-4 text-[var(--text-accent)]" />
+                              Encoder Engine
+                            </span>
+                            {format === 'webm' ? (
+                              <span className="px-2 py-0.5 rounded-full bg-[var(--action-primary)]/15 text-[var(--text-accent)] border border-[var(--action-primary)]/30 font-medium text-right">
+                                MediaRecorder WebM ({preferredWebmCodec.toUpperCase()} + Opus)
+                              </span>
+                            ) : webCodecsReady === null ? (
+                              <span className="text-[var(--text-muted)]">Checking...</span>
+                            ) : webCodecsReady ? (
+                              <span className="px-2 py-0.5 rounded-full bg-[var(--status-success)]/15 text-[var(--status-success-text)] border border-[var(--status-success)]/30 font-medium text-right">
+                                WebCodecs H.264 MP4
+                                {mp4AudioSupport && mp4AudioSupport !== 'checking'
+                                  ? ` + ${mp4AudioSupport.muxerCodec.toUpperCase()}`
+                                  : mp4AudioSupport === null
+                                  ? ' (video only)'
+                                  : ''}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-[var(--status-warning)]/15 text-[var(--status-warning-text)] border border-[var(--status-warning)]/30 font-medium flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" />
+                                WebCodecs MP4 unavailable
+                              </span>
+                            )}
+                          </div>
+
+                          {format === 'webm' && (
+                            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                              <span className="text-[var(--text-secondary)]">WebM Video Codec</span>
+                              <select
+                                aria-label="WebM video codec"
+                                value={preferredWebmCodec}
+                                onChange={(e) =>
+                                  setPreferredWebmCodec(e.target.value as 'auto' | 'vp9' | 'vp8')
+                                }
+                                className="px-2 py-1 rounded bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)]"
+                              >
+                                <option value="auto">Auto (VP9 preferred)</option>
+                                {capabilities?.webmVp9Supported !== false && (
+                                  <option value="vp9">VP9 (WebM)</option>
+                                )}
+                                {capabilities?.webmVp8Supported !== false && (
+                                  <option value="vp8">VP8 (Legacy WebM)</option>
+                                )}
+                              </select>
+                            </div>
+                          )}
+
+                          <p className="text-[10px] text-[var(--text-muted)] leading-relaxed">
+                            Hardware acceleration preference:{' '}
+                            {capabilities?.mp4H264HardwarePreferred
+                              ? 'Requested (`prefer-hardware` supported; browser driver confirms actual execution internally).'
+                              : 'Software or browser default path.'}{' '}
+                            AV1/HEVC/ProRes and external FFmpeg WASM runtimes are omitted to keep local offline exports lean and CSP-strict.
+                          </p>
+                        </div>
+                      </AdvancedSection>
+                    </div>
+                  )}
+
+                  {format === 'gif' && (
+                    <div className="space-y-3 text-xs">
+                      <div className="space-y-1.5">
+                        <label className="text-[var(--text-secondary)] block">GIF Width</label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {([480, 720, 1080] as const).map((w) => (
+                            <button
+                              key={w}
+                              onClick={() => setGifWidth(w)}
+                              className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
+                                gifWidth === w
+                                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {w}px
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-[var(--text-secondary)] block">GIF Frame Rate</label>
+                        <div className="grid grid-cols-3 gap-2">
+                          {([10, 15, 24] as const).map((f) => (
+                            <button
+                              key={f}
+                              onClick={() => setGifFps(f)}
+                              aria-pressed={gifFps === f}
+                              className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
+                                gifFps === f
+                                  ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {f} fps
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                        <span className="text-[var(--text-primary)]">Infinite Loop</span>
+                        <input
+                          type="checkbox"
+                          checked={gifLoop}
+                          onChange={(e) => setGifLoop(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-4 h-4"
+                        />
+                      </label>
+
+                      {(() => {
+                        const gEst = estimateGifOutputBytes(resolvedRange.durationMs, gifWidth, gifFps);
+                        return (
+                          <p className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                            GIF uses 256-color palette quantization (~{formatBytes(gEst.lowBytes)} – {formatBytes(gEst.highBytes)}) and has no audio track. Keep GIF clips short or use 480px/720px for smaller files.
+                          </p>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  {format === 'batch' && (
+                    <div className="space-y-2 text-xs">
+                      <p className="text-[var(--text-secondary)]">
+                        One-click sequential export across multiple outputs (your project composition stays untouched):
+                      </p>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                        <span className="text-[var(--text-primary)]">16:9 1080p60 MP4 (YouTube / Web)</span>
+                        <input
+                          type="checkbox"
+                          checked={batchInclude169}
+                          onChange={(e) => setBatchInclude169(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-4 h-4"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                        <span className="text-[var(--text-primary)]">9:16 Vertical 1080p60 MP4 (Reels / Shorts)</span>
+                        <input
+                          type="checkbox"
+                          checked={batchInclude916}
+                          onChange={(e) => setBatchInclude916(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-4 h-4"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                        <span className="text-[var(--text-primary)]">1:1 Square 1080p60 MP4 (LinkedIn / Feed)</span>
+                        <input
+                          type="checkbox"
+                          data-testid="batch-include-1x1"
+                          checked={batchInclude11}
+                          onChange={(e) => setBatchInclude11(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-4 h-4"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                        <span className="text-[var(--text-primary)]">720px 15fps Loop GIF (README / Docs)</span>
+                        <input
+                          type="checkbox"
+                          checked={batchIncludeGif}
+                          onChange={(e) => setBatchIncludeGif(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-4 h-4"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                        <span className="text-[var(--text-primary)]">High-Res Cover PNG Thumbnail</span>
+                        <input
+                          type="checkbox"
+                          checked={batchIncludePng}
+                          onChange={(e) => setBatchIncludePng(e.target.checked)}
+                          className="accent-[var(--action-primary)] w-4 h-4"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <ExportPresetPanel
+                    project={project}
+                    format={format}
+                    resolution={resolution}
+                    fps={fps}
+                    quality={quality}
+                    customBitrateMbps={customBitrateMbps}
+                    gifWidth={gifWidth}
+                    gifFps={gifFps}
+                    effectiveAspectRatio={effectiveRatio}
+                    selectedExportPresetId={selectedExportPresetId}
+                    applyPresetRecommendedCam={applyPresetRecommendedCam}
+                    customPresets={customPresets}
+                    isSavingPreset={isSavingPreset}
+                    newPresetName={newPresetName}
+                    renamingPresetId={renamingPresetId}
+                    renameDraft={renameDraft}
+                    webCodecsReady={webCodecsReady}
+                    aspectPreviewUrl={aspectPreviewUrl}
+                    isGeneratingAspectPreview={isGeneratingAspectPreview}
+                    onGenerateAspectPreview={async (aspect) => {
+                      if (isGeneratingAspectPreview) return;
+                      setIsGeneratingAspectPreview(true);
+                      const ac = new AbortController();
+                      try {
+                        const res = await exportCompositeImageFrame(
+                          project,
+                          {
+                            format: 'png',
+                            timelineMs: currentTimeMs,
+                            resolution: '720p',
+                            aspectRatioOverride: aspect,
+                            includeCaptions,
+                          },
+                          ac.signal
+                        );
+                        const nextUrl = URL.createObjectURL(res.blob);
+                        if (aspectPreviewUrlRef.current) URL.revokeObjectURL(aspectPreviewUrlRef.current);
+                        setAspectPreviewUrl(nextUrl);
+                      } catch (err) {
+                        addToast(
+                          err instanceof Error ? err.message : 'Unable to preview output aspect.',
+                          'error'
+                        );
+                      } finally {
+                        setIsGeneratingAspectPreview(false);
+                      }
+                    }}
+                    onSelectBuiltInPreset={(presetId) => {
+                      if (aspectPreviewUrlRef.current) {
+                        URL.revokeObjectURL(aspectPreviewUrlRef.current);
+                        setAspectPreviewUrl(null);
+                      }
+                      const preset = PUBLISHING_EXPORT_PRESETS.find((p) => p.id === presetId);
+                      if (!preset) return;
+                      setSelectedExportPresetId(preset.id);
+                      setFormat(preset.format);
+                      setResolution(preset.resolution);
+                      setFps(preset.fps);
+                      if (preset.gifWidth) setGifWidth(preset.gifWidth);
+                      if (preset.gifFps) setGifFps(preset.gifFps);
+                      setQuality(preset.quality);
+                      setAspectRatioOverride(
+                        preset.aspectRatio === 'auto' ? undefined : preset.aspectRatio
+                      );
+                    }}
+                    onSelectCustomPreset={(cp) => {
+                      setSelectedExportPresetId(cp.id);
+                      setFormat(cp.format);
+                      setResolution(cp.resolution);
+                      setFps(cp.fps);
+                      if (cp.gifWidth) setGifWidth(cp.gifWidth);
+                      if (cp.gifFps) setGifFps(cp.gifFps);
+                      setQuality(cp.quality);
+                      if (cp.customBitrateMbps) setCustomBitrateMbps(cp.customBitrateMbps);
+                      setAspectRatioOverride(cp.aspectRatio === 'auto' ? undefined : cp.aspectRatio);
+                    }}
+                    onApplyOverrideToProject={(aspect, includeRec) => {
+                      if (selectedExportPresetId && includeRec) {
+                        applyPublishingPreset(selectedExportPresetId, true);
+                      } else {
+                        updateCanvasStyle({ aspectRatio: aspect });
+                      }
+                      addToast(`Applied ${aspect} aspect ratio to saved project.`, 'success');
+                    }}
+                    onSetApplyPresetRecommendedCam={setApplyPresetRecommendedCam}
+                    onSetCustomPresets={setCustomPresets}
+                    onSetSelectedExportPresetId={setSelectedExportPresetId}
+                    onSetIsSavingPreset={setIsSavingPreset}
+                    onSetNewPresetName={setNewPresetName}
+                    onSetRenamingPresetId={setRenamingPresetId}
+                    onSetRenameDraft={setRenameDraft}
+                    onToast={addToast}
+                  />
                 </>
               )}
 
-              {format === 'gif' && (
-                <div className="space-y-3 text-xs">
-                  <div className="space-y-1.5">
-                    <label className="text-[var(--text-secondary)] block">GIF Width</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {([480, 720, 1080] as const).map((w) => (
-                        <button
-                          key={w}
-                          onClick={() => setGifWidth(w)}
-                          className={`py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
-                            gifWidth === w
-                              ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {w}px
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[var(--text-secondary)] block">GIF Frame Rate</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {([10, 15, 24] as const).map((f) => (
-                        <button
-                          key={f}
-                          onClick={() => setGifFps(f)}
-                          className={`py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
-                            gifFps === f
-                              ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
-                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {f} fps
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
-                    <span className="text-[var(--text-primary)]">Infinite Loop</span>
-                    <input
-                      type="checkbox"
-                      checked={gifLoop}
-                      onChange={(e) => setGifLoop(e.target.checked)}
-                      className="accent-[var(--action-primary)] w-4 h-4"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {format === 'batch' && (
-                <div className="space-y-2 text-xs">
-                  <p className="text-[var(--text-secondary)]">
-                    One-click sequential export across all launch channels:
-                  </p>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
-                    <span className="text-[var(--text-primary)]">16:9 1080p60 MP4 (YouTube / Web)</span>
-                    <input
-                      type="checkbox"
-                      checked={batchInclude169}
-                      onChange={(e) => setBatchInclude169(e.target.checked)}
-                      className="accent-[var(--action-primary)] w-4 h-4"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
-                    <span className="text-[var(--text-primary)]">9:16 Vertical 1080p60 MP4 (Reels / Shorts)</span>
-                    <input
-                      type="checkbox"
-                      checked={batchInclude916}
-                      onChange={(e) => setBatchInclude916(e.target.checked)}
-                      className="accent-[var(--action-primary)] w-4 h-4"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
-                    <span className="text-[var(--text-primary)]">1:1 Square 1080p60 MP4 (LinkedIn / Feed)</span>
-                    <input
-                      type="checkbox"
-                      data-testid="batch-include-1x1"
-                      checked={batchInclude11}
-                      onChange={(e) => setBatchInclude11(e.target.checked)}
-                      className="accent-[var(--action-primary)] w-4 h-4"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
-                    <span className="text-[var(--text-primary)]">720px 15fps Loop GIF (README / Docs)</span>
-                    <input
-                      type="checkbox"
-                      checked={batchIncludeGif}
-                      onChange={(e) => setBatchIncludeGif(e.target.checked)}
-                      className="accent-[var(--action-primary)] w-4 h-4"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
-                    <span className="text-[var(--text-primary)]">High-Res Cover PNG Thumbnail</span>
-                    <input
-                      type="checkbox"
-                      checked={batchIncludePng}
-                      onChange={(e) => setBatchIncludePng(e.target.checked)}
-                      className="accent-[var(--action-primary)] w-4 h-4"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {/* Publishing & Custom Export Presets (Format + Export Settings, Explicit Disclosure) */}
-              <div className="space-y-2.5">
-                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                  <p className="text-sm text-[var(--text-primary)] font-medium">
-                    Export Presets
-                  </p>
-                  <div className="flex items-center gap-1.5">
-                    {format !== 'batch' && (
+              {/* AUDIO-ONLY CATEGORY */}
+              {category === 'audio' && (
+                <div className="space-y-3 text-xs" data-testid="export-audio-panel">
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'wav', label: 'WAV PCM' },
+                        { id: 'm4a', label: 'M4A (AAC/Opus)', disabled: mp4AudioSupport === null },
+                        { id: 'webm-opus', label: 'Opus WebM' },
+                      ] as const
+                    ).map((af) => (
                       <button
+                        key={af.id}
+                        aria-pressed={audioFormat === af.id}
                         type="button"
-                        data-testid="save-custom-export-preset-btn"
-                        onClick={() => {
-                          setIsSavingPreset((v) => !v);
-                          setNewPresetName(`${ratio === 'auto' ? 'Auto' : ratio} ${resolution.toUpperCase()} ${format.toUpperCase()}`);
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-accent)] cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Save Current
-                      </button>
-                    )}
-                    {customPresets.length > 0 && (
-                      <button
-                        type="button"
-                        data-testid="restore-default-export-presets-btn"
-                        onClick={() => {
-                          const cleared = clearCustomExportPresets();
-                          setCustomPresets(cleared);
-                          if (selectedExportPresetId?.startsWith('custom_exp_')) {
-                            setSelectedExportPresetId(null);
-                          }
-                          addToast('Custom export presets cleared; built-in defaults preserved.', 'info');
-                        }}
-                        title="Remove all custom export presets and keep built-in defaults"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Reset
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {isSavingPreset && format !== 'batch' && (
-                  <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/40 flex items-center gap-2">
-                    <input
-                      type="text"
-                      data-testid="custom-export-preset-name-input"
-                      value={newPresetName}
-                      onChange={(e) => setNewPresetName(e.target.value)}
-                      placeholder="Preset name..."
-                      aria-label="Custom export preset name"
-                      className="flex-1 min-w-0 bg-[var(--bg-panel)] border border-[var(--border-subtle)] rounded-[var(--radius-xs)] px-2 py-1 text-xs text-[var(--text-primary)]"
-                    />
-                    <button
-                      type="button"
-                      data-testid="confirm-save-export-preset-btn"
-                      onClick={() => {
-                        const trimmed = newPresetName.trim();
-                        if (!trimmed) return;
-                        const now = Date.now();
-                        const preset: CustomExportPreset = {
-                          id: `custom_exp_${now.toString(36)}`,
-                          name: trimmed,
-                          aspectRatio: ratio,
-                          format,
-                          resolution,
-                          fps,
-                          gifWidth,
-                          gifFps,
-                          quality,
-                          createdAt: now,
-                          updatedAt: now,
-                        };
-                        const next = [preset, ...customPresets];
-                        persistCustomExportPresets(next);
-                        setCustomPresets(next);
-                        setSelectedExportPresetId(preset.id);
-                        setIsSavingPreset(false);
-                        setNewPresetName('');
-                        addToast(`Saved export preset "${trimmed}".`, 'success');
-                      }}
-                      className="px-2.5 py-1 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white text-xs font-medium cursor-pointer"
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsSavingPreset(false)}
-                      className="px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-
-                {customPresets.length > 0 && (
-                  <div className="space-y-1.5" data-testid="custom-export-presets-list">
-                    <p className="text-[11px] font-medium text-[var(--text-muted)]">Saved Custom Presets</p>
-                    {customPresets.map((cp) => {
-                      const active = selectedExportPresetId === cp.id;
-                      const mp4Unsupported = cp.format === 'mp4' && webCodecsReady === false;
-                      return (
-                        <div
-                          key={cp.id}
-                          data-testid={`custom-export-preset-${cp.id}`}
-                          className={`p-2 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 transition-colors ${
-                            active
-                              ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)]'
-                              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)]'
-                          }`}
-                        >
-                          {renamingPresetId === cp.id ? (
-                            <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                              <input
-                                type="text"
-                                value={renameDraft}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                aria-label="Rename custom export preset"
-                                className="flex-1 min-w-0 bg-[var(--bg-panel)] border border-[var(--border-subtle)] rounded px-2 py-0.5 text-xs text-[var(--text-primary)]"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextName = renameDraft.trim();
-                                  if (nextName) {
-                                    const next = customPresets.map((p) =>
-                                      p.id === cp.id ? { ...p, name: nextName, updatedAt: Date.now() } : p
-                                    );
-                                    persistCustomExportPresets(next);
-                                    setCustomPresets(next);
-                                  }
-                                  setRenamingPresetId(null);
-                                }}
-                                className="px-2 py-0.5 rounded bg-[var(--action-primary)] text-white text-[11px] cursor-pointer"
-                              >
-                                OK
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedExportPresetId(cp.id);
-                                  setFormat(cp.format);
-                                  setResolution(cp.resolution);
-                                  setFps(cp.fps);
-                                  if (cp.gifWidth) setGifWidth(cp.gifWidth);
-                                  if (cp.gifFps) setGifFps(cp.gifFps);
-                                  setQuality(cp.quality);
-                                  if (cp.aspectRatio !== 'auto' && cp.aspectRatio !== ratio) {
-                                    updateCanvasStyle({ aspectRatio: cp.aspectRatio as AspectRatio });
-                                  }
-                                }}
-                                className="flex-1 min-w-0 text-left cursor-pointer"
-                              >
-                                <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                                  {cp.name}
-                                </div>
-                                <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                                  {cp.aspectRatio} · {cp.format.toUpperCase()} · {cp.format === 'gif' ? `${cp.gifWidth ?? 720}px ${cp.gifFps ?? 15}fps` : `${cp.resolution.toUpperCase()} ${cp.fps}fps`} ({formatExportQualityLabel(cp.quality)})
-                                  {mp4Unsupported ? ' — MP4 WebCodecs unsupported in this browser' : ''}
-                                </div>
-                              </button>
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                {active && format !== 'batch' && (
-                                  <button
-                                    type="button"
-                                    title="Update preset with current settings"
-                                    onClick={() => {
-                                      const next = customPresets.map((p) =>
-                                        p.id === cp.id
-                                          ? {
-                                              ...p,
-                                              aspectRatio: ratio,
-                                              format,
-                                              resolution,
-                                              fps,
-                                              gifWidth,
-                                              gifFps,
-                                              quality,
-                                              updatedAt: Date.now(),
-                                            }
-                                          : p
-                                      );
-                                      persistCustomExportPresets(next);
-                                      setCustomPresets(next);
-                                      addToast(`Updated "${cp.name}".`, 'success');
-                                    }}
-                                    className="px-1.5 py-0.5 rounded text-[10px] font-medium text-[var(--text-accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                  >
-                                    Update
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  aria-label={`Rename ${cp.name}`}
-                                  title="Rename preset"
-                                  onClick={() => {
-                                    setRenamingPresetId(cp.id);
-                                    setRenameDraft(cp.name);
-                                  }}
-                                  className="size-7 inline-grid place-items-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Duplicate ${cp.name}`}
-                                  title="Duplicate preset"
-                                  onClick={() => {
-                                    const now = Date.now();
-                                    const copy: CustomExportPreset = {
-                                      ...cp,
-                                      id: `custom_exp_${now.toString(36)}`,
-                                      name: `${cp.name} (Copy)`,
-                                      createdAt: now,
-                                      updatedAt: now,
-                                    };
-                                    const next = [copy, ...customPresets];
-                                    persistCustomExportPresets(next);
-                                    setCustomPresets(next);
-                                  }}
-                                  className="size-7 inline-grid place-items-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                >
-                                  <Copy className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Delete ${cp.name}`}
-                                  title="Delete preset"
-                                  onClick={() => {
-                                    const next = customPresets.filter((p) => p.id !== cp.id);
-                                    persistCustomExportPresets(next);
-                                    setCustomPresets(next);
-                                    if (selectedExportPresetId === cp.id) setSelectedExportPresetId(null);
-                                  }}
-                                  className="size-7 inline-grid place-items-center rounded text-[var(--text-secondary)] hover:text-[var(--status-danger-text)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Built-in export presets">
-                  {PUBLISHING_EXPORT_PRESETS.map((preset) => {
-                    const active = selectedExportPresetId === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        data-testid={`export-preset-${preset.id}`}
-                        aria-pressed={active}
-                        onClick={() => {
-                          setSelectedExportPresetId(preset.id);
-                          setFormat(preset.format);
-                          setResolution(preset.resolution);
-                          setFps(preset.fps);
-                          if (preset.gifFps) setGifFps(preset.gifFps);
-                          setQuality(preset.quality);
-                          applyPublishingPreset(
-                            preset.id,
-                            Boolean(preset.recommendedComposition && applyPresetRecommendedCam)
-                          );
-                        }}
-                        className={`p-2 rounded-[var(--radius-sm)] border text-left transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                        data-testid={`audio-format-${af.id}`}
+                        disabled={'disabled' in af && af.disabled}
+                        onClick={() => setAudioFormat(af.id)}
+                        className={`min-h-9 py-2 px-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors disabled:opacity-45 ${
+                          audioFormat === af.id
+                            ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
                             : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
-                        <div className="text-xs font-medium text-[var(--text-primary)] leading-snug">
-                          {preset.name}
-                        </div>
-                        <div className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
-                          {preset.destination}
-                        </div>
+                        {af.label}
                       </button>
-                    );
-                  })}
-                </div>
-                {selectedExportPresetId && (() => {
-                  const activePreset = PUBLISHING_EXPORT_PRESETS.find((p) => p.id === selectedExportPresetId);
-                  if (!activePreset) return null;
-                  return (
-                    <div
-                      data-testid="export-preset-disclosure"
-                      className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] space-y-1.5"
-                    >
-                      <p>{activePreset.disclosure}</p>
-                      {activePreset.recommendedComposition && project.media.webcamBlobId && (
-                        <label className="inline-flex items-center gap-2 text-[11px] text-[var(--text-primary)] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={applyPresetRecommendedCam}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setApplyPresetRecommendedCam(checked);
-                              if (checked) {
-                                applyPublishingPreset(activePreset.id, true);
-                              }
-                            }}
-                            className="accent-[var(--action-primary)] w-3.5 h-3.5 cursor-pointer"
-                          />
-                          <span>Apply recommended 9:16 Vertical Stack camera layout</span>
-                        </label>
-                      )}
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label htmlFor="audio-sample-rate" className="text-[11px] text-[var(--text-secondary)] block">
+                        Sample Rate
+                      </label>
+                      <select
+                        id="audio-sample-rate"
+                        data-testid="audio-sample-rate"
+                        value={audioSampleRate}
+                        onChange={(e) => setAudioSampleRate(Number(e.target.value) as 44100 | 48000)}
+                        className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      >
+                        <option value={48000}>48 kHz (Video Standard)</option>
+                        <option value={44100}>44.1 kHz (Audio / CD)</option>
+                      </select>
                     </div>
-                  );
-                })()}
-              </div>
+                    <div className="space-y-1">
+                      <label htmlFor="audio-channels" className="text-[11px] text-[var(--text-secondary)] block">
+                        Channels
+                      </label>
+                      <select
+                        id="audio-channels"
+                        data-testid="audio-channels"
+                        value={audioChannels}
+                        onChange={(e) => setAudioChannels(Number(e.target.value) as 1 | 2)}
+                        className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      >
+                        <option value={2}>Stereo (2 channels)</option>
+                        <option value={1}>Mono (1 channel downmix)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1 text-[11px] text-[var(--text-secondary)]">
+                    <div className="flex items-center justify-between">
+                      <span>Estimated audio size</span>
+                      <span className="font-mono text-[var(--text-primary)]">
+                        ~{formatBytes(
+                          estimateAudioOutputBytes(
+                            resolvedRange.durationMs,
+                            audioFormat,
+                            audioSampleRate,
+                            audioChannels
+                          )
+                        )}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[var(--text-muted)]">
+                      Includes non-muted source clips, voiceovers, music bed, click SFX, Voice Enhance, and fades. Muted tracks remain excluded.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* STILL IMAGE CATEGORY */}
+              {category === 'image' && (
+                <div className="space-y-3 text-xs" data-testid="export-image-panel">
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'png', label: 'PNG (Lossless)' },
+                        { id: 'jpeg', label: 'JPEG' },
+                        { id: 'webp', label: 'WebP', disabled: capabilities?.webpSupported === false },
+                      ] as const
+                    ).map((im) => (
+                      <button
+                        key={im.id}
+                        aria-pressed={imageFormat === im.id}
+                        type="button"
+                        data-testid={`image-format-${im.id}`}
+                        disabled={'disabled' in im && im.disabled}
+                        onClick={() => setImageFormat(im.id)}
+                        className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors disabled:opacity-45 ${
+                          imageFormat === im.id
+                            ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {im.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label htmlFor="image-frame-sec" className="text-[11px] text-[var(--text-secondary)] block">
+                        Frame Timestamp (sec)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="image-frame-sec"
+                          data-testid="image-frame-sec"
+                          type="number"
+                          step="0.05"
+                          min="0"
+                          value={imageFrameSec}
+                          onChange={(e) => setImageFrameSec(e.target.value)}
+                          className="w-full min-h-9 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs tabular-nums text-[var(--text-primary)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setImageFrameSec((currentTimeMs / 1000).toFixed(2))}
+                          className="px-2 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] shrink-0 cursor-pointer"
+                        >
+                          Playhead
+                        </button>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-[var(--text-secondary)] block">Resolution</label>
+                      <select
+                        aria-label="Image resolution"
+                        value={resolution}
+                        onChange={(e) => setResolution(e.target.value as ExportResolution)}
+                        className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="720p">720p</option>
+                        <option value="1080p">1080p</option>
+                        <option value="1440p">1440p</option>
+                        <option value="4k">4K</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* SUBTITLES CATEGORY */}
+              {category === 'subtitles' && (
+                <div className="space-y-3 text-xs" data-testid="export-subtitles-panel">
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'srt', label: 'SubRip (.srt)' },
+                        { id: 'vtt', label: 'WebVTT (.vtt)' },
+                        { id: 'txt', label: 'Transcript (.txt)' },
+                      ] as const
+                    ).map((sf) => (
+                      <button
+                        key={sf.id}
+                        aria-pressed={subtitleFormat === sf.id}
+                        type="button"
+                        data-testid={`subtitle-format-${sf.id}`}
+                        onClick={() => setSubtitleFormat(sf.id)}
+                        className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
+                          subtitleFormat === sf.id
+                            ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {sf.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {subtitleFormat === 'txt' && (
+                    <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] cursor-pointer">
+                      <span className="text-[var(--text-primary)]">Include timestamps in plain text</span>
+                      <input
+                        type="checkbox"
+                        checked={includeTxtTimestamps}
+                        onChange={(e) => setIncludeTxtTimestamps(e.target.checked)}
+                        className="accent-[var(--action-primary)] w-4 h-4"
+                      />
+                    </label>
+                  )}
+
+                  {activeTranscriptCues === 0 ? (
+                    <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 text-[11px] text-[var(--status-warning-text)]">
+                      No captions or transcript entries exist in this project yet. Open the{' '}
+                      <strong>Captions</strong> tab in Studio to generate captions or import an `.srt`/`.vtt` file.
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Uses your edited timeline timing (deleted cuts are omitted and selected-range timestamps rebase cleanly to 00:00). Note: standalone subtitle files do not modify or embed muxed tracks inside MP4 containers.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* EDITABLE PROJECT ARCHIVE CATEGORY */}
+              {category === 'archive' && (
+                <div className="space-y-3 text-xs" data-testid="export-archive-panel">
+                  <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5">
+                    <p className="font-medium text-[var(--text-primary)]">Portable .framely Editable Archive</p>
+                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                      Bundles `project.json` and your original source media into a standard store-mode ZIP archive for backup or moving projects between browsers.
+                    </p>
+                  </div>
+                  {projectHasPrivacyOverlays(project) && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 text-[11px] text-[var(--status-warning-text)]"
+                    >
+                      {UNREDACTED_ARCHIVE_WARNING}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* QUEUE CATEGORY */}
+              {category === 'queue' && (
+                <ExportQueuePanel
+                  jobs={queueJobs}
+                  isRunning={isExporting}
+                  hasCaptions={activeTranscriptCues > 0}
+                  hasChapters={(project.chapters?.length ?? 0) > 0}
+                  onAddCurrentConfigJob={enqueueJob}
+                  onAddAllChaptersJobs={enqueueAllChapters}
+                  onRemoveJob={(id) => setQueueJobs((prev) => prev.filter((j) => j.id !== id))}
+                  onMoveJob={(id, dir) => {
+                    setQueueJobs((prev) => {
+                      const idx = prev.findIndex((j) => j.id === id);
+                      if (idx === -1) return prev;
+                      const target = idx + dir;
+                      if (target < 0 || target >= prev.length) return prev;
+                      const copy = [...prev];
+                      const [moved] = copy.splice(idx, 1);
+                      copy.splice(target, 0, moved);
+                      return copy;
+                    });
+                  }}
+                  onRetryJob={(id) =>
+                    setQueueJobs((prev) =>
+                      prev.map((j) => (j.id === id ? { ...j, status: 'queued', errorMessage: undefined } : j))
+                    )
+                  }
+                  onRunQueue={() => void handleRunQueue()}
+                  onClearDoneJobs={() =>
+                    setQueueJobs((prev) => prev.filter((j) => j.status === 'queued' || j.status === 'running'))
+                  }
+                />
+              )}
+
+              <AdvancedSection title={`Export History (${historyEntries.length})`}>
+                <ExportHistoryPanel
+                  entries={historyEntries}
+                  onRemoveEntry={(id) => setHistoryEntries(removeExportHistoryEntry(id))}
+                  onClearAll={() => setHistoryEntries(clearExportHistory())}
+                />
+              </AdvancedSection>
             </>
           )}
 
@@ -1589,38 +2498,34 @@ export function ExportModal() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-2 text-[var(--text-primary)] font-medium capitalize">
-                  <Loader2 className="w-4 h-4 motion-safe:animate-spin text-[var(--text-accent)]" />
-                  {progress?.phase === 'encoding'
-                    ? 'Rendering & Encoding Frames...'
-                    : progress?.phase === 'audio'
-                    ? 'Encoding Audio Track...'
-                    : progress?.phase === 'muxing'
-                    ? 'Muxing Container...'
-                    : 'Preparing Media...'}
+              <div className="flex items-center justify-between text-xs gap-2">
+                <span className="flex items-center gap-2 text-[var(--text-primary)] font-medium min-w-0 truncate">
+                  <Loader2 className="w-4 h-4 motion-safe:animate-spin text-[var(--text-accent)] shrink-0" />
+                  {statusPhaseLabel}
                 </span>
-                <span className="font-mono text-[var(--text-accent)] font-semibold flex items-center gap-2">
+                <span className="font-mono text-[var(--text-accent)] font-semibold flex items-center gap-2 shrink-0">
                   {progress?.speedMultiplier && progress.speedMultiplier > 0 && (
                     <span className="text-[11px] text-[var(--status-success-text)] font-normal">
                       {progress.speedMultiplier.toFixed(1)}x realtime
                     </span>
                   )}
-                  <span>{progress?.percent ?? 0}%</span>
+                  <span>{Math.min(99, progress?.percent ?? 0)}%</span>
                 </span>
               </div>
 
-              <div className="h-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
+              <div role="progressbar" aria-label="Export progress" aria-valuenow={Math.min(99, progress?.percent ?? 0)} className="h-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
                 <div
                   className="h-full bg-[var(--action-primary)] transition-all duration-150"
-                  style={{ width: `${progress?.percent ?? 0}%` }}
+                  style={{ width: `${Math.min(99, progress?.percent ?? 0)}%` }}
                 />
               </div>
 
               {progress && (
                 <div className="grid grid-cols-3 gap-2 text-xs font-mono text-[var(--text-secondary)]">
                   <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                    <span className="block text-[10px] text-[var(--text-muted)] uppercase">Frames</span>
+                    <span className="block text-[10px] text-[var(--text-muted)] uppercase">
+                      {category === 'audio' ? 'Chunks' : 'Frames'}
+                    </span>
                     {progress.currentFrame} / {progress.totalFrames}
                   </div>
                   <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
@@ -1634,9 +2539,14 @@ export function ExportModal() {
                 </div>
               )}
 
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Keep this browser tab open until rendering and file validation finish. If encoding feels slow, lower resolution or frame rate.
+              </p>
+
               <button
+                type="button"
                 onClick={() => abortRef.current?.abort()}
-                className="w-full py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+                className="w-full min-h-11 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
               >
                 Cancel Export
               </button>
@@ -1645,113 +2555,193 @@ export function ExportModal() {
 
           {results.length > 0 && (
             <div className="space-y-4" role="status" aria-live="polite">
-              <div className="space-y-2 max-h-48 overflow-y-auto">
+              <div className="space-y-2 max-h-60 overflow-y-auto">
                 {results.map((item) => (
                   <div
                     key={item.filename}
-                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-chrome)] border border-[var(--border-subtle)] flex items-center gap-3"
+                    className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-chrome)] border border-[var(--border-subtle)] space-y-1.5"
                   >
-                    <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)] shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                        {item.filename}
-                      </p>
-                      <p className="text-xs text-[var(--status-success-text)] tabular-nums">
-                        Measured output: {formatBytes(item.blob.size)} · rendered in{' '}
-                        {(item.elapsedMs / 1000).toFixed(1)}s
-                        {item.hasAudioTrack !== undefined &&
-                          ` · ${
-                            item.hasAudioTrack
-                              ? `Video + ${item.audioCodec?.toUpperCase() ?? 'Audio'}`
-                              : 'Video only'
-                          }`}
-                      </p>
+                    <div className="flex items-center gap-3">
+                      <CheckCircle2 className="w-5 h-5 text-[var(--status-success-text)] shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                          {item.filename}
+                        </p>
+                        <p className="text-xs text-[var(--status-success-text)] tabular-nums">
+                          Measured output: {formatBytes(item.blob.size)} · rendered in{' '}
+                          {(item.elapsedMs / 1000).toFixed(1)}s
+                          {item.hasAudioTrack !== undefined &&
+                            ` · ${
+                              item.hasAudioTrack
+                                ? `Audio (${item.audioCodec?.toUpperCase() ?? 'Included'})`
+                                : 'Video only'
+                            }`}
+                        </p>
+                      </div>
+                      {item.url && (
+                        <button
+                          type="button"
+                          onClick={() => triggerDownload(item.url!, item.filename)}
+                          className="min-h-9 px-3 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                        >
+                          Save
+                        </button>
+                      )}
+                      {item.url && capabilities?.webShareSupported && (
+                        <button
+                          type="button"
+                          aria-label={`Share ${item.filename}`}
+                          onClick={() => void handleShareFile(item)}
+                          className="min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-xs cursor-pointer"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                    {item.url && (
-                      <button
-                        onClick={() => triggerDownload(item.url!, item.filename)}
-                        className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                      >
-                        Save
-                      </button>
+                    {item.diagnostics && (
+                      <p className="text-[11px] text-[var(--text-secondary)] pl-8">
+                        {item.diagnostics.encoderLabel}
+                        {item.diagnostics.throughputFps ? ` · ${item.diagnostics.throughputFps} fps avg` : ''}
+                        {item.validation ? ` · ${item.validation.note}` : ''}
+                      </p>
                     )}
                   </div>
                 ))}
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {results[0]?.url && (
                   <button
+                    type="button"
                     onClick={() =>
                       results.forEach((r) => r.url && triggerDownload(r.url, r.filename))
                     }
-                    className="flex-1 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                    className="flex-1 min-h-11 py-2.5 rounded-xl bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     {results.length > 1 ? 'Download All Again' : 'Download Again'}
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={() =>
                     setResults((prev) => {
                       disposeDownloads(prev);
                       return [];
                     })
                   }
-                  className="px-4 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                  className="min-h-11 px-4 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer"
                 >
                   New Export
                 </button>
               </div>
-
-
             </div>
           )}
         </div>
-        {!isExporting && results.length === 0 && (
-          <div className="shrink-0 grid grid-cols-2 gap-2 border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] p-3 sm:flex sm:p-4">
-            <button
-              type="button"
-              onClick={() => void handleStartExport()}
-              className="col-span-2 min-h-11 px-3 sm:flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer"
-            >
-              {format === 'batch'
-                ? 'Run Batch Export Pack'
-                : format === 'gif'
-                ? 'Export Animated GIF'
-                : format === 'webm'
-                ? 'Export WebM Video'
-                : 'Export MP4 Video'}
-            </button>
-            <button
-              type="button"
-              data-testid="export-png-frame-btn"
-              onClick={() => void handleCaptureThumbnailPng()}
-              disabled={isCapturingPng}
-              aria-busy={isCapturingPng}
-              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-              title="Capture current styled frame as high-res PNG"
-            >
-              {isCapturingPng ? (
-                <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-[var(--text-accent)]" />
-              ) : (
-                <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              )}
-              {isCapturingPng ? 'Capturing PNG...' : 'PNG Frame'}
-            </button>
-            <button
-              type="button"
-              data-testid="open-thumbnail-studio-btn"
-              onClick={() => {
-                setOpen(false);
-                setThumbnailModalOpen(true);
-              }}
-              className="justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-              title="Open interactive cover thumbnail designer"
-            >
-              <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              Design Cover
-            </button>
+
+        {(category === 'video' || category === 'image') && unreviewedPrivacyMasks.length > 0 && !isExporting && results.length === 0 && (
+          <div
+            role="alert"
+            data-testid="export-uncertain-privacy-warning"
+            className="mx-3 sm:mx-4 mb-2 p-3 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/10 border border-[var(--status-warning)]/35 space-y-2 text-[11px]"
+          >
+            <p className="font-medium text-[var(--status-warning-text)]">
+              Review uncertain moving privacy mask ({unreviewedPrivacyMasks.length})
+            </p>
+            <p className="text-[var(--text-secondary)] leading-relaxed">
+              2D mask tracking stopped early on an occlusion or scene cut and held the last box. Inspect the highlighted segment in Overlays to make sure no sensitive info is exposed.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  useProjectStore.getState().setActiveInspectorTab('overlays');
+                  useProjectStore.getState().setSelectedAnnotationId(unreviewedPrivacyMasks[0].id);
+                }}
+                className="px-2.5 py-1 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-medium cursor-pointer"
+              >
+                Inspect in Overlays
+              </button>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={allowUncertainPrivacyExport}
+                  onChange={(e) => {
+                    setAllowUncertainPrivacyExport(e.target.checked);
+                    if (e.target.checked) setExportError(null);
+                  }}
+                />
+                <span>Export anyway (verified)</span>
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* Footer Primary CTA */}
+        {!isExporting && results.length === 0 && category !== 'queue' && (
+          <div className="export-footer">
+            {sizeRange && (
+              <div className="size-summary">
+                <span>Approximate size range ({format.toUpperCase()} VBR)</span>
+                <strong data-testid="export-size-estimate" aria-live="polite">
+                  ~{formatBytes(sizeRange.lowBytes)} – {formatBytes(sizeRange.highBytes)}
+                </strong>
+              </div>
+            )}
+            <div className="export-actions shrink-0 grid grid-cols-2 gap-2 border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex sm:p-4">
+              <button
+                type="button"
+                onClick={() => void handleStartExport()}
+                disabled={category === 'subtitles' && activeTranscriptCues === 0}
+                className="col-span-2 min-h-11 px-3 sm:flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {category === 'audio'
+                  ? `Export ${audioFormat === 'wav' ? 'WAV Audio' : audioFormat === 'm4a' ? 'M4A Audio' : 'Opus WebM Audio'}`
+                  : category === 'image'
+                  ? `Export ${imageFormat.toUpperCase()} Image`
+                  : category === 'subtitles'
+                  ? `Export ${subtitleFormat.toUpperCase()} Subtitles`
+                  : category === 'archive'
+                  ? 'Export .framely Archive'
+                  : format === 'batch'
+                  ? 'Run Batch Export Pack'
+                  : format === 'gif'
+                  ? 'Export Animated GIF'
+                  : format === 'webm'
+                  ? 'Export WebM Video'
+                  : 'Export MP4 Video'}
+              </button>
+              <button
+                type="button"
+                data-testid="export-png-frame-btn"
+                onClick={() => void handleCaptureThumbnailPng()}
+                disabled={isCapturingPng}
+                aria-busy={isCapturingPng}
+                className="min-h-11 justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                title="Capture current styled frame as high-res PNG"
+              >
+                {isCapturingPng ? (
+                  <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-[var(--text-accent)]" />
+                ) : (
+                  <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+                )}
+                {isCapturingPng ? 'Capturing PNG...' : 'PNG Frame'}
+              </button>
+              <button
+                type="button"
+                data-testid="open-thumbnail-studio-btn"
+                onClick={() => {
+                  setOpen(false);
+                  setThumbnailModalOpen(true);
+                }}
+                className="min-h-11 justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                title="Open interactive cover thumbnail designer"
+              >
+                <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+                Design Cover
+              </button>
+            </div>
           </div>
         )}
       </div>
