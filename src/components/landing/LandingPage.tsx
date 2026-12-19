@@ -20,7 +20,7 @@ import {
 import type { InspectorTab, Project } from '../../types/project';
 import { buildGitHubIssueUrl, SUPPORT_CONFIG } from '../../config/support';
 import { BrandLockup } from '../brand/BrandLockup';
-import { Button } from '../ui/Button';
+import type { LibraryReturn } from './ProjectLibrary';
 import { DropdownMenu, type MenuItem } from '../ui/Overlay';
 import {
   cleanupSafeTemporaryStorage,
@@ -68,7 +68,17 @@ function formatDuration(ms: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export function LandingPage() {
+export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<LibraryReturn | null> }) {
+  const [returnTo] = useState(() => libraryReturn.current);
+  const [showLibrary, setShowLibrary] = useState(() => Boolean(returnTo) || location.hash === '#local-projects');
+  useEffect(() => {
+    libraryReturn.current = null;
+    const showProjects = () => {
+      if (location.hash === '#local-projects') setShowLibrary(true);
+    };
+    window.addEventListener('hashchange', showProjects);
+    return () => window.removeEventListener('hashchange', showProjects);
+  }, [libraryReturn]);
   const { theme, dark, toggleTheme } = useFramelyTheme();
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const resourcesTrigger = useRef<HTMLButtonElement>(null);
@@ -193,6 +203,7 @@ export function LandingPage() {
         getProjectStorageBreakdown(),
       ]);
       if (revision !== projectRefresh.current) return;
+      if (list.length || orphaned.length) setShowLibrary(true);
       setProjects(list);
       setStorageInfo(est);
       setOrphanedSessions(orphaned);
@@ -222,6 +233,7 @@ export function LandingPage() {
       const recovered = await recoverOrphanedRecordingSession(sessionId);
       if (recovered) {
         void requestPersistentStorageOnce();
+        libraryReturn.current = { id: recovered.id };
         setProject(recovered);
         setView('editor');
         addToast('Recovered unsaved recording session.', 'success');
@@ -269,6 +281,7 @@ export function LandingPage() {
         await saveProject(project);
         setStagedSharedPreset(null);
       }
+      libraryReturn.current = { id: project.id };
       setProject(project);
       setView('editor');
       void requestPersistentStorageOnce();
@@ -296,15 +309,13 @@ export function LandingPage() {
     await refreshProjectsAndStorage();
   };
 
-  const handleDuplicateProject = async (e: React.MouseEvent, project: Project) => {
-    e.stopPropagation();
+  const handleDuplicateProject = async (project: Project) => {
     const copy = await duplicateProject(project);
     addToast(`Duplicated "${copy.title}" without copying media blobs`, 'success');
     await refreshProjectsAndStorage();
   };
 
-  const handleTogglePinProject = async (e: React.MouseEvent, project: Project) => {
-    e.stopPropagation();
+  const handleTogglePinProject = async (project: Project) => {
     const nextPinned = await toggleProjectPinned(project.id);
     addToast(nextPinned ? `Pinned "${project.title}"` : `Unpinned "${project.title}"`, 'info');
     await refreshProjectsAndStorage();
@@ -333,8 +344,7 @@ export function LandingPage() {
     }
   };
 
-  const handleExportProjectArchive = async (e: React.MouseEvent, project: Project) => {
-    e.stopPropagation();
+  const handleExportProjectArchive = async (project: Project) => {
     if (projectHasPrivacyOverlays(project)) {
       setPendingArchiveProject(project);
       return;
@@ -356,7 +366,8 @@ export function LandingPage() {
     );
   };
 
-  const handleOpenProject = (project: Project) => {
+  const handleOpenProject = (project: Project, filters?: Pick<LibraryReturn, 'search' | 'sort'>) => {
+    libraryReturn.current = { id: project.id, ...filters };
     demoRequest.current?.abort();
     void markProjectOpened(project.id);
     setProject(project);
@@ -484,7 +495,7 @@ export function LandingPage() {
     { label: 'Features', href: '#features' },
     { label: 'Recorder', href: '/screen-recorder/' },
     { label: 'Studio', href: '/video-editor/' },
-    ...(!isLoading && projects.length ? [{ label: 'Projects (' + projects.length + ')', href: '#local-projects' }] : []),
+    { label: 'Projects', href: '#local-projects' },
     { label: 'Docs', href: docsUrl },
   ];
   const toolsMenuItems: MenuItem[] = [
@@ -533,14 +544,15 @@ export function LandingPage() {
     </a>
   );
 
+  const recordLabel = supportsDisplayCapture ? 'Start recording' : capabilities.canRecordCamera ? 'Record camera' : 'Record voice';
   const startButton = capabilities.canRecordAny ? (
     <button className="record-action" onClick={handleStartRecording}
       data-testid={supportsDisplayCapture ? undefined : capabilities.canRecordCamera ? 'mobile-record-camera-btn' : 'mobile-record-audio-btn'}>
       <CircleDot size={17} aria-hidden="true" />
-      {supportsDisplayCapture ? 'Start recording' : capabilities.canRecordCamera ? 'Record camera' : 'Record voice'}
+      {recordLabel}
     </button>
   ) : (
-    <a className="record-action" href="#import-video-btn">Import video</a>
+    <button className="record-action" disabled={isImporting} onClick={() => fileInputRef.current?.click()}>Import video</button>
   );
 
   return (
@@ -573,6 +585,7 @@ export function LandingPage() {
         <div className="home-width">
           <a href="#top"><BrandLockup height={34} theme={theme} /></a>
           <nav aria-label="Primary navigation">
+            <a href="#local-projects">Projects</a>
             <a href="#features">Features</a>
             <button title="Voluntary financial support for Framely" data-testid="nav-support-btn" onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true });
@@ -632,36 +645,19 @@ export function LandingPage() {
 
       <main id="top" className="flex-1 w-full">
         <section aria-labelledby="hero-heading" className="home-hero home-width">
-          {!isLoading && projects.length > 0 && (
-            <div
-              data-testid="returning-user-bar"
-              className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
-            >
-              <div className="flex items-center gap-2.5 min-w-0 max-w-full">
-                <FolderOpen className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
-                <span className="text-[var(--text-muted)] shrink-0">Recent project:</span>
-                <span className="font-medium text-[var(--text-primary)] truncate">
-                  {projects[0].title}
-                </span>
-                <span className="hidden sm:inline text-[var(--text-muted)] tabular-nums">
-                  {formatDuration(getEditedDurationMs(projects[0].clips))}
-                </span>
-              </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <a
-                  href="#local-projects"
-                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline underline-offset-4"
-                >
-                  All projects ({projects.length})
-                </a>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => handleOpenProject(projects[0])}
-                >
-                  Resume latest
-                </Button>
-              </div>
+          {!isLoading && (projects.length > 0 || orphanedSessions.length > 0) && (
+            <div data-testid="returning-user-bar" className="library-shortcut">
+              <FolderOpen size={18} aria-hidden="true" />
+              {orphanedSessions.length ? (
+                <a href="#local-projects">Interrupted recording · Review recovery</a>
+              ) : (
+                <>
+                  <span className="truncate">{projects[0].title}</span>
+                  <span className="hidden sm:inline">{formatDuration(getEditedDurationMs(projects[0].clips))}</span>
+                  <button onClick={() => handleOpenProject(projects[0])}>Resume latest</button>
+                </>
+              )}
+              <a href="#local-projects">All projects ({projects.length})</a>
             </div>
           )}
           {(showCompatBanner || stagedSharedPreset) && (
@@ -744,9 +740,8 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Returning-User Local Projects Library (Hidden for First-Time Visitors) */}
-        {!isLoading && (projects.length > 0 || orphanedSessions.length > 0 || Boolean(loadError)) && (
-          <div className="bg-[var(--bg-canvas)] text-[var(--text-primary)] mt-8">
+        {!isLoading && (showLibrary || loadError) && (
+          <div className="framely-surface" data-theme={theme}>
             <Suspense fallback={null}>
               <ProjectLibrary
                 projects={projects}
@@ -756,7 +751,10 @@ export function LandingPage() {
                 isRecovering={isRecovering}
                 storageInfo={storageInfo}
                 storageBreakdown={storageBreakdown}
-                supportsDisplayCapture={supportsDisplayCapture}
+                returnTo={returnTo}
+                recordLabel={capabilities.canRecordAny ? recordLabel : null}
+                isImporting={isImporting}
+                isGeneratingDemo={isGeneratingDemo}
                 onRetryLoad={() => void refreshProjectsAndStorage()}
                 onStartRecording={handleStartRecording}
                 onImportClick={() => fileInputRef.current?.click()}
@@ -765,7 +763,7 @@ export function LandingPage() {
                 onRenameProject={handleRenameProject}
                 onDuplicateProject={handleDuplicateProject}
                 onTogglePinProject={handleTogglePinProject}
-                onExportArchive={(e, proj) => void handleExportProjectArchive(e, proj)}
+                onExportArchive={handleExportProjectArchive}
                 onDeleteProject={handleDelete}
                 onRecoverSession={(id) => void handleRecoverSession(id)}
                 onDiscardSession={(id) => void handleDiscardSession(id)}
@@ -873,17 +871,17 @@ export function LandingPage() {
         </Suspense>
       )}
       {pendingArchiveProject && (
-        <Suspense fallback={null}>
-          <ArchiveDisclosureDialog
-            open={Boolean(pendingArchiveProject)}
-            projectTitle={pendingArchiveProject?.title}
-            loading={isExportingArchive}
-            onCancel={() => setPendingArchiveProject(null)}
-            onConfirm={() => {
-              if (pendingArchiveProject) void performArchiveDownload(pendingArchiveProject);
-            }}
-          />
-        </Suspense>
+        <div className="framely-surface library-disclosure" data-theme={theme}>
+          <Suspense fallback={null}>
+            <ArchiveDisclosureDialog
+              open={Boolean(pendingArchiveProject)}
+              projectTitle={pendingArchiveProject.title}
+              loading={isExportingArchive}
+              onCancel={() => setPendingArchiveProject(null)}
+              onConfirm={() => void performArchiveDownload(pendingArchiveProject)}
+            />
+          </Suspense>
+        </div>
       )}
     </div>
   );

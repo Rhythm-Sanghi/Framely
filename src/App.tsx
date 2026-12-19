@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import { useProjectStoreBase as useProjectStore } from './store/useProjectStoreBase';
 import { useStagedPresetStore } from './store/useStagedPresetStore';
 import { ToastContainer } from './components/common/ToastContainer';
+import type { LibraryReturn } from './components/landing/ProjectLibrary';
 import { LandingPage } from './components/landing/LandingPage';
 import { getPendingSwUpdate, SW_UPDATE_EVENT } from './engine/storage/swUpdateEvents';
 
@@ -106,6 +107,7 @@ const isKnownAppPath = (pathname: string) =>
   pathname === '/' || pathname === '/index.html';
 
 export function App() {
+  const libraryReturn = useRef<LibraryReturn | null>(null);
   const [unknownPath, setUnknownPath] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return isKnownAppPath(window.location.pathname) ? null : window.location.pathname;
@@ -251,7 +253,7 @@ export function App() {
           <EditorKeyboardShortcuts />
         </Suspense>
       )}
-      {view === 'landing' && <LandingPage />}
+      {view === 'landing' && <LandingPage libraryReturn={libraryReturn} />}
       <Suspense fallback={<StudioFallback />}>
         {(view === 'recording-setup' || view === 'recording') && <RecordingStudio />}
         {view === 'editor' && (

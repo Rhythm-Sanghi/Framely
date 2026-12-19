@@ -240,13 +240,15 @@ test.describe('Phase 8: Final Release Verification & Production Readiness', () =
     await page2.getByRole('button', { name: /Back to Projects/i }).click();
     await expect(page2.getByText('Tab2 Newer Revision').first()).toBeVisible({ timeout: 10_000 });
     // Re-open Conflict Copy in Tab 2 via Project Library card, delete it in Tab 1 -> Tab 2 must detect deleted-remotely!
-    await page2.locator('#local-projects').getByText('Tab1 Unsaved Edit (Conflict Copy)').first().click();
+    await page2.getByRole('button', { name: 'Open project Tab1 Unsaved Edit (Conflict Copy)' }).click();
     await expect(page2.locator('canvas[data-media-ready="true"]').first()).toBeVisible({ timeout: 15_000 });
 
     await page1.bringToFront();
     await page1.getByRole('button', { name: /Back to Projects/i }).click();
-    await expect(page1.getByLabel('Delete Tab1 Unsaved Edit (Conflict Copy)')).toBeVisible({ timeout: 10_000 });
-    await page1.getByLabel('Delete Tab1 Unsaved Edit (Conflict Copy)').click();
+    const actions = page1.getByRole('button', { name: 'More actions for Tab1 Unsaved Edit (Conflict Copy)' });
+    await expect(actions).toBeVisible({ timeout: 10_000 });
+    await actions.click();
+    await page1.getByRole('menuitem', { name: 'Delete' }).click();
     await page1.getByRole('button', { name: /Delete Permanently/i }).click();
 
     await page2.bringToFront();

@@ -363,10 +363,12 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
     await expect(cards).toHaveCount(1, { timeout: 10_000 });
     const origId = (await cards.first().getAttribute('data-testid'))!.replace('project-card-', '');
 
-    await page.getByTestId(`duplicate-project-${origId}`).click();
+    await page.getByTestId(`project-card-${origId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
     await expect(cards).toHaveCount(2, { timeout: 10_000 });
 
-    await page.getByTestId(`delete-project-${origId}`).click();
+    await page.getByTestId(`project-card-${origId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await page.getByTestId('confirm-delete-project-btn').click();
     await expect(cards).toHaveCount(1, { timeout: 10_000 });
 

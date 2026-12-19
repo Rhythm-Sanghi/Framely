@@ -437,6 +437,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Return to LandingPage & verify Engine Diagnostics modal works cleanly
     await page.getByTitle('Back to Projects').click();
+    await page.getByRole('button', { name: 'Resources', exact: true }).click();
     await expect(page.getByRole('button', { name: /Engine Status/i })).toBeVisible();
     await page.getByRole('button', { name: /Engine Status/i }).click();
     await expect(page.getByText('Local Engine Diagnostics')).toBeVisible();
@@ -470,6 +471,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.reload();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await page.getByRole('button', { name: 'Discard recording', exact: true }).click();
     await expect(page.getByText('Recover Unsaved Recording')).toBeHidden();
 
     // Re-import the .framely archive via hidden file input & confirm chapters + canvas restore
@@ -1268,7 +1270,8 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText(/Local IndexedDB & OPFS temporary storage is already clean|Cleaned \d+ orphaned/i)).toBeVisible();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Delete' }).first().click();
+    await page.getByRole('button', { name: /^More actions for / }).first().click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await page.getByTestId('confirm-delete-project-btn').click();
     await expect(page.getByText(/Deleted project/i)).toBeVisible();
     await expect(page.getByText('Recover Unsaved Recording')).toBeVisible();
@@ -1293,6 +1296,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Discard test seed before live 2-tab capture check
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await page.getByRole('button', { name: 'Discard recording', exact: true }).click();
     await expect(page.getByText('Recover Unsaved Recording')).toBeHidden();
     guards.assertClean();
 
@@ -1548,7 +1552,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // Click Back to Projects (waits for IDB flush -> Landing transition), reload repeatedly & verify undone state
     await page.getByTitle('Back to Projects').click();
-    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Project library/i })).toBeVisible();
     await page.reload();
     await page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Publish a Framely release clip' }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
@@ -1563,13 +1567,13 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByText('Saved locally')).toBeVisible();
 
     await page.getByTitle('Back to Projects').click();
-    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Project library/i })).toBeVisible();
     await page.getByRole('button', { name: /Try the demo/i }).first().click();
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 20_000 });
     await page.getByRole('button', { name: 'Keep a copy' }).click();
     await expect(page.getByRole('button', { name: 'Keep a copy' })).toHaveCount(0);
     await page.getByTitle('Back to Projects').click();
-    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Project library/i })).toBeVisible();
     const demoCards = page.locator('[data-testid^="project-card-"]').filter({ hasText: 'Publish a Framely release clip' });
     await expect(demoCards).toHaveCount(2);
 
@@ -2438,7 +2442,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await page.getByTitle('Back to Projects').click();
     const projectCard = page.locator('[data-testid^="project-card-"]').first();
     await expect(projectCard).toBeVisible();
-    await projectCard.focus();
+    await projectCard.getByRole('button', { name: /^Open project / }).focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: /Export Video/i })).toBeVisible({ timeout: 15_000 });
 
@@ -3836,15 +3840,16 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
 
     // 8. Return to LandingPage -> ProjectLibrary displays project card with inline rename & Archive button
     await page.getByRole('button', { name: /Back to projects/i }).click();
-    await expect(page.getByRole('heading', { name: /Recent Local Projects/i })).toBeVisible();
-    const renameBtn = page.getByRole('button', { name: /^Rename /i }).first();
-    await renameBtn.click();
+    await expect(page.getByRole('heading', { name: /Project library/i })).toBeVisible();
+    await page.getByRole('button', { name: /^More actions for / }).first().click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
     const renameInput = page.locator('[data-testid^="project-card-"] input').first();
     await renameInput.fill('Refined Studio Project');
     await renameInput.press('Enter');
     await expect(page.getByRole('heading', { name: 'Refined Studio Project' })).toBeVisible();
 
-    const archiveBtn = page.getByRole('button', { name: /Archive/i }).first();
+    await page.getByRole('button', { name: /^More actions for / }).first().click();
+    const archiveBtn = page.getByRole('menuitem', { name: 'Export .framely' });
     await expect(archiveBtn).toBeVisible();
 
     guards.assertClean();

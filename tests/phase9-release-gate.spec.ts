@@ -100,16 +100,17 @@ test.describe('Phase 9: Backward Compatibility, Deep-Link Security, Exports & Ac
     await expect(page.getByRole('heading', { name: 'Legacy Screen + Zoom + Privacy' })).toBeVisible();
 
     // Open migrated v2.1.1 project -> renders canvas cleanly without data loss -> back -> delete copy A preserves shared blob for B
-    await page.getByRole('heading', { name: 'Legacy Screen + Zoom + Privacy' }).click();
+    await page.getByRole('button', { name: 'Open project Legacy Screen + Zoom + Privacy' }).click();
     await verifyPreview();
     await expect(page.getByRole('button', { name: 'Zoom at 0.1 seconds, 1.5 times' })).toBeVisible();
     await page.getByRole('button', { name: /Back to Projects/i }).click();
 
-    await page.getByRole('button', { name: 'Delete Legacy Screen + Zoom + Privacy' }).click();
+    await page.getByRole('button', { name: 'More actions for Legacy Screen + Zoom + Privacy' }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await page.getByTestId('confirm-delete-project-btn').click();
     await expect(page.getByRole('heading', { name: project.title })).toHaveCount(0);
 
-    await page.getByRole('heading', { name: 'Legacy Portrait + Captions' }).click();
+    await page.getByRole('button', { name: 'Open project Legacy Portrait + Captions' }).click();
     await verifyPreview();
     const persisted = await page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {

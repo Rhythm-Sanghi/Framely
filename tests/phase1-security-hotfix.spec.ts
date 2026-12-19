@@ -223,7 +223,8 @@ test.describe('Phase 1 v2.1.1 Security, Privacy & Export Verification', () => {
 
     // Verify Delete Backup inline warning in ProjectLibrary
     await page.getByRole('button', { name: 'Back to Projects' }).click();
-    await page.locator('[data-testid^="delete-project-"]').first().click();
+    await page.getByRole('button', { name: /^More actions for / }).first().click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await expect(page.getByTestId('delete-backup-unredacted-warning')).toContainText(
       'This editable project archive contains original, unredacted source media.'
     );
