@@ -1671,6 +1671,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                 const leftPx = zoom.startTimeMs * pxPerMs;
                 const widthPx = Math.max(24, (zoom.endTimeMs - zoom.startTimeMs) * pxPerMs);
                 const isSelected = zoom.id === selectedZoomId;
+                const zoomLabel = widthPx >= 76 && zoom.preset
+                  ? `${zoom.scale.toFixed(1)}× · ${zoom.preset}`
+                  : `${zoom.scale.toFixed(1)}×`;
 
                 return (
                   <div
@@ -1678,7 +1681,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     data-range-selected={isSelected}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Zoom at ${(zoom.startTimeMs / 1000).toFixed(1)} seconds, ${zoom.scale.toFixed(1)} times`}
+                    aria-label={`Zoom at ${(zoom.startTimeMs / 1000).toFixed(1)} seconds, ${zoom.scale.toFixed(1)} times, ${zoomLabel}`}
                     aria-pressed={isSelected}
                     onPointerDown={(e) => startZoomDrag(e, zoom.id, 'move')}
                     onKeyDown={(e) => {
@@ -1699,9 +1702,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                       className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize rounded-l-[var(--radius-sm)] hover:bg-white/30"
                     />
                     <span className={`text-xs font-mono tabular-nums font-medium truncate ${isSelected && widthPx > tracksViewportW ? 'sticky left-3 mr-auto' : ''}`}>
-                      {widthPx >= 76 && zoom.preset
-                        ? `${zoom.scale.toFixed(1)}× · ${zoom.preset}`
-                        : `${zoom.scale.toFixed(1)}×`}
+                      {zoomLabel}
                     </span>
                     <div
                       onPointerDown={(e) => startZoomDrag(e, zoom.id, 'right')}

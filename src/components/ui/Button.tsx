@@ -160,13 +160,14 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(f
       disabled={isDisabled}
       aria-pressed={active || undefined}
       aria-busy={loading || undefined}
+      aria-keyshortcuts={shortcut}
       className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-sm)] border text-xs font-medium whitespace-nowrap select-none transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${toneClass} ${className}`}
       {...rest}
     >
       {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : icon}
       {children !== undefined && children !== null && <span>{children}</span>}
       {shortcut && (
-        <kbd className="hidden xl:inline-block ml-0.5 px-1 py-px rounded-[3px] bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)] text-[10px] font-mono leading-tight text-[var(--text-muted)]">
+        <kbd aria-hidden="true" className="hidden xl:inline-block ml-0.5 px-1 py-px rounded-[3px] bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)] text-[10px] font-mono leading-tight text-[var(--text-muted)]">
           {shortcut}
         </kbd>
       )}

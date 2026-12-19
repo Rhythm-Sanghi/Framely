@@ -53,9 +53,12 @@ for (const theme of ['light', 'dark'] as const) {
         await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(270);
         const heightBefore = (await frame.boundingBox())!.height;
         const resize = page.getByTestId('timeline-resize-handle');
+        const before = Number(await resize.getAttribute('aria-valuenow'));
         await resize.press('ArrowUp');
+        await expect(resize).toHaveAttribute('aria-valuenow', String(before + 12));
         await expect.poll(async () => (await frame.boundingBox())!.height).toBeLessThan(heightBefore);
         await resize.press('ArrowDown');
+        await expect(resize).toHaveAttribute('aria-valuenow', String(before));
         await expect.poll(async () => (await frame.boundingBox())!.height).toBe(heightBefore);
       }
       const ruler = page.getByTestId('timeline-ruler');

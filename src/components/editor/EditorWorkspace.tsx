@@ -477,6 +477,10 @@ export function EditorWorkspace({
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize inspector panel"
+              aria-valuemin={252}
+              aria-valuemax={380}
+              aria-valuenow={inspectorWidthPx}
+              aria-valuetext={`${inspectorWidthPx} pixels`}
               tabIndex={0}
               data-testid="inspector-resize-handle"
               onPointerDown={startResizeInspector}
@@ -525,6 +529,10 @@ export function EditorWorkspace({
           role="separator"
           aria-orientation="horizontal"
           aria-label="Resize timeline panel"
+          aria-valuemin={timelineMinHeight()}
+          aria-valuemax={Math.max(timelineHeightPx, timelineHeightLimit())}
+          aria-valuenow={timelineHeightPx}
+          aria-valuetext={`${timelineHeightPx} pixels`}
           data-testid="timeline-resize-handle"
           tabIndex={0}
           onKeyDown={(event) => {
