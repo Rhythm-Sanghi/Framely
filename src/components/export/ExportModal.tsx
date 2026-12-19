@@ -1,3 +1,6 @@
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
+import '../../styles/framelySurface.css';
+import './export.css';
 import { useDialogFocus } from '../ui/Overlay';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -124,6 +127,7 @@ function formatMs(ms: number): string {
 }
 
 export function ExportModal() {
+  const { theme } = useFramelyTheme();
   const isOpen = useProjectStore((s) => s.isExportModalOpen);
   const project = useProjectStore((s) => s.project);
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
@@ -201,6 +205,7 @@ export function ExportModal() {
   const [isCapturingPng, setIsCapturingPng] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [statusPhaseLabel, setStatusPhaseLabel] = useState<string>('Preparing Media...');
+  const [cancellation, setCancellation] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
   const [pendingFallback, setPendingFallback] = useState<{
     disclosure: WebmFallbackDisclosure;
@@ -294,6 +299,7 @@ export function ExportModal() {
   }, [isOpen, resolution, fps, quality, customBitrateMbps]);
 
   useEffect(() => {
+    setCancellation('');
     setPendingFallback(null);
   }, [format, resolution, fps, category]);
 
@@ -422,6 +428,11 @@ export function ExportModal() {
       ? `Batch pack · ${resolution.toUpperCase()} video`
       : `${format.toUpperCase()} · ${dimensions.width} × ${dimensions.height} · ${fps} fps`;
 
+  const expectsAudio = projectExpectsAudio(project);
+  const sizeRange = category === 'video' && (format === 'mp4' || format === 'webm')
+    ? estimateExportSizeRange(resolvedRange.durationMs, { resolution, fps, quality, customBitrateMbps }, expectsAudio, format)
+    : null;
+
   const triggerDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
     a.href = url;
@@ -542,6 +553,7 @@ export function ExportModal() {
       disposeDownloads(prev);
       return [];
     });
+    setCancellation('');
     setExportError(null);
     setPendingFallback(null);
     setProgress(null);
@@ -965,7 +977,7 @@ export function ExportModal() {
       }
 
       setResults(completed);
-      addToast(
+      if (!dialogRef.current) addToast(
         completed.length > 1
           ? `Exported ${completed.length} files`
           : `Exported ${completed[0].filename}`,
@@ -979,15 +991,15 @@ export function ExportModal() {
       }
       const failure = classifyExportError(err);
       if (failure.kind === 'abort') {
-        addToast(
-          completed.length > 0
-            ? `Export cancelled — preserved ${completed.length} completed file${completed.length > 1 ? 's' : ''}`
-            : 'Export cancelled',
-          'info'
-        );
+        const message = completed.length > 0
+          ? `Export cancelled — preserved ${completed.length} completed file${completed.length > 1 ? 's' : ''}`
+          : 'Export cancelled';
+        if (dialogRef.current) setCancellation(message);
+        else addToast(message, 'info');
       } else {
         setExportError(failure.message);
-        addToast(failure.message, 'error');
+        // The inline retry alert already announces the error while the settings are visible.
+        if (!dialogRef.current || completed.length > 0) addToast(failure.message, 'error');
         if (
           failure.canOfferWebmFallback &&
           category === 'video' &&
@@ -1286,7 +1298,7 @@ export function ExportModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4">
+    <div data-theme={theme} className="framely-surface export-view fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4">
       <div
         ref={dialogRef}
         role="dialog"
@@ -1327,7 +1339,10 @@ export function ExportModal() {
         </div>
 
         {/* Body */}
-        <div className="min-h-0 p-3.5 sm:p-5 space-y-4 overflow-y-auto overscroll-contain">
+        <div className="export-body min-h-0 p-3.5 sm:p-5 space-y-4 overflow-y-auto overscroll-contain">
+          {cancellation && !isExporting && (
+            <div className="export-cancelled" role="status">{cancellation}</div>
+          )}
           {!isExporting && results.length === 0 && (
             <>
               <LowStorageBanner active={isOpen} />
@@ -1530,6 +1545,67 @@ export function ExportModal() {
                 })}
               </div>
 
+              {category === 'video' && (
+                <div
+                  role="group"
+                  aria-label="Export format"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={format === 'mp4'}
+                    onClick={() => setFormat('mp4')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'mp4'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    MP4 Video
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={format === 'webm'}
+                    onClick={() => setFormat('webm')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'webm'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    WebM
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={format === 'gif'}
+                    onClick={() => setFormat('gif')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'gif'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <FileImage className="w-3.5 h-3.5" />
+                    GIF
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={format === 'batch'}
+                    onClick={() => setFormat('batch')}
+                    className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      format === 'batch'
+                        ? 'bg-[var(--action-primary)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    Batch Pack
+                  </button>
+                </div>
+              )}
+
               {/* Output Filename & Range selector (shown across applicable output categories) */}
               {category !== 'queue' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -1663,65 +1739,6 @@ export function ExportModal() {
               {/* VIDEO CATEGORY */}
               {category === 'video' && (
                 <>
-                  <div
-                    role="group"
-                    aria-label="Export format"
-                    className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={format === 'mp4'}
-                      onClick={() => setFormat('mp4')}
-                      className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        format === 'mp4'
-                          ? 'bg-[var(--action-primary)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Film className="w-3.5 h-3.5" />
-                      MP4 Video
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={format === 'webm'}
-                      onClick={() => setFormat('webm')}
-                      className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        format === 'webm'
-                          ? 'bg-[var(--action-primary)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Film className="w-3.5 h-3.5" />
-                      WebM
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={format === 'gif'}
-                      onClick={() => setFormat('gif')}
-                      className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        format === 'gif'
-                          ? 'bg-[var(--action-primary)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <FileImage className="w-3.5 h-3.5" />
-                      GIF
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={format === 'batch'}
-                      onClick={() => setFormat('batch')}
-                      className={`min-h-9 py-2 rounded-[var(--radius-sm)] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        format === 'batch'
-                          ? 'bg-[var(--action-primary)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      Batch Pack
-                    </button>
-                  </div>
-
                   {(format === 'mp4' || format === 'webm') && (
                     <div className="space-y-3 text-xs">
                       <div className="space-y-1.5">
@@ -1741,6 +1758,7 @@ export function ExportModal() {
                           {(['720p', '1080p', '1440p', '4k'] as ExportResolution[]).map((res) => (
                             <button
                               key={res}
+                              aria-pressed={resolution === res}
                               type="button"
                               onClick={() => setResolution(res)}
                               className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium uppercase cursor-pointer transition-colors ${
@@ -1761,6 +1779,7 @@ export function ExportModal() {
                           {([24, 25, 30, 50, 60] as ExportFps[]).map((f) => (
                             <button
                               key={f}
+                              aria-pressed={fps === f}
                               type="button"
                               onClick={() => setFps(f)}
                               className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
@@ -1789,6 +1808,7 @@ export function ExportModal() {
                           ).map((q) => (
                             <button
                               key={q.id}
+                              aria-pressed={quality === q.id}
                               type="button"
                               onClick={() => {
                                 setQuality(q.id);
@@ -1869,34 +1889,10 @@ export function ExportModal() {
                         </div>
                       )}
 
-                      {(() => {
-                        const effectiveContainer = format === 'webm' ? 'webm' : 'mp4';
-                        const expectsAudio = projectExpectsAudio(project);
-                        const range = estimateExportSizeRange(
-                          resolvedRange.durationMs,
-                          { resolution, fps, quality, customBitrateMbps },
-                          expectsAudio,
-                          effectiveContainer
-                        );
-                        const reqStorage = estimateConservativeOpfsRequirementBytes(range.highBytes);
-                        return (
-                          <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-0.5 text-xs text-[var(--text-secondary)]">
-                            <div className="flex items-center justify-between gap-2">
-                              <span>Approximate size range ({effectiveContainer.toUpperCase()} VBR)</span>
-                              <span
-                                data-testid="export-size-estimate"
-                                className="font-mono tabular-nums text-[var(--text-primary)]"
-                              >
-                                ~{formatBytes(range.lowBytes)} – {formatBytes(range.highBytes)}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-[var(--text-muted)]">
-                              Depends on scene motion and encoder rate control ·{' '}
-                              {expectsAudio ? 'Includes audio mix' : 'Video only'} · Est. temp storage ~{formatBytes(reqStorage)}.
-                            </p>
-                          </div>
-                        );
-                      })()}
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Depends on scene motion and encoder rate control · {expectsAudio ? 'Includes audio mix' : 'Video only'}
+                        {sizeRange && <> · Est. temp storage ~{formatBytes(estimateConservativeOpfsRequirementBytes(sizeRange.highBytes))}</>}
+                      </p>
 
                       {format === 'mp4' && (
                         <label className="flex items-center justify-between px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] cursor-pointer">
@@ -2010,6 +2006,7 @@ export function ExportModal() {
                             <button
                               key={f}
                               onClick={() => setGifFps(f)}
+                              aria-pressed={gifFps === f}
                               className={`min-h-9 py-2 rounded-[var(--radius-sm)] border font-medium cursor-pointer transition-colors ${
                                 gifFps === f
                                   ? 'bg-[var(--action-primary)]/18 border-[var(--action-primary)] text-[var(--text-primary)]'
@@ -2207,6 +2204,7 @@ export function ExportModal() {
                     ).map((af) => (
                       <button
                         key={af.id}
+                        aria-pressed={audioFormat === af.id}
                         type="button"
                         data-testid={`audio-format-${af.id}`}
                         disabled={'disabled' in af && af.disabled}
@@ -2289,6 +2287,7 @@ export function ExportModal() {
                     ).map((im) => (
                       <button
                         key={im.id}
+                        aria-pressed={imageFormat === im.id}
                         type="button"
                         data-testid={`image-format-${im.id}`}
                         disabled={'disabled' in im && im.disabled}
@@ -2360,6 +2359,7 @@ export function ExportModal() {
                     ).map((sf) => (
                       <button
                         key={sf.id}
+                        aria-pressed={subtitleFormat === sf.id}
                         type="button"
                         data-testid={`subtitle-format-${sf.id}`}
                         onClick={() => setSubtitleFormat(sf.id)}
@@ -2513,7 +2513,7 @@ export function ExportModal() {
                 </span>
               </div>
 
-              <div className="h-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
+              <div role="progressbar" aria-label="Export progress" aria-valuenow={Math.min(99, progress?.percent ?? 0)} className="h-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] overflow-hidden">
                 <div
                   className="h-full bg-[var(--action-primary)] transition-all duration-150"
                   style={{ width: `${Math.min(99, progress?.percent ?? 0)}%` }}
@@ -2680,58 +2680,68 @@ export function ExportModal() {
 
         {/* Footer Primary CTA */}
         {!isExporting && results.length === 0 && category !== 'queue' && (
-          <div className="shrink-0 grid grid-cols-2 gap-2 border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex sm:p-4">
-            <button
-              type="button"
-              onClick={() => void handleStartExport()}
-              disabled={category === 'subtitles' && activeTranscriptCues === 0}
-              className="col-span-2 min-h-11 px-3 sm:flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {category === 'audio'
-                ? `Export ${audioFormat === 'wav' ? 'WAV Audio' : audioFormat === 'm4a' ? 'M4A Audio' : 'Opus WebM Audio'}`
-                : category === 'image'
-                ? `Export ${imageFormat.toUpperCase()} Image`
-                : category === 'subtitles'
-                ? `Export ${subtitleFormat.toUpperCase()} Subtitles`
-                : category === 'archive'
-                ? 'Export .framely Archive'
-                : format === 'batch'
-                ? 'Run Batch Export Pack'
-                : format === 'gif'
-                ? 'Export Animated GIF'
-                : format === 'webm'
-                ? 'Export WebM Video'
-                : 'Export MP4 Video'}
-            </button>
-            <button
-              type="button"
-              data-testid="export-png-frame-btn"
-              onClick={() => void handleCaptureThumbnailPng()}
-              disabled={isCapturingPng}
-              aria-busy={isCapturingPng}
-              className="min-h-11 justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-              title="Capture current styled frame as high-res PNG"
-            >
-              {isCapturingPng ? (
-                <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-[var(--text-accent)]" />
-              ) : (
-                <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              )}
-              {isCapturingPng ? 'Capturing PNG...' : 'PNG Frame'}
-            </button>
-            <button
-              type="button"
-              data-testid="open-thumbnail-studio-btn"
-              onClick={() => {
-                setOpen(false);
-                setThumbnailModalOpen(true);
-              }}
-              className="min-h-11 justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-              title="Open interactive cover thumbnail designer"
-            >
-              <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              Design Cover
-            </button>
+          <div className="export-footer">
+            {sizeRange && (
+              <div className="size-summary">
+                <span>Approximate size range ({format.toUpperCase()} VBR)</span>
+                <strong data-testid="export-size-estimate" aria-live="polite">
+                  ~{formatBytes(sizeRange.lowBytes)} – {formatBytes(sizeRange.highBytes)}
+                </strong>
+              </div>
+            )}
+            <div className="export-actions shrink-0 grid grid-cols-2 gap-2 border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex sm:p-4">
+              <button
+                type="button"
+                onClick={() => void handleStartExport()}
+                disabled={category === 'subtitles' && activeTranscriptCues === 0}
+                className="col-span-2 min-h-11 px-3 sm:flex-1 py-2.5 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {category === 'audio'
+                  ? `Export ${audioFormat === 'wav' ? 'WAV Audio' : audioFormat === 'm4a' ? 'M4A Audio' : 'Opus WebM Audio'}`
+                  : category === 'image'
+                  ? `Export ${imageFormat.toUpperCase()} Image`
+                  : category === 'subtitles'
+                  ? `Export ${subtitleFormat.toUpperCase()} Subtitles`
+                  : category === 'archive'
+                  ? 'Export .framely Archive'
+                  : format === 'batch'
+                  ? 'Run Batch Export Pack'
+                  : format === 'gif'
+                  ? 'Export Animated GIF'
+                  : format === 'webm'
+                  ? 'Export WebM Video'
+                  : 'Export MP4 Video'}
+              </button>
+              <button
+                type="button"
+                data-testid="export-png-frame-btn"
+                onClick={() => void handleCaptureThumbnailPng()}
+                disabled={isCapturingPng}
+                aria-busy={isCapturingPng}
+                className="min-h-11 justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                title="Capture current styled frame as high-res PNG"
+              >
+                {isCapturingPng ? (
+                  <Loader2 className="w-3.5 h-3.5 motion-safe:animate-spin text-[var(--text-accent)]" />
+                ) : (
+                  <ImageIcon className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+                )}
+                {isCapturingPng ? 'Capturing PNG...' : 'PNG Frame'}
+              </button>
+              <button
+                type="button"
+                data-testid="open-thumbnail-studio-btn"
+                onClick={() => {
+                  setOpen(false);
+                  setThumbnailModalOpen(true);
+                }}
+                className="min-h-11 justify-center px-2.5 py-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--action-primary)]/40 text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                title="Open interactive cover thumbnail designer"
+              >
+                <FileImage className="w-3.5 h-3.5 text-[var(--text-accent)]" />
+                Design Cover
+              </button>
+            </div>
           </div>
         )}
       </div>

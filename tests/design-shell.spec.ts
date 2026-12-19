@@ -48,6 +48,16 @@ for (const theme of ['light', 'dark'] as const) {
     for (const [width, height] of [[1440, 950], [1280, 660], [740, 860]]) {
       await page.setViewportSize({ width, height });
       await expect(canvas).toBeInViewport();
+      if (width === 1280) {
+        const frame = page.getByTestId('preview-stage-frame');
+        await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(270);
+        const heightBefore = (await frame.boundingBox())!.height;
+        const resize = page.getByTestId('timeline-resize-handle');
+        await resize.press('ArrowUp');
+        await expect.poll(async () => (await frame.boundingBox())!.height).toBeLessThan(heightBefore);
+        await resize.press('ArrowDown');
+        await expect.poll(async () => (await frame.boundingBox())!.height).toBe(heightBefore);
+      }
       const ruler = page.getByTestId('timeline-ruler');
       const head = page.getByTestId('timeline-playhead');
       await expect(ruler).toBeVisible();

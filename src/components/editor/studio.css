@@ -1,4 +1,6 @@
+@import '../../styles/framelySurface.css';
 .studio-shell {
+  --workbench: #0c0b10;
   /* ── Restrained Semantic Timeline Track Palette ──────────────────────── */
   --track-video-bg: #1B1D24;
   --track-video-border: rgba(255, 255, 255, 0.16);
@@ -24,75 +26,6 @@
   --snap-guide-color: var(--text-accent);
 }
 
-/* Shell only. Recorder, dialogs and exported media keep their own palettes. */
-.studio-shell {
-  --bg-canvas: #101014;
-  --bg-stage: #131218;
-  --bg-chrome: #19181f;
-  --bg-panel: #1e1d25;
-  --bg-elevated: #27252f;
-  --bg-interactive: #302e39;
-  --bg-hover: #393643;
-  --bg-active: #454250;
-  --bg-selected: #332954;
-  --text-primary: #faf8f2;
-  --text-secondary: #cac7d3;
-  --text-muted: #aaa6ba;
-  --text-accent: #bdaaff;
-  --brand-periwinkle: #a48afa;
-  --action-primary: #6948db;
-  --action-primary-hover: #5939cb;
-  --action-primary-pressed: #4626a6;
-  --border-focus: var(--text-accent);
-  --border-control: #807a91;
-  --divider-subtle: #d6cbff21;
-  --border-subtle: #d6cbff29;
-  --border-default: #d6cbff40;
-  --selection-bg: #6948db;
-  --radius-xs: 5px;
-  --radius-sm: 8px;
-  --radius-md: 11px;
-  --workbench: #0c0b10;
-  letter-spacing: -.012em;
-}
-.studio-shell[data-theme=light] {
-  color-scheme: light;
-  --bg-canvas: #f3f2ef;
-  --bg-stage: #f5f4f2;
-  --bg-chrome: #faf9f6;
-  --bg-panel: #fffefa;
-  --bg-elevated: #f2f0ec;
-  --bg-interactive: #efedea;
-  --bg-hover: #e9e6f1;
-  --bg-active: #d9d5e9;
-  --bg-selected: #ebe6ff;
-  --text-primary: #19181e;
-  --text-secondary: #484651;
-  --text-muted: #605e69;
-  --text-disabled: #777481;
-  --text-accent: #5635bf;
-  --action-primary: #6042d7;
-  --brand-periwinkle: #7052d9;
-  --border-control: #85808f;
-  --divider-subtle: #241f3a22;
-  --border-subtle: #241f3a29;
-  --border-default: #241f3a40;
-  --status-success-text: #086447;
-  --status-warning-text: #8b4709;
-  --status-error-text: #a91c42;
-  --status-danger-text: #a91c42;
-  --status-info: var(--text-accent);
-  --track-video-bg: #302c40;
-  --track-video-border: #898396;
-  --track-audio-bg: #eceaf0;
-  --track-audio-wave: #5036ad;
-  --track-layout-border: #258069;
-  --track-overlay-border: #ab621a;
-  --track-chapter-border: #258069;
-  --track-freeze-border: #ab621a;
-  --playhead-color: #ca204d;
-  --workbench: #e6e4e2;
-}
 .studio-shell :is(h2,h3,[data-testid=editor-project-title]) { letter-spacing: -.027em }
 .studio-shell :is(h2,[data-testid=editor-project-title]) { font-size: 14px }
 .studio-shell :is(button,select):not(:disabled):active { filter: brightness(.91) }
@@ -101,10 +34,6 @@
   color: var(--text-accent);
   background-color: var(--bg-selected);
   border-color: var(--brand-periwinkle);
-}
-.studio-shell :is(button,select,input):focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 1px;
 }
 .studio-shell [aria-label="Export Video"] {
   border-radius: var(--radius-pill);
@@ -131,4 +60,22 @@
 .studio-shell [data-testid=editor-tool-rail] button[aria-pressed=false]:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+@media (min-width: 960px) and (max-height: 700px) {
+  .studio-shell [data-testid=preview-stage-container][data-view-mode=fit] { padding-block: 7px }
+  .studio-shell [data-testid=sample-project-banner] { padding-block: 3px }
+}
+
+.studio-shell[data-theme=light] {
+  --track-video-bg: #302c40;
+  --track-video-border: #898396;
+  --track-audio-bg: #eceaf0;
+  --track-audio-wave: #5036ad;
+  --track-layout-border: #258069;
+  --track-overlay-border: #ab621a;
+  --track-chapter-border: #258069;
+  --track-freeze-border: #ab621a;
+  --playhead-color: #ca204d;
+  --workbench: #e6e4e2;
 }

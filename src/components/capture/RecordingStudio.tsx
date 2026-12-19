@@ -1,3 +1,6 @@
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
+import '../../styles/framelySurface.css';
+import './setup.css';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
@@ -125,6 +128,7 @@ function describeDeviceError(kind: 'Camera' | 'Microphone', err: unknown): strin
 }
 
 export function RecordingStudio() {
+  const { theme } = useFramelyTheme();
   const view = useProjectStore((s) => s.view);
   const setView = useProjectStore((s) => s.setView);
   const setProject = useProjectStore((s) => s.setProject);
@@ -2034,20 +2038,20 @@ export function RecordingStudio() {
       : 'Checking microphone...';
 
   const modeDescription =
-    workflowMode === 'screen'
-      ? 'Captures your display, window, or browser tab locally with optional system sound and mic.'
-      : workflowMode === 'screen-cam'
-      ? 'Records your screen alongside a synced floating camera track and microphone.'
-      : workflowMode === 'camera'
-      ? 'Records directly from your front or rear camera with optional microphone audio.'
-      : 'Records clear microphone narration without creating an empty video stream.';
+    captureMode === 'screen'
+      ? captureWebcam
+        ? 'Choose a tab, window or screen when you press Record. Your camera is saved on a separate track.'
+        : 'When you press Record, choose a tab, window or entire screen to share.'
+      : captureMode === 'camera'
+        ? 'Record from your selected camera. Turn on the microphone to include your voice.'
+        : 'Record your microphone as an audio track. Your screen and camera stay off.';
 
   const parsedQuality = parseRecordingQualityPreset(qualityPreset);
   const allPresets = [...BUILTIN_RECORDING_PRESETS, ...customPresets];
 
   // Setup View
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col items-center justify-center p-2.5 sm:p-6 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div data-theme={theme} className="framely-surface setup-view min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col items-center justify-center p-2.5 sm:p-6 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <section
         aria-labelledby="recording-setup-title"
         className="w-full max-w-[54rem] rounded-[var(--radius-media)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-x-clip shadow-[var(--shadow-dialog)]"
@@ -2062,7 +2066,7 @@ export function RecordingStudio() {
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
           </button>
-          <BrandLockup variant="compact" height={22} theme="dark" />
+          <BrandLockup variant="compact" height={22} theme={theme} />
           <div className="flex items-center gap-1.5 shrink-0">
             <span
               data-testid="setup-storage-badge"
@@ -2096,7 +2100,7 @@ export function RecordingStudio() {
           </Suspense>
         )}
 
-        <div className="p-4 sm:p-7 space-y-4">
+        <div className="setup-body p-4 sm:p-7 space-y-4">
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -2116,7 +2120,7 @@ export function RecordingStudio() {
             <div
               role="group"
               aria-label="Recording mode"
-              className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-full"
+              className="source-modes grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs w-full"
             >
               <button
                 type="button"
@@ -2180,195 +2184,6 @@ export function RecordingStudio() {
             </div>
           </div>
 
-          {/* Local Recording Presets Bar (never auto-enables hardware permissions) */}
-          <div
-            data-testid="recording-presets-bar"
-            className="rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 py-2 space-y-2 text-xs"
-          >
-            <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                <select
-                  aria-label="Recording preset"
-                  data-testid="recording-preset-select"
-                  value={activePresetId}
-                  onChange={(e) => {
-                    const found = allPresets.find((p) => p.id === e.target.value);
-                    if (found) handleApplyPreset(found);
-                  }}
-                  className="h-9 sm:h-8 flex-1 min-w-0 sm:max-w-[240px] rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
-                >
-                  <option value="">Choose preset…</option>
-                  {BUILTIN_RECORDING_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                  {customPresets.length > 0 && (
-                    <optgroup label="Your saved presets">
-                      {customPresets.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-                {activePresetId && (
-                  <span className="hidden md:inline text-[11px] text-[var(--text-muted)] truncate">
-                    {allPresets.find((p) => p.id === activePresetId)?.description}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  data-testid="toggle-preset-manager-btn"
-                  aria-expanded={showPresetDrawer}
-                  onClick={() => setShowPresetDrawer((v) => !v)}
-                  className="min-h-8 px-2.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  {showPresetDrawer ? 'Done' : 'Save / Manage'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="reset-recording-prefs-btn"
-                  onClick={handleResetRecordingSetup}
-                  title="Reset recording mode, device selections, quality & countdown to defaults"
-                  className="min-h-8 px-2 rounded-[var(--radius-xs)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  Reset
-                </button>
-              </div>
-            </div>
-
-            {showPresetDrawer && (
-              <div
-                data-testid="preset-manager-panel"
-                className="pt-2 border-t border-[var(--divider-subtle)] space-y-2"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <input
-                    type="text"
-                    aria-label="New preset name"
-                    data-testid="new-preset-name-input"
-                    value={newPresetName}
-                    onChange={(e) => setNewPresetName(e.target.value)}
-                    placeholder="Preset name (e.g. Sprint Demo)..."
-                    className="h-8 flex-1 min-w-[140px] rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
-                  />
-                  <button
-                    type="button"
-                    data-testid="save-custom-preset-btn"
-                    onClick={() => {
-                      const next = saveCustomRecordingPreset(
-                        newPresetName || 'My Recording Setup',
-                        {
-                          workflowMode,
-                          qualityPreset,
-                          countdown: countdownSetting,
-                          captureWebcam,
-                          captureMic,
-                          captureSystemAudio,
-                          echoCancellation,
-                          noiseSuppression,
-                          webcamDeviceId: '',
-                          micDeviceId: '',
-                          facingMode,
-                          preferredAspectRatio,
-                        }
-                      );
-                      setCustomPresets(next);
-                      setNewPresetName('');
-                      if (next[0]) setActivePresetId(next[0].id);
-                      addToast('Recording preset saved locally.', 'success');
-                    }}
-                    className="min-h-8 px-3 rounded-[var(--radius-xs)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Save Current
-                  </button>
-                </div>
-
-                {customPresets.length > 0 && (
-                  <ul className="space-y-1 max-h-36 overflow-y-auto">
-                    {customPresets.map((p) => (
-                      <li
-                        key={p.id}
-                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]"
-                      >
-                        {editingPresetId === p.id ? (
-                          <div className="flex items-center gap-1 flex-1 min-w-0">
-                            <input
-                              type="text"
-                              aria-label="Rename preset"
-                              value={editingPresetName}
-                              onChange={(e) => setEditingPresetName(e.target.value)}
-                              className="h-7 flex-1 min-w-0 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-focus)] px-1.5 text-xs text-[var(--text-primary)]"
-                            />
-                            <button
-                              type="button"
-                              aria-label="Confirm rename"
-                              onClick={() => {
-                                setCustomPresets(renameCustomRecordingPreset(p.id, editingPresetName));
-                                setEditingPresetId(null);
-                              }}
-                              className="min-h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white text-[11px] cursor-pointer"
-                            >
-                              <Check className="w-3 h-3" />
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyPreset(p)}
-                              className="text-left flex-1 min-w-0 truncate text-[var(--text-primary)] hover:text-[var(--text-accent)] cursor-pointer"
-                            >
-                              <span className="font-medium">{p.name}</span>{' '}
-                              <span className="text-[10px] text-[var(--text-muted)]">({p.description})</span>
-                            </button>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingPresetId(p.id);
-                                  setEditingPresetName(p.name);
-                                }}
-                                className="px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                              >
-                                Rename
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Duplicate ${p.name}`}
-                                onClick={() => setCustomPresets(duplicateCustomRecordingPreset(p.id))}
-                                className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                              >
-                                <Copy className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Delete ${p.name}`}
-                                onClick={() => {
-                                  setCustomPresets(deleteCustomRecordingPreset(p.id));
-                                  if (activePresetId === p.id) setActivePresetId('');
-                                }}
-                                className="p-1 text-[var(--status-error-text)] hover:opacity-80 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
-
           <LowStorageBanner active={view === 'recording-setup'} />
 
           {captureMode === 'screen' && !capabilities.canRecordScreen && (
@@ -2427,18 +2242,6 @@ export function RecordingStudio() {
                     e.target.value = '';
                   }}
                 />
-              </div>
-            </div>
-          )}
-
-          {captureMode === 'screen' && capabilities.canRecordScreen && (
-            <div className="rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-default)] px-3.5 py-2.5 flex items-start gap-3">
-              <Monitor className="size-5 mt-0.5 shrink-0 text-[var(--text-accent)]" aria-hidden="true" />
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">Screen source &amp; framing</h2>
-                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                  The browser security picker chooses the tab, window, or display when you click Record. Need a custom region? Frame-crop non-destructively in Studio after recording (original video remains intact locally).
-                </p>
               </div>
             </div>
           )}
@@ -2519,7 +2322,7 @@ export function RecordingStudio() {
           {/* Live Camera + Device Controls Grid */}
           <div className={`grid grid-cols-1 ${captureMode === 'audio' ? '' : 'sm:grid-cols-2'} gap-3.5 items-stretch`}>
             {captureMode !== 'audio' && (
-              <div className="min-h-40 sm:min-h-48 rounded-[var(--radius-md)] bg-[var(--bg-stage)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center relative">
+              <div className="camera-preview min-h-40 sm:min-h-48 rounded-[var(--radius-md)] bg-[var(--bg-stage)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center relative">
                 {((captureMode === 'screen' && !captureWebcam) || !cameraPreviewEnabled || !cameraPreviewReady || camErrorMsg) && (
                   <div className="flex flex-col items-center gap-2 px-4 text-center text-[var(--text-secondary)]">
                     {captureMode === 'screen' && !captureWebcam ? (
@@ -2531,7 +2334,7 @@ export function RecordingStudio() {
                       {camErrorMsg
                         ? camErrorMsg
                         : captureMode === 'screen' && !captureWebcam
-                        ? 'Camera inactive until you turn on the overlay and enable preview.'
+                        ? 'Previewing your camera also turns on the overlay.'
                         : !cameraPreviewEnabled
                         ? captureMode === 'camera'
                           ? 'Camera is inactive until you enable preview or start recording.'
@@ -2544,7 +2347,10 @@ export function RecordingStudio() {
                         data-testid="retry-camera-preview-btn"
                         onClick={() => {
                           setCamErrorMsg(null);
-                          if (captureMode === 'screen') setCaptureWebcam(true);
+                          if (captureMode === 'screen') {
+                            setCaptureWebcam(true);
+                            setWorkflowMode('screen-cam');
+                          }
                           setCameraPreviewEnabled(true);
                           setPreviewRetryNonce((n) => n + 1);
                         }}
@@ -2563,6 +2369,7 @@ export function RecordingStudio() {
                             setCamErrorMsg(null);
                             if (captureMode === 'screen' && !captureWebcam) {
                               setCaptureWebcam(true);
+                              setWorkflowMode('screen-cam');
                             }
                             setCameraPreviewEnabled(true);
                           }}
@@ -2614,7 +2421,7 @@ export function RecordingStudio() {
               </div>
             )}
 
-            <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3 space-y-3">
+            <div className="devices rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-3 space-y-3">
               {/* Camera Controls (shown for Screen overlay toggle or Camera-Only facing/device selection) */}
               {captureMode !== 'audio' && (
                 <div className="space-y-2">
@@ -2952,60 +2759,248 @@ export function RecordingStudio() {
             </div>
           </div>
 
-          {/* Companion / Mode Footnote + Sleek Mobile-Sticky Primary CTA */}
-          <div className="sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pt-2 sm:border-t sm:border-[var(--border-subtle)]">
-            <div className="flex flex-wrap items-center gap-2 pb-2 sm:pb-0">
-              {captureMode === 'screen' && capabilities.canRecordScreen && (
-                <>
+          {/* Local Recording Presets Bar (never auto-enables hardware permissions) */}
+          <div
+            data-testid="recording-presets-bar"
+            className="rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3 py-2 space-y-2 text-xs"
+          >
+            <div className="flex flex-col min-[460px]:flex-row min-[460px]:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                <select
+                  aria-label="Recording preset"
+                  data-testid="recording-preset-select"
+                  value={activePresetId}
+                  onChange={(e) => {
+                    const found = allPresets.find((p) => p.id === e.target.value);
+                    if (found) handleApplyPreset(found);
+                  }}
+                  className="h-9 sm:h-8 flex-1 min-w-0 sm:max-w-[240px] rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
+                >
+                  <option value="">Choose preset…</option>
+                  {BUILTIN_RECORDING_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                  {customPresets.length > 0 && (
+                    <optgroup label="Your saved presets">
+                      {customPresets.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                {activePresetId && (
+                  <span className="hidden md:inline text-[11px] text-[var(--text-muted)] truncate">
+                    {allPresets.find((p) => p.id === activePresetId)?.description}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="toggle-preset-manager-btn"
+                  aria-expanded={showPresetDrawer}
+                  onClick={() => setShowPresetDrawer((v) => !v)}
+                  className="min-h-8 px-2.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {showPresetDrawer ? 'Done' : 'Save / Manage'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="reset-recording-prefs-btn"
+                  onClick={handleResetRecordingSetup}
+                  title="Reset recording mode, device selections, quality & countdown to defaults"
+                  className="min-h-8 px-2 rounded-[var(--radius-xs)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            {showPresetDrawer && (
+              <div
+                data-testid="preset-manager-panel"
+                className="pt-2 border-t border-[var(--divider-subtle)] space-y-2"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    aria-label="New preset name"
+                    data-testid="new-preset-name-input"
+                    value={newPresetName}
+                    onChange={(e) => setNewPresetName(e.target.value)}
+                    placeholder="Preset name (e.g. Sprint Demo)..."
+                    className="h-8 flex-1 min-w-[140px] rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
+                  />
                   <button
                     type="button"
-                    onClick={() => setExtensionModalOpen(true)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer ${
-                      extensionConnected || bridgeSnap.status === 'paired'
-                        ? 'bg-[var(--status-success)]/15 border-[var(--status-success)]/35 text-[var(--status-success-text)]'
-                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
+                    data-testid="save-custom-preset-btn"
+                    onClick={() => {
+                      const next = saveCustomRecordingPreset(
+                        newPresetName || 'My Recording Setup',
+                        {
+                          workflowMode,
+                          qualityPreset,
+                          countdown: countdownSetting,
+                          captureWebcam,
+                          captureMic,
+                          captureSystemAudio,
+                          echoCancellation,
+                          noiseSuppression,
+                          webcamDeviceId: '',
+                          micDeviceId: '',
+                          facingMode,
+                          preferredAspectRatio,
+                        }
+                      );
+                      setCustomPresets(next);
+                      setNewPresetName('');
+                      if (next[0]) setActivePresetId(next[0].id);
+                      addToast('Recording preset saved locally.', 'success');
+                    }}
+                    className="min-h-8 px-3 rounded-[var(--radius-xs)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] text-white text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Puzzle className="w-3.5 h-3.5" />
-                    {extensionConnected ? 'Cursor Extension Connected (60Hz)' : 'Cursor Companions'}
+                    <Plus className="w-3 h-3" />
+                    Save Current
                   </button>
+                </div>
 
-                  {bridgeSnap.status === 'paired' && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#596FC9]/15 border border-[#596FC9]/40 text-[#DCE3FC] text-xs">
-                      <MonitorSmartphone className="w-3.5 h-3.5 text-[#8FA2F2]" />
-                      Desktop Bridge Paired
-                    </span>
-                  )}
-                </>
-              )}
-              {captureMode === 'camera' && (
-                <span className="text-xs text-[var(--text-muted)]">
-                  Captures camera directly to IndexedDB without screen capture.
-                </span>
-              )}
-            </div>
-            <div className="sticky bottom-0 z-20 -mx-4 px-4 py-2.5 bg-[var(--bg-panel)]/95 backdrop-blur-sm border-t border-[var(--border-subtle)] sm:static sm:mx-0 sm:p-0 sm:bg-transparent sm:border-0">
-              <Button
-                variant="primary"
-                size="lg"
-                data-testid="recording-start-btn"
-                onClick={() => void handleBeginCapture()}
-                disabled={isPreparing || countdown !== null || !canStartSelectedMode}
-                loading={isPreparing}
-                iconLeft={
-                  captureMode === 'camera' ? (
-                    <Camera className="size-4" />
-                  ) : captureMode === 'audio' ? (
-                    <Mic className="size-4" />
-                  ) : (
-                    <Monitor className="size-4" />
-                  )
-                }
-                className="w-full sm:w-auto min-h-11"
-              >
-                <span>{startBtnLabel}</span>
-              </Button>
-            </div>
+                {customPresets.length > 0 && (
+                  <ul className="space-y-1 max-h-36 overflow-y-auto">
+                    {customPresets.map((p) => (
+                      <li
+                        key={p.id}
+                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-xs)] bg-[var(--bg-panel)] border border-[var(--border-subtle)]"
+                      >
+                        {editingPresetId === p.id ? (
+                          <div className="flex items-center gap-1 flex-1 min-w-0">
+                            <input
+                              type="text"
+                              aria-label="Rename preset"
+                              value={editingPresetName}
+                              onChange={(e) => setEditingPresetName(e.target.value)}
+                              className="h-7 flex-1 min-w-0 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-focus)] px-1.5 text-xs text-[var(--text-primary)]"
+                            />
+                            <button
+                              type="button"
+                              aria-label="Confirm rename"
+                              onClick={() => {
+                                setCustomPresets(renameCustomRecordingPreset(p.id, editingPresetName));
+                                setEditingPresetId(null);
+                              }}
+                              className="min-h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white text-[11px] cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyPreset(p)}
+                              className="text-left flex-1 min-w-0 truncate text-[var(--text-primary)] hover:text-[var(--text-accent)] cursor-pointer"
+                            >
+                              <span className="font-medium">{p.name}</span>{' '}
+                              <span className="text-[10px] text-[var(--text-muted)]">({p.description})</span>
+                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPresetId(p.id);
+                                  setEditingPresetName(p.name);
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                Rename
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Duplicate ${p.name}`}
+                                onClick={() => setCustomPresets(duplicateCustomRecordingPreset(p.id))}
+                                className="p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Delete ${p.name}`}
+                                onClick={() => {
+                                  setCustomPresets(deleteCustomRecordingPreset(p.id));
+                                  if (activePresetId === p.id) setActivePresetId('');
+                                }}
+                                className="p-1 text-[var(--status-error-text)] hover:opacity-80 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        {/* Keep Record reachable while scrolling device settings. */}
+        <div className="setup-actions">
+          <div className="flex flex-wrap items-center gap-2 pb-2 sm:pb-0">
+            {captureMode === 'screen' && capabilities.canRecordScreen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setExtensionModalOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors cursor-pointer ${
+                    extensionConnected || bridgeSnap.status === 'paired'
+                      ? 'bg-[var(--status-success)]/15 border-[var(--status-success)]/35 text-[var(--status-success-text)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Puzzle className="w-3.5 h-3.5" />
+                  {extensionConnected ? 'Cursor Extension Connected (60Hz)' : 'Cursor Companions'}
+                </button>
+
+                {bridgeSnap.status === 'paired' && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#596FC9]/15 border border-[#596FC9]/40 text-[var(--text-accent)] text-xs">
+                    <MonitorSmartphone className="w-3.5 h-3.5 text-[#8FA2F2]" />
+                    Desktop Bridge Paired
+                  </span>
+                )}
+              </>
+            )}
+            {captureMode === 'camera' && (
+              <span className="text-xs text-[var(--text-muted)]">
+                Your camera recording stays on this device.
+              </span>
+            )}
+          </div>
+          <div className="record-submit">
+            <Button
+              variant="primary"
+              size="lg"
+              data-testid="recording-start-btn"
+              onClick={() => void handleBeginCapture()}
+              disabled={isPreparing || countdown !== null || !canStartSelectedMode}
+              loading={isPreparing}
+              iconLeft={
+                captureMode === 'camera' ? (
+                  <Camera className="size-4" />
+                ) : captureMode === 'audio' ? (
+                  <Mic className="size-4" />
+                ) : (
+                  <Monitor className="size-4" />
+                )
+              }
+              className="w-full sm:w-auto min-h-11"
+            >
+              <span>{startBtnLabel}</span>
+            </Button>
           </div>
         </div>
       </section>

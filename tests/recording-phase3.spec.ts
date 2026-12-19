@@ -191,6 +191,71 @@ test.describe('Phase 3: Cross-browser capability surface & honest entry points',
 });
 
 test.describe('Phase 3: Chromium camera-only, voiceover, countdown, teleprompter & recovery', () => {
+  for (const theme of ['dark', 'light'] as const) {
+    test(`recording journey in saved ${theme} mode downloads the captured MP4`, async ({ baseURL }, testInfo) => {
+      const browser = await chromium.launch({ args: CHROMIUM_FAKE_MEDIA_ARGS });
+      try {
+        const page = await browser.newPage({
+          colorScheme: theme === 'dark' ? 'light' : 'dark',
+          viewport: { width: 1280, height: 660 },
+          permissions: ['camera', 'microphone'],
+        });
+        await page.addInitScript(createTrackInitScriptSource());
+        await page.goto(baseURL!);
+        await page.getByRole('button', { name: 'Switch to ' + theme + ' mode' }).press('Enter');
+        await page.reload();
+        const start = page.getByRole('button', { name: 'Start recording' });
+        await start.press('Enter');
+        await expect(page.locator('.setup-view')).toHaveAttribute('data-theme', theme);
+        await page.getByTestId('capture-mode-camera').press('Enter');
+        await expect(page.getByTestId('recording-start-btn')).toBeInViewport({ ratio: 1 });
+        expect(await page.evaluate(() => {
+          const w = window as unknown as { __gumCallCount: number; __gdmCallCount: number };
+          return [w.__gumCallCount, w.__gdmCallCount];
+        })).toEqual([0, 0]);
+
+        await page.getByTestId('enable-camera-preview-btn').click();
+        await expect(page.getByTestId('negotiated-capture-badge')).toBeVisible();
+        await page.getByTestId('enable-mic-test-btn').click();
+        await expect(page.getByTestId('mic-loopback-test-btn')).toBeVisible();
+        await page.getByTestId('recording-setup-back').click();
+        const released = () => page.evaluate(() => {
+          const tracks = (window as unknown as { __phase3Tracks: MediaStreamTrack[] }).__phase3Tracks;
+          return tracks.length >= 2 && tracks.every(track => track.readyState === 'ended');
+        });
+        await expect.poll(released).toBe(true);
+        await start.click();
+        await page.getByTestId('capture-mode-camera').click();
+        await page.getByTestId('countdown-opt-0').click();
+        await page.getByTestId('recording-start-btn').click();
+        await expect(page.getByTestId('recording-control-bar')).toBeVisible();
+        await page.waitForTimeout(1500);
+        await page.getByTestId('recording-stop-btn').click();
+        await expect(page.locator('.studio-shell')).toHaveAttribute('data-theme', theme);
+        await expect.poll(released).toBe(true);
+        await expect(page.locator('canvas[data-media-ready=true]')).toBeVisible();
+        await page.getByRole('button', { name: 'Export Video' }).press('Enter');
+        await expect(page.locator('.export-view')).toHaveAttribute('data-theme', theme);
+        await expect(page.getByRole('button', { name: 'Close export modal' })).toBeFocused();
+        await page.getByRole('button', { name: '720p', exact: true }).press('Enter');
+        await page.getByRole('button', { name: '30 fps', exact: true }).press('Enter');
+        const action = page.getByRole('button', { name: 'Export MP4 Video', exact: true });
+        await expect(action).toBeInViewport({ ratio: 1 });
+        const download = page.waitForEvent('download', { timeout: 60000 });
+        await action.press('Enter');
+        const file = await download;
+        const output = testInfo.outputPath('capture.mp4');
+        await file.saveAs(output);
+        await expect(page.getByText('Export Complete')).toBeVisible();
+        expect((await fs.stat(output)).size).toBeGreaterThan(1024);
+        await page.keyboard.press('Escape');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+
   test('camera-only recording: setup, flip, mic readiness, countdown cancel/persist, pause/resume, studio editing & track cleanup', async ({
     baseURL,
   }) => {

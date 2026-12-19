@@ -96,6 +96,7 @@ export function EditorWorkspace({
     if (window.innerWidth < 768) {
       return Math.min(330, Math.max(200, Math.round(window.innerHeight * 0.36)));
     }
+    if (window.innerWidth >= 960 && window.innerHeight <= 700) return 200;
     if (window.innerHeight <= 740) return 224;
     return 244;
   });
@@ -166,6 +167,8 @@ export function EditorWorkspace({
   useEffect(() => {
     const mobileQuery = window.matchMedia('(max-width: 767px)');
     let wasMobile = mobileQuery.matches;
+    const shortDesktop = window.matchMedia('(min-width: 960px) and (max-height: 700px)');
+    let wasShort = shortDesktop.matches;
     const syncViewportLayout = () => {
       const mobile = mobileQuery.matches;
       const landscape = window.innerWidth < 960 && window.innerHeight <= 520;
@@ -187,7 +190,9 @@ export function EditorWorkspace({
         : window.innerHeight <= 820
         ? 256
         : Math.min(460, Math.max(200, window.innerHeight - 350));
-      setTimelineHeightPx((h) => Math.max(minH, Math.min(h, maxH)));
+      const enteringShort = !wasShort && shortDesktop.matches;
+      setTimelineHeightPx((h) => enteringShort ? minH : Math.max(minH, Math.min(h, maxH)));
+      wasShort = shortDesktop.matches;
       if (!mobile && window.innerWidth < 1024) {
         setInspectorWidthPx((w) => Math.min(w, 256));
       }
@@ -352,7 +357,7 @@ export function EditorWorkspace({
 
   return (
     <>
-    <div data-theme={theme} ref={workspaceRef} data-portrait-focused={portraitFocused} className="studio-shell min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+    <div data-theme={theme} ref={workspaceRef} data-portrait-focused={portraitFocused} className="studio-shell framely-surface min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
       <div hidden={portraitFocused} className="shrink-0">
         <EditorToolbar
           inspectorOpen={inspectorOpen}
