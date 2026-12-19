@@ -658,6 +658,13 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    {
+      name: 'theme-before-first-paint',
+      transformIndexHtml(html) {
+        // Let the app resolve the saved theme before painting the static fallback.
+        return html.replace('<script type="module"', '<script type="module" blocking="render"');
+      },
+    },
     tailwindcss(),
     stripOversizedWasmForCloudflarePages(),
     serveAiRuntimes(),

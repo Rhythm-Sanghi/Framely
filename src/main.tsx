@@ -1,4 +1,5 @@
 import { StrictMode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import { App } from './App';
@@ -36,10 +37,14 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <StudioErrorBoundary>
-      <App />
-    </StudioErrorBoundary>
-  </StrictMode>
-);
+// Commit the chosen theme before the render-blocking entry releases first paint.
+const root = createRoot(document.getElementById('root')!);
+flushSync(() => {
+  root.render(
+    <StrictMode>
+      <StudioErrorBoundary>
+        <App />
+      </StudioErrorBoundary>
+    </StrictMode>
+  );
+});

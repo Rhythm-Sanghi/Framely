@@ -1,3 +1,4 @@
+import '../../styles/slider.css';
 import { useId } from 'react';
 import { Check } from 'lucide-react';
 

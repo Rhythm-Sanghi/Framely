@@ -6,6 +6,8 @@ import {
   Copy,
   Check,
   Menu,
+  Moon,
+  Sun,
   Wrench,
   Puzzle,
   Activity,
@@ -70,6 +72,27 @@ function formatDuration(ms: number): string {
 }
 
 export function LandingPage() {
+  const [choice, setChoice] = useState(() => {
+    try { return localStorage.getItem('framely.homeTheme'); } catch { return null; }
+  });
+  const [system] = useState(() => matchMedia('(prefers-color-scheme: dark)'));
+  const prefersDark = useSyncExternalStore(
+    (notify) => {
+      system.addEventListener('change', notify);
+      return () => system.removeEventListener('change', notify);
+    },
+    () => system.matches,
+  );
+  const dark = choice === 'dark' || (choice !== 'light' && prefersDark);
+  const theme = dark ? 'dark' : 'light';
+  useLayoutEffect(() => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) return;
+    const previous = meta.content;
+    meta.content = dark ? '#101014' : '#faf9f6';
+    return () => { meta.content = previous; };
+  }, [dark]);
+
   const [projects, setProjects] = useState<Project[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -547,6 +570,7 @@ export function LandingPage() {
 
   return (
     <div
+      data-theme={theme}
       className={`home-page min-h-screen flex flex-col ${
         isDraggingOver ? 'ring-2 ring-inset ring-[var(--action-primary)]' : ''
       }`}
@@ -572,7 +596,7 @@ export function LandingPage() {
 
       <header className="home-head">
         <div className="home-width">
-          <a href="#top"><BrandLockup height={34} theme="light" /></a>
+          <a href="#top"><BrandLockup height={34} theme={theme} /></a>
           <nav aria-label="Primary navigation">
             <a href="#features">Features</a>
             <button title="Voluntary financial support for Framely" data-testid="nav-support-btn" onClick={(event) => {
@@ -581,11 +605,20 @@ export function LandingPage() {
             }}>Support</button>
           </nav>
           <div className="head-actions" data-testid={isMobileShowcase ? 'mobile-showcase-cta' : undefined}>
+            <button className="home-theme" type="button"
+              aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+              onClick={() => {
+                const next = dark ? 'light' : 'dark';
+                setChoice(next);
+                try { localStorage.setItem('framely.homeTheme', next); } catch { /* Session only */ }
+              }}>
+              {dark ? <Sun size={19} /> : <Moon size={19} />}
+            </button>
             {startButton}
             <button ref={mobileTriggerRef} type="button" onClick={() => setMobileMenuOpen((open) => !open)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen} aria-controls="mobile-navigation"
-              className="inline-flex size-11 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--border-focus)] md:hidden">
+              className="inline-flex size-11 items-center justify-center rounded-[var(--radius-sm)] border hover:bg-[var(--panel)] md:hidden">
               {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
           </div>
@@ -790,7 +823,7 @@ export function LandingPage() {
       </main>
       <footer className="home-foot home-width">
         <div className="foot-row">
-          <BrandLockup height={26} theme="light" />
+          <BrandLockup height={26} theme={theme} />
           <a href="/privacy/">Privacy</a>
           <a href={SUPPORT_CONFIG.githubRepoUrl + '/blob/main/LICENSE'} title="MIT software license terms">Terms</a>
           <a href={SUPPORT_CONFIG.githubRepoUrl}>GitHub</a>

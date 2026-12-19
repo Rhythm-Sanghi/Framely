@@ -1,3 +1,4 @@
+import '../../styles/slider.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Scissors,

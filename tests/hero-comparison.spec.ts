@@ -18,7 +18,7 @@ test('homepage poster stays visible on slow mobile with reduced motion and faile
   const box = await hero.boundingBox();
   await hero.locator('img').evaluate((img: HTMLImageElement) => img.decode());
   expect(await hero.boundingBox()).toEqual(box);
-  expect(requests.some(url => url.endsWith('studio-review-phone.webp'))).toBe(true);
+  expect(requests.some(url => url.endsWith('feature-review.webp'))).toBe(true);
   expect(requests.filter(url => url.endsWith('.mp4'))).toEqual([]);
   await hero.getByRole('button').click();
   await expect(hero.getByRole('status')).toHaveText('Video unavailable');
@@ -38,7 +38,7 @@ test('showcase controls play and pause real muted inline clips with the keyboard
       v.loop && v.muted && v.playsInline && v.videoWidth > 0)).toBe(true);
     await button.press('Space');
     await expect(video).toHaveJSProperty('paused', true);
-    await expect(button).toHaveAccessibleName(/^Play /);
+    await expect(button).toHaveAccessibleName(/^(Play|Watch the edit) /);
   }
 });
 
@@ -68,4 +68,41 @@ test('homepage entry points and setup keep capture opt-in', async ({ page }) => 
     }
   }
   expect(calls).toEqual([]);
+});
+
+test('homepage follows system changes until a keyboard choice, then remembers both modes', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  const home = page.locator('.home-page');
+  await expect(home).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(home).toHaveAttribute('data-theme', 'dark');
+  for (const theme of ['light', 'dark'] as const) {
+    const toggle = page.getByRole('button', { name: 'Switch to ' + theme + ' mode' });
+    await toggle.press('Enter');
+    await page.emulateMedia({ colorScheme: theme === 'light' ? 'dark' : 'light' });
+    await page.reload();
+    await expect(home).toHaveAttribute('data-theme', theme);
+  }
+});
+
+test('hero stays in reach and seeking works with reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  const play = page.getByRole('button', { name: /Watch the edit/ });
+  for (const [width, height] of [[320, 568], [390, 844], [768, 1024], [1280, 600], [1440, 950]]) {
+    await page.setViewportSize({ width, height });
+    await expect(play).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.head-actions .record-action')).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await play.press('Enter');
+  const pause = page.locator('.flagship button');
+  await expect(pause).toHaveAccessibleName(/^Pause /);
+  await pause.press('Space');
+  await page.keyboard.press('Tab');
+  const seek = page.getByRole('slider', { name: 'Seek preview' });
+  await expect(seek).toBeFocused();
+  await seek.press('End');
+  await expect.poll(() => page.locator('.flagship video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1);
 });

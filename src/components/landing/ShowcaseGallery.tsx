@@ -7,8 +7,8 @@ const campaign = '/media/showcase/campaign/feature-';
 const features = [
   {
     title: 'Every detail, in focus.', Icon: ScanSearch, label: 'Zoom & cursor',
-    copy: 'Review an automatic zoom suggestion, then bring small controls closer. Follow the cursor right to the frame rate setting.',
-    asset: 'manual-zoom-cursor', poster: campaign + 'autozoom-suggested.webp', alt: 'Zoomed cursor selecting 30 fps', ids: ['autozoom', 'zoom'],
+    copy: 'Review an automatic zoom suggestion or set your own. Follow the cursor to the frame rate setting.',
+    asset: 'manual-zoom-cursor', alt: 'Zoomed cursor selecting 30 fps', ids: ['autozoom', 'zoom'],
   },
   {
     title: 'Captions that feel natural.', Icon: Captions, label: 'Captions',
@@ -17,13 +17,13 @@ const features = [
   },
   {
     title: 'Make it unmistakably yours.', Icon: PanelsTopLeft, label: 'Style & layout',
-    copy: 'Choose a backdrop for your tutorial. Move your camera from the corner to a split view when it’s time to explain a step.',
-    asset: 'camera-to-split', poster: '/media/studio-review.webp', alt: 'Studio styling and split camera layout', ids: ['looks', 'camera'],
+    copy: 'Move your webcam from the corner to a split view. Watch the test pattern take the place of a presenter in this example.',
+    asset: 'layout', alt: 'Camera test pattern moving from a corner overlay into split view', ids: ['looks', 'camera'],
   },
   {
     title: 'One recording. Every format.', Icon: Ratio, label: 'Aspect ratios',
-    copy: 'Keep the full walkthrough in widescreen. Reframe the same edit for a vertical clip without losing your desktop layout.',
-    asset: 'aspect-ratios', alt: 'Export panel in widescreen and portrait layouts', ids: ['formats'],
+    copy: 'Compare the 16:9 and 9:16 exports. The portrait cut brings the release checklist closer while keeping the same click in view.',
+    asset: 'reframing', alt: 'The release review in 16:9 and 9:16, side by side', ids: ['formats'],
   },
 ];
 
@@ -46,14 +46,14 @@ export function ShowcaseGallery() {
     </section>
     <section id="features" className="home-width" aria-label="Features">
       <span id="examples" />
-      {features.map(({ title, label, copy, asset, poster, Icon, ids, alt }) =>
+      {features.map(({ title, label, copy, asset, Icon, ids, alt }) =>
         <article key={asset}>
           <div>
             {ids.map(id => <span id={'example-' + id} key={id} />)}
             <div className="feature-label"><Icon size={19} />{label}</div>
             <h2>{title}</h2><p>{copy}</p>
           </div>
-          <ProductFrame poster={poster || campaign + asset + '.webp'} video={campaign + asset + '.mp4'} description={alt} />
+          <ProductFrame poster={campaign + asset + '.webp'} video={campaign + asset + '.mp4'} description={alt} />
         </article>)}
     </section>
   </>;

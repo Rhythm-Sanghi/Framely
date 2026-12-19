@@ -1169,7 +1169,7 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
     await expect(page.getByTestId('mobile-showcase-cta')).toBeVisible();
     const desktopLink = page.getByTestId('mobile-copy-link-btn');
     if (await page.evaluate(() => Boolean(navigator.mediaDevices?.getDisplayMedia))) {
-      await expect(page.getByTestId('mobile-showcase-cta').getByRole('button').first()).toHaveText('Start recording');
+      await expect(page.getByTestId('mobile-showcase-cta').getByRole('button', { name: 'Start recording' })).toHaveText('Start recording');
       await expect(desktopLink).toHaveCount(0);
     } else {
       await expect(desktopLink).toBeVisible();
