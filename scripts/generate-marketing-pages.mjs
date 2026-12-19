@@ -137,11 +137,10 @@ const PAGES = [
     secondaryLabel: 'Try the demo',
     microNote: 'Explicit camera/mic consent · Independent camera tracks · No uploads',
     media: {
-      badge: 'Camera layout · Picture-in-picture to Split',
-      poster: '/media/showcase/campaign/feature-camera-to-split.webp',
-      video: '/media/showcase/campaign/feature-camera-to-split.mp4',
-      alt: 'Framely Studio moving a webcam corner overlay smoothly into a side-by-side split screen layout',
-      caption: 'Transition cleanly from corner camera framing to side-by-side split presenter mode along your timeline.',
+      badge: 'Recording setup · Explicit camera & mic consent',
+      poster: '/media/webcam-camera-preview.webp',
+      alt: 'Framely Camera recording setup showing inactive camera guard, microphone level test, countdown selector, and Record Camera button',
+      caption: 'Preview camera and microphone only on explicit click, then configure corner or split presenter layouts in Studio.',
     },
     benefits: [
       {
@@ -517,18 +516,22 @@ const PAGES = [
     ctaLabel: 'Start recording free',
     secondaryHref: '/?intent=demo',
     secondaryLabel: 'Try Framely demo',
-    microNote: 'No signup · No 5-minute limit · Objective comparison verified Dec 2026',
+    microNote: 'No signup · No 5-minute limit · Starter limits checked Dec 2026',
     comparisonTable: {
-      verifiedNote: 'Loom Starter & paid tier details verified against official Loom pricing & Starter plan documentation (loom.com) on December 17, 2026.',
+      verifiedNote: 'Loom Starter limits and download eligibility checked on December 19, 2026.',
+      sources: [
+        ['Starter limits', 'https://support.atlassian.com/loom/docs/starter-plan-faq/'],
+        ['Download permissions', 'https://support.atlassian.com/loom/docs/download-your-loom-video/'],
+      ],
       competitorName: 'Loom Starter (Free) & Paid Plans',
       rows: [
         ['Free plan time limit', 'None (bound only by free device storage)', 'Up to 5 minutes per video on Starter (Free)'],
-        ['Free video count', 'No preset video ceiling', 'Up to 25 videos per person on Starter'],
-        ['Free watermark-free MP4 downloads', 'Included free up to 4K where browser/hardware supported', 'Downloading recordings requires Business ($15–$18/user/mo)'],
+        ['Free video count', 'No preset video ceiling', 'Up to 25 videos and screenshots on Starter'],
+        ['Free watermark-free MP4 downloads', 'Included free up to 4K where browser/hardware supported', 'Downloads unavailable on Starter. Eligible roles on Business, Business + AI and Enterprise can download.'],
         ['Account & login required', 'None for core workflows', 'Account signup required'],
         ['Where footage is stored', 'On your device in local browser storage', 'Uploaded to Loom cloud workspaces'],
         ['Instant share links & viewer comments', 'Not built in — export MP4, WebM, or GIF to share anywhere', 'Core Loom strength — instant hosted links, reactions & threads'],
-        ['Zoom keyframes & silence trimming', 'Included free in Studio', 'Trim/stitch & AI filler removal require Business / Business+AI ($20–$24/user/mo)'],
+        ['Zoom keyframes & silence trimming', 'Included free in Studio', 'Check the current plan for editing and AI features'],
       ],
     },
     media: {
@@ -579,13 +582,17 @@ const PAGES = [
     secondaryLabel: 'Open Recorder',
     microNote: 'Runs on Windows, Linux & macOS · Free MIT license · Verified Dec 2026',
     comparisonTable: {
-      verifiedNote: 'Screen Studio platform & subscription pricing verified against official Screen Studio documentation (screen.studio) on December 17, 2026.',
+      verifiedNote: 'Screen Studio platform and export options checked on December 19, 2026.',
+      sources: [
+        ['Mac requirements', 'https://screen.studio/download'],
+        ['Export guide', 'https://screen.studio/guide/exporting-the-video'],
+      ],
       competitorName: 'Screen Studio',
       rows: [
-        ['Operating system support', 'Desktop Chrome, Edge & Brave (Windows, Linux, macOS)', 'Native macOS only (Ventura 13.1+; no Windows or Linux app)'],
-        ['Price to export video', '$0 forever (free, open source, zero watermarks)', 'Active subscription required ($9/mo annual or $29/mo monthly; exports gated behind paid plan)'],
-        ['Automatic OS-wide cursor tracking', 'Available via optional browser extension or local desktop bridge', 'Built directly into native macOS app with zero extra setup'],
-        ['Visual framing, zoom & layouts', 'Included free (Studio Looks, spring zooms, aspect layouts)', 'Core native strength (Apple Silicon accelerated rendering & ProRes export)'],
+        ['Operating system support', 'Desktop Chrome, Edge & Brave (Windows, Linux, macOS)', 'Native Mac app. macOS 13.1 or later recommended.'],
+        ['Price to export video', '$0 (open source, no watermark)', 'Check current subscription and export terms with Screen Studio'],
+        ['Automatic OS-wide cursor tracking', 'Desktop Bridge for supported desktop apps. The extension tracks supported tabs only.', 'Built-in cursor smoothing and automatic zoom'],
+        ['Visual framing, zoom & layouts', 'Included free (Studio Looks, spring zooms, aspect layouts)', 'Automatic zoom and export presets'],
         ['Subtitles, audio cleanup & privacy masks', 'On-device captions, audio filters, silence cut, Solid Mask + OCR review', 'Built-in captions & preset workflows focused on demo aesthetics'],
       ],
     },
@@ -599,7 +606,7 @@ const PAGES = [
     benefits: [
       {
         title: 'Choose Screen Studio when…',
-        body: 'You work exclusively on macOS, want native Apple Silicon ProRes speed, and want seamless OS-wide cursor hooks across desktop apps with no extensions.',
+        body: 'You use a Mac and want built-in cursor smoothing and automatic zoom in a native app.',
       },
       {
         title: 'Choose Framely when…',
@@ -612,8 +619,8 @@ const PAGES = [
     ],
     limitsHeading: 'Honest technical differences',
     limits: [
-      'Desktop browsers sandbox mouse tracking inside tabs; capturing OS-wide clicks across native apps in Framely requires enabling one of its optional local cursor companions.',
-      'Native macOS desktop renderers remain faster and offer native ProRes codecs that browser-based video pipelines cannot match.',
+      'Desktop browsers sandbox mouse tracking inside tabs; capturing OS-wide clicks across native apps in Framely requires the optional Desktop Bridge on a supported system.',
+      'Export speed varies with the project, hardware and available encoders.',
     ],
     related: [
       { href: '/auto-zoom/', label: 'Automatic & Manual Zoom' },
@@ -629,19 +636,25 @@ function formatBodyCopy(text) {
 }
 
 function renderMediaBlock(media) {
-  return `<figure class="media-stage">
-        <div class="media-stage-header">
-          <span>${escapeHtml(media.badge)}</span>
-          <span>Muted preview</span>
-        </div>
-        <div class="media-stage-body" data-video-src="${escapeHtml(media.video)}" data-video-poster="${escapeHtml(media.poster)}" data-video-label="${escapeHtml(media.alt)}">
+  const mediaBody = media.video
+    ? `<div class="media-stage-body" data-video-src="${escapeHtml(media.video)}" data-video-poster="${escapeHtml(media.poster)}" data-video-label="${escapeHtml(media.alt)}">
           <img class="media-poster" src="${escapeHtml(media.poster)}" alt="${escapeHtml(media.alt)}" width="1280" height="720" decoding="async" />
           <button type="button" class="media-play-pill" aria-label="Play ${escapeHtml(media.badge)}">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="#7a89d7" aria-hidden="true"><path d="M3 2l7 4-7 4V2z"/></svg>
             <span>Play preview</span>
           </button>
           <noscript><video controls muted playsinline preload="none" width="1280" height="720" poster="${escapeHtml(media.poster)}" aria-label="${escapeHtml(media.alt)}"><source src="${escapeHtml(media.video)}" type="video/mp4" /></video></noscript>
+        </div>`
+    : `<div class="media-stage-body">
+          <img class="media-poster" src="${escapeHtml(media.poster)}" alt="${escapeHtml(media.alt)}" width="1280" height="720" decoding="async" />
+        </div>`;
+
+  return `<figure class="media-stage">
+        <div class="media-stage-header">
+          <span>${escapeHtml(media.badge)}</span>
+          <span>${media.video ? 'Muted preview' : 'Interface preview'}</span>
         </div>
+        ${mediaBody}
         <figcaption class="media-caption">${escapeHtml(media.caption)}</figcaption>
       </figure>`;
 }
@@ -671,7 +684,7 @@ function renderComparisonSection(table) {
             </tbody>
           </table>
         </div>
-        <p class="micro-note">${escapeHtml(table.verifiedNote)}</p>
+        <p class="micro-note">${escapeHtml(table.verifiedNote)} ${table.sources.map(([title, url]) => `<a href="${escapeHtml(url)}">${escapeHtml(title)}</a>`).join(' · ')}</p>
       </section>`;
 }
 

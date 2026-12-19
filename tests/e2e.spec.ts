@@ -2575,8 +2575,14 @@ test.describe('Framely V4.0 Real-Browser E2E & Stress Suite', () => {
       'utf8'
     );
 
-    expect(extManifest.version).toBe(pkg.version);
-    expect(extBridge).toContain(`version: '${pkg.version}'`);
+    // Companion releases are independent. Keep the verified security hotfix.
+    expect(extManifest.version).toBe('2.1.1');
+    expect(extBridge).toContain(`version: '${extManifest.version}'`);
+    const appVersion = await fs.readFile('src/config/appVersion.ts', 'utf8');
+    const lock = JSON.parse(await fs.readFile('package-lock.json', 'utf8'));
+    expect(appVersion).toContain(`'${pkg.version}'`);
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages[''].version).toBe(pkg.version);
     expect(extManifest.content_scripts).toEqual([
       {
         matches: ['https://framely.works/*'],

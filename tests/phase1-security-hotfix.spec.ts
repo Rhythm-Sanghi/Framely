@@ -252,14 +252,14 @@ test.describe('Phase 1 v2.1.1 Security, Privacy & Export Verification', () => {
   });
 
   test('Companion zip checksum verification matches built public/downloads archives', async () => {
-    for (const zipRel of [
-      'public/downloads/cursor-companion-extension.zip',
-      'public/downloads/framely-desktop-bridge.zip',
-    ]) {
+    for (const [zipRel, digest] of Object.entries({
+      'public/downloads/cursor-companion-extension.zip': '7fae744803839a7ac1664055034591f54d6d422fef0ac8831b91f21d9901bb16',
+      'public/downloads/framely-desktop-bridge.zip': '7ea7e9d2d087ab86281e450d866db23ba6412df821b864d9051d37cae4393302',
+    })) {
       const buf = await fs.readFile(path.resolve(zipRel));
       expect(buf.byteLength).toBeGreaterThan(2000);
       const sha = createHash('sha256').update(buf).digest('hex');
-      expect(sha).toMatch(/^[0-9a-f]{64}$/);
+      expect(sha).toBe(digest);
     }
   });
 });

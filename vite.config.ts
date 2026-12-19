@@ -582,16 +582,24 @@ self.addEventListener('fetch', (event) => {
 }
 
 /**
- * Protects preview deployments (Cloudflare Pages branch previews or PREVIEW_NOINDEX=1)
+ * Protects preview deployments (Cloudflare Workers Builds / Pages branch previews or PREVIEW_NOINDEX=1)
  * from search-engine indexing without polluting production canonical URLs on framely.works.
  */
 function enforcePreviewNoindexAndCanonical(): Plugin {
   const isPreviewDeployment = (): boolean => {
     if (process.env.PREVIEW_NOINDEX === '1') return true;
-    const branch = (process.env.CF_PAGES_BRANCH || '').trim();
-    if (branch && branch !== 'main') return true;
-    const pagesUrl = (process.env.CF_PAGES_URL || process.env.VITE_SITE_URL || '').trim();
-    return /\.(pages|workers)\.dev\/?$/i.test(pagesUrl) || /\.pages\.dev/i.test(pagesUrl);
+    const workersBranch = (process.env.WORKERS_CI_BRANCH || '').trim();
+    if (workersBranch && workersBranch !== 'main') return true;
+    const pagesBranch = (process.env.CF_PAGES_BRANCH || '').trim();
+    if (pagesBranch && pagesBranch !== 'main') return true;
+    // A custom preview hostname may have neither a Pages nor a Workers suffix.
+    const site = (process.env.CF_PAGES_URL || process.env.VITE_SITE_URL || '').trim();
+    if (!site) return false;
+    try {
+      return new URL(site).hostname !== 'framely.works';
+    } catch {
+      return true;
+    }
   };
 
   const injectNoindexMeta = (html: string): string => {
@@ -631,18 +639,12 @@ function enforcePreviewNoindexAndCanonical(): Plugin {
       visit(absOutDir);
 
       const headersPath = resolve(absOutDir, '_headers');
-      try {
-        const headersText = readFileSync(headersPath, 'utf8');
-        if (!/X-Robots-Tag:\s*noindex/i.test(headersText)) {
-          const updatedHeaders = headersText.replace(
-            /^\/\*\s*\r?\n/m,
-            (line) => `${line}  X-Robots-Tag: noindex, nofollow\n`
-          );
-          writeFileSync(headersPath, updatedHeaders, 'utf8');
-        }
-      } catch {
-        // Ignore if _headers is absent
-      }
+      const headersText = readFileSync(headersPath, 'utf8');
+      if (!/^\/\*\s*$/m.test(headersText)) throw new Error('Missing global preview headers rule');
+      writeFileSync(headersPath, headersText.replace(
+        /^\/\*[ \t]*\r?\n/m,
+        (line) => `${line}  X-Robots-Tag: noindex, nofollow\n`
+      ));
     },
   };
 }
