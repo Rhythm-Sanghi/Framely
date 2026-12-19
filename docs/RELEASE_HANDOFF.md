@@ -1,0 +1,30 @@
+# Framely 2.2 review handoff
+
+Framely records, edits and exports in the browser. Keep media local, preserve IndexedDB and project compatibility, and use the existing React/Vite stack. Work continues on **design/framely-homepage**, [draft PR #4](https://github.com/Rhythm-Sanghi/Framely/pull/4) into main. Keep it in draft until the owner reviews playback and approves publication.
+
+## Recovered state
+
+- Started at dc797db, clean index and working tree, no stash. Fetched origin/main dd890ce and confirmed it is an ancestor. Local main is stale. No premium-homepage ref.
+- Release work through 2a3dac8, homepage and Studio through 6498821, Setup/Export babf62d, public pages aeedf51 and Project Library dc797db were already integrated. Prior 18-test results are in ../library-review.
+- Actions 50515361095 failed six Chromium cases. The redesign moved diagnostics into Resources, changed the demo entry and replaced text branding with an SVG.
+
+## Changes and verification
+
+- aaba8e7 and c40b710 restore navigation names and test the visible menu, demo and wordmark. All six previously failing cases passed locally in a 12-test run.
+- 734521a centralizes UI accents in public/accents.css. Original B03-R3.1 Periwinkle symbol and app icon confirm #596FC9. Light and dark text variants preserve contrast. Creative styles and the compositor are unchanged.
+- 21472e1 adds the Studio edit below. 15 targeted Chromium checks passed for homepage, theme continuity, recording setup and library. fb0f0be and a48b436 cover panel values, keyboard shortcuts and visible labels. 4486afe corrects storage, recovery and recording instructions.
+- npm run lint, npm run typecheck, npm run test:unit (78 passed), npm run build and npm run check:perf passed. Candidate shell is 158,780 bytes gzip. Local axe checks covered home, video controls, Setup, Support, Studio, Export, empty/populated library, menu and Docs across both themes. Screens reviewed from 320 through 1920 px.
+- Use [PR checks](https://github.com/Rhythm-Sanghi/Framely/pull/4/checks) and the PR description for the current full runs, skips and preview URL. Local evidence in ../rc-review includes chromium.log, rc-audit.log, smoke.log, fox.log, rc-target.log, screenshots and the review index. Keep evidence outside Git.
+- On this Windows workstation set PLAYWRIGHT_BROWSERS_PATH to the Test profile's AppData/Local/ms-playwright. Build before npm run test:e2e. For real speech checks set RUN_REAL_AI_GATE=1 and FRAMELY_REAL_SPEECH_WAV to the absolute path of ../handoff-v2.2.0/fixtures/jfk.wav. Smoke with npx playwright test -g "Test 1:|Test 41:" --project=firefox --project=webkit and npx playwright test -g "Test 21:" --project=firefox.
+
+## Showcase
+
+The public demo source public/media/showcase/reset/review-queue-raw-wide.mp4 was imported into Studio. Applied Periwinkle and Tutorial, added a 1.8x zoom, compared Product Demo, restored Tutorial and exported a real 1080p30 MP4. The edited 15-second silent preview uses 11.4 seconds of Studio and 3.6 seconds of its export. See ../rc-review/produce.cjs, frames/list.txt and queue.mp4. Only the 1280x720 H.264 derivative and two WebP posters ship under public/media/showcase/campaign. Playback is opt-in.
+
+../Framely-Media-Studio-V3 has three templates under 03-Master-Showcase-Templates, two 1080p60 masters under 04-Raw-Master-Recordings and a genuine Northstar landscape export under 16-New-Improved-Assets. The portrait file is a proxy. Do not pair Northstar with the unrelated Studio project. ../rc-review/result.mp4 tests the editable Periwinkle template and shows an overly tight zoom. Keep V3, advertising, raw captures and unapproved audio off the public branch.
+
+## Release gates
+
+1. Check the latest commit, clean status, Actions verify, OPFS stress and cross-browser jobs. Review the Workers preview, noindex, static routes, offline update and exports. Cloudflare builds the Vite dist directory via wrangler.jsonc. Confirm live rollback target before release.
+2. Owner to review the showcase at normal speed, media permissions and physical-device capture, mic, camera and A/V sync. A longer narrated walkthrough and genuine webcam demos need consented sources. No advertising approval.
+3. Do not merge, tag or deploy production before explicit owner approval. After approval follow the existing main workflow and verify apex HTTPS, WWW redirects, headers, canonical URLs, 404 and runtime. Baseline HSTS max-age=300. No account or DNS changes needed.
