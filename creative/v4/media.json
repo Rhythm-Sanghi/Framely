@@ -1,0 +1,21 @@
+{
+  "revision": "911d3f2",
+  "hashes": {
+    "captions": "a29a49d8927ebe4fa4de6b1c0c12f218f252b1272150e975eaf464c8a3491838",
+    "focus": "90e34192cb2cf93170aaa1d4cdb2a7bef45daa97dcf55f002621ae7f6fe4dbf4",
+    "formats": "8a3979c9ca75a05b526bbcf00c3d74ff0d8c51429c2b9554a58ef9b39d274c3e",
+    "lesson": "0fca988eab7de7612c395f68ba4af7708e5ca4a6efb9f7b51121061c54d8d30f",
+    "looks": "74512e1a4a8b6fac143b3fd30150dfb28d056eef198108bc618b6b2f96a59d99",
+    "motion": "fd275c0ff3568b4c4671096499be740f8852383b8053ab9540f083fce90a69a2",
+    "trim": "c61f3ee8d239292f00c44032645b02dd999ed6d11b3833763b2e8eb8df8253df",
+    "current": "4f82ee2761b61dc6bbeb0e061f99f294c0bded6ccf5f12fc92038222caa5d4c3"
+  },
+  "focus": {
+    "frames": 375,
+    "source": "First two Studio cuts unchanged. Third cut uses source lesson frames 122 through 271 inclusive.",
+    "fps": 30
+  },
+  "formats": "Meridian raw canvas setting changes starting 0.7 s, 9 s, full Studio frame 1920 x 1080",
+  "motion": "Printed progress strip removed from lower matte",
+  "captions": "Printed progress strip removed from lower matte"
+}
