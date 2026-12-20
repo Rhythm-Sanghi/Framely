@@ -48,3 +48,7 @@ Headless Chromium on Windows, 1440×900, worker blocked. Local scripts edit.cjs 
 Different concurrent workloads and caches prevent a speed comparison. Both sessions reuse source media. Results do not establish long-session leak freedom. The 96-clip case tests edit density, not hundreds of distinct files.
 
 The export.cjs probe imported feature-manual-zoom-cursor.mp4, corrected an SRT word, applied a backdrop and exported twice. Draft 30 fps files decoded to 1280×720 and 720×1280, 5.6 s each. Download took 23.0 and 17.4 seconds respectively including browser automation. Mean absolute RGB difference at displayed 0.4 s after normalizing each preview and decoded frame to 96×96 was 1.17 and 0.87 on a 0–255 scale. This is a spot check with a rounded timecode, not a quality threshold. Existing timestamp work remains closed.
+
+### Independent main update
+
+At final verification, origin/main was 9e51e16 and GitHub reported PRs 4 and 5 merged at that commit. The public bundle identified v2.2.0. This does not establish the exact Worker revision or approval status. The improvement branch shares ancestor 911d3f2 with main. Neither sprint has been integrated into main. Only the improvement branch was pushed during this work. Treat any 2.2 recommendation as follow-up patch scope.
