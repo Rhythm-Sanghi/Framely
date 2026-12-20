@@ -27,6 +27,31 @@ The public demo source public/media/showcase/reset/review-queue-raw-wide.mp4 was
 
 ../Framely-Media-Studio-V3 has three templates under 03-Master-Showcase-Templates, two 1080p60 masters under 04-Raw-Master-Recordings and a genuine Northstar landscape export under 16-New-Improved-Assets. The portrait file is a proxy. Do not pair Northstar with the unrelated Studio project. ../rc-review/result.mp4 tests the editable Periwinkle template and shows an overly tight zoom. Keep V3, advertising, raw captures and unapproved audio off the public branch.
 
+## Independent acceptance after be0507b
+
+- 3e03fce fixes lost voice notes after Stop, destructive failed recovery, dangling media after cleanup failure, stale voiceover targets and continued recording after a mic or storage failure. Project, media and chunk removal now share one transaction. No schema change. Unreadable chunks require explicit discard.
+- 1748a75 handles Windows WebKit pausing during automatic rewind and queues the latest scrub while a seek is pending. Explicit pauses and reduced-motion changes stay respected.
+- Six new Chromium recording cases and all 24 cross-browser homepage cases passed. The loop regression passed three consecutive WebKit runs. Run `npx playwright test tests/recording-durability.spec.ts --project=chromium` and `npx playwright test tests/hero-comparison.spec.ts --project=chromium --project=firefox --project=webkit` after building. Lint, types, 78 unit tests, dependency audit and performance checks passed. Updated gzip shell is 159,509 bytes.
+- In a disposable origin a project created by dd890ce retained identical media, zoom, pending chunks and OPFS data after updating to 2.2. Tested capture, pause, edit, captions, export, reload, portrait re-export and browser-restart recovery. Real Chrome shared a generated tab with audio and finalized on tab closure. Actual camera and mic received a short local stream check only. Check physical A/V sync, device changes, whole-system audio, Safari and mobile hardware before approval.
+- Use the [draft PR](https://github.com/Rhythm-Sanghi/Framely/pull/4) for the final head, checks and preview. Local evidence and manual checklist are in ../rc-review/ACCEPTANCE.md and ../rc-review/acceptance/. Use disposable media. Keep personal recordings and test profiles out of Git.
+
+## Rollback and smoke checks
+
+The 2.1.1 source baseline is `dd890ce7dfdd1084f0ec580181fa9769141f24e0`, [successful Workers check](https://github.com/Rhythm-Sanghi/Framely/runs/153342966989), build `8aa83e67-59a0-48c8-92cc-7f3aa9d80144`. Before any merge, confirm main still matches and record the active production version ID from Workers deployments. The build ID cannot be used as a version ID. After explicit approval prefer a merge commit to preserve the reviewed history. Watch the main build. If production regresses, restore that recorded working version through Workers with authorization, then revert the merge via a reviewed PR. Preserve browser storage. Check a previously used browser as well as a fresh profile for a stale service worker.
+
+After release or rollback run these read-only smoke checks. Expect HTTPS apex redirects, 200 pages, a branded 404, security headers, production canonicals and no preview noindex on indexable pages.
+
+```powershell
+curl.exe -sSI http://framely.works/
+curl.exe -sSI https://www.framely.works/
+foreach ($route in @('', 'docs/', 'privacy/', 'sitemap.xml', 'framely-missing-check')) {
+  curl.exe -sS -D - -o NUL "https://framely.works/$route"
+}
+curl.exe -sS https://framely.works/ | Select-String 'canonical|robots|assets/index-'
+```
+
+Open the demo, play and seek the showcase, export a short MP4, reopen a disposable saved project, then check offline reload. Stop if a project disappears or an export fails.
+
 ## Release gates
 
 1. Check the latest commit, clean status, Actions verify, OPFS stress and cross-browser jobs. Review the Workers preview, noindex, static routes, offline update and exports. Cloudflare builds the Vite dist directory via wrangler.jsonc. Confirm live rollback target before release.
