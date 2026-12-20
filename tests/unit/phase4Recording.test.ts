@@ -3,6 +3,7 @@ import test from 'node:test';
 import { evaluateCapabilities } from '../../src/engine/capture/capabilities.ts';
 import {
   estimateRemainingRecordingSeconds,
+  finishChunkRecorder,
   parseRecordingQualityPreset,
   RecordingFinalizationError,
 } from '../../src/engine/capture/captureEngine.ts';
@@ -45,6 +46,32 @@ function withMockLocalStorage(fn: () => void): void {
     }
   }
 }
+
+test('short take silences inputs and waits for bytes, then the final stop event', async () => {
+  const track = { enabled: true };
+  const recorder = Object.assign(new EventTarget(), {
+    stream: { getTracks: () => [track] },
+    state: 'recording',
+    stop() { this.state = 'inactive'; },
+  });
+  const complete = finishChunkRecorder(recorder as unknown as MediaRecorder, true);
+  assert.equal(track.enabled, false);
+  const emit = (size: number) => recorder.dispatchEvent(
+    Object.assign(new Event('dataavailable'), { data: new Blob([new Uint8Array(size)]) })
+  );
+  emit(0);
+  assert.equal(recorder.state, 'recording');
+  emit(1);
+  assert.equal(recorder.state, 'inactive');
+  const alreadyInactive = finishChunkRecorder(recorder as unknown as MediaRecorder, false);
+  let finished = false;
+  void alreadyInactive.then(() => { finished = true; });
+  await Promise.resolve();
+  assert.equal(finished, false);
+  emit(8192);
+  recorder.dispatchEvent(new Event('stop'));
+  assert.deepEqual(await Promise.all([complete, alreadyInactive]), [true, true]);
+});
 
 test('evaluateCapabilities detects Android, iOS, Region/Element Capture, and PWA status without UA-only breakage', () => {
   const androidCaps = evaluateCapabilities({

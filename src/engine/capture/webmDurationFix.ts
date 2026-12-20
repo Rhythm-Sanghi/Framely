@@ -724,12 +724,13 @@ function patchEbmlDuration(bytes: Uint8Array, durationMs: number): Uint8Array | 
 /**
  * Probes an HTMLVideoElement for accurate width, height, durationMs, video-frame decodability, and audio presence.
  */
-export async function probeVideoMetadata(blob: Blob): Promise<{
+export async function probeVideoMetadata(blob: Blob, requireFrame = false): Promise<{
   width: number;
   height: number;
   durationMs: number;
   hasAudio: boolean;
   hasVideoTrack: boolean;
+  startsBlack: boolean;
 }> {
   const url = URL.createObjectURL(blob);
   const video = document.createElement('video');
@@ -751,8 +752,15 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
         if (err) reject(err);
         else resolve();
       };
-      const onReady = () => done();
+      const onReady = () => {
+        if (requireFrame && (!video.videoWidth || !video.videoHeight)) {
+          done(new Error('No playable video frame was captured. Check the selected source and try again.'));
+        } else {
+          done();
+        }
+      };
       const onMeta = () => {
+        if (requireFrame) return;
         // Resolve fast once video dimensions are known; only wait briefly for a first frame if dimensions are still 0
         if (video.videoWidth > 0 && video.videoHeight > 0) {
           done();
@@ -770,7 +778,9 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       };
       const onError = () => done(new Error('Unable to decode video stream or metadata.'));
       const timer = setTimeout(() => {
-        if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        if (requireFrame) {
+          done(new Error('Cannot read a video frame. Check Projects for saved parts before recording again.'));
+        } else if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
           done();
         } else {
           done(new Error('Timed out reading video metadata.'));
@@ -781,6 +791,20 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       video.addEventListener('error', onError);
     });
 
+    // Disabling a still-starting display track can yield a valid container
+    // with only a synthetic black frame. A black opening may also be intentional.
+    let startsBlack = false;
+    if (requireFrame) {
+      const sample = document.createElement('canvas');
+      sample.width = 64;
+      sample.height = 36;
+      const ctx = sample.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, sample.width, sample.height);
+        const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+        startsBlack = !pixels.some((value, index) => index % 4 !== 3 && value > 4);
+      }
+    }
     let durationSec = video.duration;
     if (!Number.isFinite(durationSec) || durationSec <= 0) {
       // Chrome WebM Infinity workaround: seek to a large time
@@ -846,6 +870,7 @@ export async function probeVideoMetadata(blob: Blob): Promise<{
       durationMs,
       hasAudio,
       hasVideoTrack,
+      startsBlack,
     };
   } finally {
     video.removeAttribute('src');

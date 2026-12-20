@@ -1185,7 +1185,7 @@ export function RecordingStudio() {
         let project = await Promise.race([
           session.stopAndBuildProject(undefined, finalTelemetry),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Finalizing recording timed out; chunks preserved for recovery.')), 20_000)
+            setTimeout(() => reject(new Error('Saving is taking longer than expected. Check Projects for the recording or saved parts.')), 20_000)
           ),
         ]);
         setFinalizationStage('preparing');
@@ -1211,7 +1211,8 @@ export function RecordingStudio() {
         setFinalizationStage('idle');
         setProject(project);
         setView('editor');
-        addToast('Recording saved locally to your studio.', 'success');
+        if (session.captureWarning) addToast(session.captureWarning, 'error');
+        else addToast('Recording saved locally to your studio.', 'success');
       } catch (err) {
         await session.preserveForRecovery().catch(() => {});
         desktopBridgeClient.cancelCapture();
@@ -1586,7 +1587,7 @@ export function RecordingStudio() {
                   }}
                   className="min-h-11 px-4 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
                 >
-                  Return to Projects (Recover Later)
+                  Return to Projects
                 </button>
               </div>
             </div>
