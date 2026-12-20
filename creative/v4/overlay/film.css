@@ -1,0 +1,35 @@
+framely-film{display:block;width:100%;min-width:0;--film-radius:clamp(12px,1.15vw,18px);--film-shadow:0 8px 24px -10px #161c3940;--film-accent:#5063bb;color:inherit;text-align:left}
+[data-theme=dark] framely-film{--film-accent:#adbbff;--film-shadow:0 9px 24px -9px #0009}
+framely-film .v4-window{position:relative;aspect-ratio:16/9;width:100%;isolation:isolate;overflow:hidden;border-radius:var(--film-radius);background:transparent;box-shadow:var(--film-shadow)}
+framely-film .v4-window :is(video,picture,img,.v4-hit){display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;margin:0;padding:0;border:0;border-radius:0;object-fit:cover;background:transparent;box-shadow:none}
+framely-film .v4-window picture{pointer-events:none} framely-film .v4-window:has(.v4-hit:focus-visible) .v4-hit{outline:none}
+framely-film.decoded .v4-window picture{visibility:hidden}
+framely-film .v4-window .v4-hit{display:grid;place-items:center;cursor:pointer;color:white;min-height:0}
+framely-film .v4-hit svg{width:52px;height:52px;background:#161928ed;border-radius:50%;box-sizing:border-box;padding:15px;box-shadow:0 4px 18px #15163133}
+framely-film .v4-hit:hover svg{background:#4558ae}
+framely-film.decoded:not(.finished) .v4-hit svg{display:none}
+framely-film .v4-window:has(.v4-hit:focus-visible){outline:3px solid var(--film-accent);outline-offset:3px}
+framely-film .v4-bar{display:flex;align-items:center;gap:6px;height:48px;margin-top:4px;font:500 12px/1.4 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+framely-film .v4-bar button{display:grid;place-items:center;min-width:44px;height:44px;padding:0;border:none;border-radius:50%;color:inherit;background:transparent;cursor:pointer}
+framely-film .v4-bar button:hover{background:#7385cb24}
+framely-film .v4-bar input{display:block;flex:1;min-width:32px;width:100%;height:44px;padding:0;margin:0 6px 0 0;accent-color:var(--film-accent);cursor:pointer}
+framely-film .v4-bar :focus-visible{outline:2px solid var(--film-accent);outline-offset:1px}
+framely-film .v4-cue{display:none}
+framely-film .v4-issue{font:500 14px/1.5 system-ui}
+framely-film .v4-issue a{text-decoration:underline}
+.v4-dialog{width:min(95vw,1320px);max-height:96dvh;border:none;border-radius:16px;padding:14px;background:#15151a;color:#fff}
+.v4-dialog::backdrop{background:#090912dd}
+.v4-dialog>button{padding:10px;color:white;background:transparent;cursor:pointer;border:none}
+framely-film:fullscreen{background:#111116;color:white;display:flex;align-items:center;justify-content:center;flex-direction:column}
+framely-film:fullscreen :is(.v4-window,.v4-bar){width:min(100vw,calc((100dvh - 56px)*16/9))}
+framely-film:fullscreen .v4-window{border-radius:0}
+framely-film:fullscreen .v4-cue{display:none}
+@media(max-width:700px){
+framely-film .v4-cue:not(:empty){display:block;font:500 14px/1.45 Inter,system-ui,sans-serif;min-height:3em;text-align:center;text-wrap:balance}
+framely-film .v4-bar{gap:2px}
+framely-film .v4-hit svg{width:44px;height:44px;padding:12px}
+}
+.media-stage:has(framely-film){background:transparent;overflow:visible;border:none}
+.media-stage:has(framely-film) .media-stage-header{padding:0 0 12px;background:none;border:none}
+.media-stage-body:has(framely-film){background:none;aspect-ratio:auto}
+.media-stage:has(framely-film) .media-caption{border:none;padding:6px 0;background:none}
