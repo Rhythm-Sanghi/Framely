@@ -19,6 +19,7 @@ export interface ExportQueueJob {
   kind: QueuedJobKind;
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   errorMessage?: string;
+  filenameStem?: string;
   outputFilename?: string;
   /** Immutable snapshot of project & settings captured when enqueued */
   projectSnapshot: Project;
