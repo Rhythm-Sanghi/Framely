@@ -42,6 +42,54 @@ async function recordNote(page: Page) {
   await expect(page.getByTestId('recorded-audio-note-card')).toBeVisible();
 }
 
+recordingTest('a two-second silent take keeps the final still through Stop', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 360;
+      const context = canvas.getContext('2d')!;
+      const stream = canvas.captureStream(30);
+      // Produce a short moving prefix followed by a static tab with no new frames.
+      let i = 0;
+      const interval = setInterval(() => {
+        context.fillStyle = i % 2 ? '#597fc9' : '#fcdb10';
+        context.fillRect(0, 0, 640, 360);
+        if (++i === 24) clearInterval(interval);
+      }, 40);
+      return stream;
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-screen').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByLabel('System Audio').uncheck();
+  const mic = page.getByRole('switch', { name: 'Microphone' });
+  if (await mic.getAttribute('aria-checked') === 'true') await mic.click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect(page.getByTestId('recording-control-bar')).toBeVisible();
+  // This is the measured recording interval, independent of encoder events.
+  const started = await page.evaluate(() => performance.now());
+  await page.waitForFunction(t => performance.now() - t >= 2000, started);
+  await page.getByTestId('recording-stop-btn').click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  const duration = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('ScreenStudioWebDB');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const request = db.transaction('projects').objectStore('projects').getAll();
+    db.close();
+    return new Promise<number>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result[0].clips[0].sourceEndMs);
+      request.onerror = () => reject(request.error);
+    });
+  });
+  expect(duration).toBeGreaterThanOrEqual(2000);
+});
+
 recordingTest('both recorded tracks decode changing frames after a cross-cluster seek', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Start recording' }).click();

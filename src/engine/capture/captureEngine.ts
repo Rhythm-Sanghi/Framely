@@ -1059,8 +1059,12 @@ export class StudioRecorderSession {
         this.captureWarning = 'The recording starts black. Check playback before relying on it. If the picture is missing, record again and wait for the shared view to appear before stopping.';
       }
       const hasContainerInflation = drainingScreen || this.didPause || rawMeta.durationMs > finalElapsedMs + 1000;
-      const durationMs =
-        !hasContainerInflation && rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
+      // Static tabs may emit no frames between the last change and Stop.
+      // Keep that final still on the active recording clock, excluding pauses
+      // and any time spent draining the encoder.
+      const durationMs = hasContainerInflation
+        ? finalElapsedMs
+        : Math.max(finalElapsedMs, rawMeta.durationMs);
       const repaired = await fixWebmDuration(assembledScreen.blob, durationMs);
       fixedScreenBlob = repaired.blob;
 
