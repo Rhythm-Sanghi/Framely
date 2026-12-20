@@ -84,7 +84,7 @@ export function EditorWorkspace({
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px), (max-width: 959px) and (max-height: 520px)').matches : false
   );
   const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 960 && window.innerHeight <= 520 : false
@@ -173,7 +173,7 @@ export function EditorWorkspace({
   }, [activeInspectorTab, selectedZoomId, selectedLayoutId, selectedAnnotationId]);
 
   useEffect(() => {
-    const mobileQuery = window.matchMedia('(max-width: 767px)');
+    const mobileQuery = window.matchMedia('(max-width: 767px), (max-width: 959px) and (max-height: 520px)');
     let wasMobile = mobileQuery.matches;
     const shortDesktop = window.matchMedia('(min-width: 960px) and (max-height: 700px)');
     let wasShort = shortDesktop.matches;
@@ -443,7 +443,7 @@ export function EditorWorkspace({
       )}
 
       {/* Main Editor Body: Contextual Tool Rail + Preview Stage + Inspector (+ Side-by-Side Timeline on Compact Landscape) */}
-      <div className={`flex-1 flex flex-col ${isCompactLandscape ? '' : 'md:flex-row'} min-h-0`}>
+      <div className="flex-1 flex flex-col md:flex-row min-h-0">
         {!portraitFocused && <ToolRail
           inspectorOpen={inspectorOpen}
           onOpenInspector={() => setInspectorOpen(true)}
@@ -526,7 +526,7 @@ export function EditorWorkspace({
       {/* Dismissible Mobile Inspector Bottom Sheet (preserves preview height) */}
       {inspectorOpen && isMobileViewport && !portraitFocused && (
         <div
-          className="fixed inset-0 z-40 flex flex-col justify-end bg-black/50 md:hidden"
+          className="fixed inset-0 z-40 flex flex-col justify-end bg-black/50"
           onClick={closeInspector}
           data-testid="mobile-inspector-backdrop"
         >
@@ -589,7 +589,7 @@ export function EditorWorkspace({
       )}
 
       {/* Compact Studio Shortcut & Telemetry Bar (Desktop/Tablet) */}
-      {!portraitFocused && <footer className="hidden md:flex h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
+      {!portraitFocused && !isCompactLandscape && <footer className="hidden md:flex h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
         <div className="hidden min-w-0 items-center gap-3 truncate sm:flex">
           {isCroppingSource ? (
             <span className="text-[var(--status-success-text)] font-medium">

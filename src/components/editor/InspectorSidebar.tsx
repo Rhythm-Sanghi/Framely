@@ -180,7 +180,7 @@ export function InspectorSidebar({
           aria-label="Close inspector"
           data-testid="close-inspector-btn"
           onClick={onClose}
-          className="md:hidden min-h-9 min-w-9"
+          className={isMobileSheet ? 'min-h-11 min-w-11' : 'md:hidden min-h-9 min-w-9'}
         >
           <X className="size-4" strokeWidth={1.75} />
         </IconButton>
@@ -573,6 +573,7 @@ export function InspectorSidebar({
                   <>
                     <div className="grid grid-cols-3 gap-1.5">
                       <Button
+                        title="Center at 100% scale with 6.5% padding"
                         variant="subtle"
                         size="sm"
                         onClick={() =>
@@ -585,6 +586,7 @@ export function InspectorSidebar({
                         Fit
                       </Button>
                       <Button
+                        title="Center at 108% scale without padding. Edges may crop."
                         variant="subtle"
                         size="sm"
                         onClick={() =>
@@ -597,6 +599,7 @@ export function InspectorSidebar({
                         Fill
                       </Button>
                       <Button
+                        title="Center without changing scale or padding"
                         variant="subtle"
                         size="sm"
                         onClick={() =>
@@ -608,6 +611,10 @@ export function InspectorSidebar({
                         Center
                       </Button>
                     </div>
+                    <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+                      Fit adds padding. Fill zooms to 108% and may crop edges. Center keeps your scale.
+                      {' '}Use Fine Transform to reposition the video.
+                    </p>
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       <Button
                         variant="subtle"
