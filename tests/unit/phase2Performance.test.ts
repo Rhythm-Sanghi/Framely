@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { webmAudioLeadInSeconds } from '../../src/engine/audio/webmTiming.ts';
 import {
   ensureSeekableWebm,
   inspectWebmMetadata,
@@ -105,6 +106,34 @@ test('WebM repair indexes video keyframes and skips audio-led delta clusters', a
     if (cues[i] === 0xb3 && cues[i + 1] === 0x81) times.push(cues[i + 2]);
   }
   assert.deepEqual(times, [0, 80]);
+});
+
+test('WebM sample placement uses track timestamps, signed block offsets and the container scale', () => {
+  const el = (id: number[], ...bytes: number[]) => encodeShortEl(id, new Uint8Array(bytes));
+  const entry = (n: number, type: number) =>
+    el([0xae], ...el([0xd7], n), ...el([0x83], type));
+  const header = concatBytes([
+    el([0x1a, 0x45, 0xdf, 0xa3]),
+    new Uint8Array([0x18, 0x53, 0x80, 0x67, 0xff]),
+    el([0x15, 0x49, 0xa9, 0x66], ...el([0x2a, 0xd7, 0xb1], 0x1e, 0x84, 0x80)), // 2 ms
+    el([0x16, 0x54, 0xae, 0x6b], ...entry(4, 2), ...entry(7, 1)),
+    new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0xff]),
+    el([0xe7], 100),
+    el([0xa3], 0x87, 0xff, 0xfe, 0x80, 0x11), // video at tick 98
+  ]);
+  const withAudio = (ticks: number) => concatBytes([
+    header,
+    new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0xff]),
+    el([0xe7], ticks >> 8, ticks & 255),
+    el([0xa0], ...el([0xa1], 0x84, 0, 0, 0, 0x22)),
+  ]);
+  assert.equal(webmAudioLeadInSeconds(withAudio(442)), 0.688);
+  assert.equal(webmAudioLeadInSeconds(withAudio(505)), 0.814);
+  assert.equal(webmAudioLeadInSeconds(withAudio(98)), 0);
+  assert.equal(webmAudioLeadInSeconds(withAudio(80)), 0);
+  assert.equal(webmAudioLeadInSeconds(withAudio(442).slice(0, -1)), 0);
+  assert.equal(webmAudioLeadInSeconds(header), 0);
+  assert.equal(webmAudioLeadInSeconds(new Uint8Array([0, 1, 2])), 0);
 });
 
 test('BUG-07 malformed WebM bytes fail inspection safely without throwing', async () => {

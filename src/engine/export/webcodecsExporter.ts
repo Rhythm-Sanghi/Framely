@@ -606,7 +606,11 @@ export async function exportWithWebCodecs(
           if (opfsWriteError) throw opfsWriteError;
 
           const localMs = (i / fps) * 1000;
-          const timelineMs = rangeStartMs + localMs;
+          // Sample the centre of the displayed interval, including a partial
+          // last frame. A source change then lands on its nearest output frame
+          // instead of always rounding up. Encoder PTS and audio stay unchanged.
+          const intervalMs = Math.min(1000 / fps, editedDurationMs - localMs);
+          const timelineMs = rangeStartMs + localMs + intervalMs / 2;
           const mapping = mapTimelineToSource(effectiveProject.clips, timelineMs);
           const activeScreenVideo =
             (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
