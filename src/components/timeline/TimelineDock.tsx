@@ -1619,12 +1619,12 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     </span>
                     {speedLabel && (
                       <span className="relative z-10 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white shadow-sm">
-                        {speedLabel}
+                        {' '}{speedLabel}
                       </span>
                     )}
                     {frameStatus && (
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-[var(--text-muted)] pointer-events-none">
-                        {frameStatus}
+                        {' '}{frameStatus}
                       </span>
                     )}
                     {/* Right Trim Handle */}

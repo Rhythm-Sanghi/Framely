@@ -74,6 +74,34 @@ function parseMp4Avc1Dimensions(bytes: Buffer): { width: number; height: number 
 }
 
 test.describe('Framely Phase 3: Professional Studio & Parity Suite', () => {
+  test('timeline text stays separated and matches the accessible name while loading and after a speed change', async ({
+    page, browserName,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.addInitScript(() => {
+      const labels = new Set<string>();
+      const observer = new MutationObserver(() => {
+        const clip = document.querySelector('[data-testid="timeline-clip-0"]');
+        if (clip) labels.add(JSON.stringify([clip.textContent, clip.getAttribute('aria-label')]));
+      });
+      observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label'] });
+      Object.assign(window, { timelineLabels: labels });
+    });
+    await openStudioWithFixture(page, browserName);
+    const clip = page.getByTestId('timeline-clip-0');
+    await clip.click();
+    await page.getByLabel('Clip playback speed').selectOption('2');
+    await expect(clip).toHaveAccessibleName(/^Clip 1 2×/);
+    const labels = await page.evaluate(() =>
+      Array.from((window as Window & { timelineLabels: Set<string> }).timelineLabels)
+    );
+    expect(labels.length).toBeGreaterThan(1);
+    for (const label of labels) {
+      const [text, name] = JSON.parse(label);
+      expect(text).toBe(name);
+    }
+  });
+
   test('1. Multi-selection, Duplicate, Ripple vs non-Ripple Delete, Track Locks & Undo', async ({
     page,
     browserName,
