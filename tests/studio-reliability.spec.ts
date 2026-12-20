@@ -156,3 +156,25 @@ test('caption corrections track undo and video cuts are explicit', async ({ page
   await page.keyboard.press('Control+z');
   await expect(clock).toHaveText(before);
 });
+
+test.describe('compact consent', () => {
+  test.use({ hasTouch: true, colorScheme: 'dark' });
+  test('archive controls fit a narrow screen and touch cancellation keeps the edit', async ({ page }) => {
+    await demo(page);
+    await page.getByRole('button', { name: 'Overlays', exact: true }).click();
+    await page.getByTestId('add-overlay-privacy-blur').click();
+    await portable(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    const confirm = page.getByTestId('confirm-unredacted-archive-btn');
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(confirm).toBeInViewport({ ratio: 0.99 });
+    expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await cancel.boundingBox())!.x).toBe((await confirm.boundingBox())!.x);
+    await cancel.tap();
+    await expect(confirm).toBeHidden();
+    await portable(page);
+    await expect(confirm).toBeVisible();
+    await page.goto('/');
+    await expect(confirm).toHaveCount(0);
+  });
+});
