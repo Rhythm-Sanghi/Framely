@@ -1,14 +1,30 @@
 import type { Clip, SilenceRegion } from '../../types/project';
 import { mapTimelineToSource } from '../compositor/timelineMath';
 import { getEditedDurationMs } from '../../store/useProjectStore';
+import { webmAudioLeadInSeconds } from '../audio/webmTiming';
 
 export async function decodeAudioFromBlob(blob: Blob): Promise<AudioBuffer | null> {
   try {
     const arrayBuffer = await blob.arrayBuffer();
+    const leadIn = webmAudioLeadInSeconds(new Uint8Array(arrayBuffer));
     const audioCtx = new AudioContext();
     try {
       const decoded = await audioCtx.decodeAudioData(arrayBuffer);
-      return decoded;
+      // Restore the source clock once, before any analysis, resampling, trims
+      // or speed changes. Silent samples already in the stream stay intact.
+      const offset = Math.round(leadIn * decoded.sampleRate);
+      if (!offset || !decoded.length) return decoded;
+      // Untrusted timestamps must not turn a small file into a huge allocation.
+      if (offset * decoded.numberOfChannels * Float32Array.BYTES_PER_ELEMENT > 128 * 1024 * 1024) {
+        return null;
+      }
+      const aligned = audioCtx.createBuffer(
+        decoded.numberOfChannels, offset + decoded.length, decoded.sampleRate
+      );
+      for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+        aligned.getChannelData(channel).set(decoded.getChannelData(channel), offset);
+      }
+      return aligned;
     } catch {
       return null;
     } finally {

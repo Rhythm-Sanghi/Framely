@@ -343,6 +343,45 @@ export function pickSupportedMimeType(hasAudio: boolean): string {
   return 'video/webm';
 }
 
+// The inactive state can precede the final dataavailable and stop events.
+const stoppedRecorders = new WeakSet<MediaRecorder>();
+
+export function finishChunkRecorder(rec: MediaRecorder, waitForFirstChunk: boolean): Promise<boolean> {
+  if (stoppedRecorders.has(rec)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const finish = (complete: boolean) => {
+      clearTimeout(timer);
+      rec.removeEventListener('dataavailable', onChunk);
+      rec.removeEventListener('stop', onStop);
+      resolve(complete);
+    };
+    const onStop = () => finish(true);
+    const stop = () => {
+      clearTimeout(timer);
+      rec.removeEventListener('dataavailable', onChunk);
+      timer = setTimeout(() => finish(false), 4000);
+      if (rec.state !== 'inactive') {
+        try { rec.stop(); } catch { finish(false); }
+      }
+    };
+    const onChunk = (event: BlobEvent) => {
+      if (event.data.size) stop();
+    };
+    rec.addEventListener('stop', onStop);
+    if (waitForFirstChunk && rec.state === 'recording') {
+      // On a static tab Chromium can discard every queued frame if stopped
+      // before the encoder emits its first bytes. Cut off input immediately,
+      // let the encoder drain, and keep the edit boundary at the user's Stop.
+      for (const track of rec.stream.getTracks()) track.enabled = false;
+      rec.addEventListener('dataavailable', onChunk);
+      timer = setTimeout(stop, 4000);
+    } else {
+      stop();
+    }
+  });
+}
+
 function startChunkRecorder(
   stream: MediaStream,
   options: MediaRecorderOptions,
@@ -359,6 +398,7 @@ function startChunkRecorder(
       // without this hint still use their native keyframe cadence.
       const settings = { ...options, mimeType, videoKeyFrameIntervalDuration: 1000 };
       const recorder = new MediaRecorder(stream, settings);
+      recorder.addEventListener('stop', () => stoppedRecorders.add(recorder), { once: true });
       recorder.ondataavailable = ({ data }) => {
         if (data.size > 0) onChunk(data);
       };
@@ -752,7 +792,12 @@ export class StudioRecorderSession {
       );
       const tracksToRecord: MediaStreamTrack[] = [...this.screenStream.getVideoTracks()];
 
-      if (sysAudioTracks.length > 0 || micAudioTracks.length > 0) {
+      // A single native audio track already shares the capture clock. Routing
+      // it through a second audio graph adds buffering and a new time origin.
+      const inputs = [...sysAudioTracks, ...micAudioTracks];
+      if (inputs.length === 1) {
+        tracksToRecord.push(inputs[0]);
+      } else if (inputs.length > 1) {
         this.audioCtx = new AudioContext();
         if (this.audioCtx.state === 'suspended') {
           await this.audioCtx.resume().catch(() => {});
@@ -913,12 +958,12 @@ export class StudioRecorderSession {
 
   private async stopWithoutProject(discardChunks: boolean): Promise<void> {
     this.isStopping = true;
-    this.stopMediaRecordersQuietly();
+    const stopped = await this.stopRecorders(!discardChunks);
     await Promise.allSettled(Array.from(this.pendingChunkWrites));
     this.pendingChunkWrites.clear();
     this.releaseStreams();
     try {
-      if (discardChunks) {
+      if (discardChunks && stopped) {
         await clearSessionChunks(this.sessionId, { force: true });
         clearSessionModeTag(this.sessionId);
         clearSessionBookmarksTag(this.sessionId);
@@ -931,39 +976,13 @@ export class StudioRecorderSession {
 
   async stopAndBuildProject(
     customTitle?: string,
-    telemetry?: TelemetryTrack
+    pendingTelemetry?: TelemetryTrack | Promise<TelemetryTrack | undefined>
   ): Promise<Project> {
     this.isStopping = true;
     const finalElapsedMs = Math.max(500, Math.round(this.getElapsedMs()));
 
-    const stopRecorderSafely = (rec: MediaRecorder): Promise<void> =>
-      new Promise<void>((resolve) => {
-        if (rec.state === 'inactive') {
-          resolve();
-          return;
-        }
-        const done = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(done, 4000);
-        rec.addEventListener('stop', done, { once: true });
-        rec.addEventListener('error', done, { once: true });
-        try {
-          rec.stop();
-        } catch {
-          done();
-        }
-      });
-
-    const stopPromises: Promise<void>[] = [];
-    if (this.screenRecorder && this.screenRecorder.state !== 'inactive') {
-      stopPromises.push(stopRecorderSafely(this.screenRecorder));
-    }
-    if (this.webcamRecorder && this.webcamRecorder.state !== 'inactive') {
-      stopPromises.push(stopRecorderSafely(this.webcamRecorder));
-    }
-
+    const drainingScreen = this.screenChunkIdx === 0;
+    const drainingCamera = this.webcamChunkIdx === 0;
     const hadMixedAudio = (this.mixedStream?.getAudioTracks().length ?? 0) > 0;
     const negotiatedSnapshot = this.getNegotiatedCaptureInfo();
     const persistedBookmarks = readSessionBookmarks(this.sessionId);
@@ -976,11 +995,12 @@ export class StudioRecorderSession {
     let assembledMime = this.screenMime;
 
     try {
-      await Promise.all(stopPromises);
+      const stopped = await this.stopRecorders(true);
       await Promise.allSettled(Array.from(this.pendingChunkWrites));
       this.pendingChunkWrites.clear();
       this.releaseStreams();
 
+      if (!stopped) throw new Error('Recording did not finish. Check recovery before discarding any data.');
       if (this.chunkWriteError) {
         throw this.chunkWriteError;
       }
@@ -998,7 +1018,7 @@ export class StudioRecorderSession {
       // Probe true decoded duration first before patching EBML Segment Info once.
       // Exclude countdown / pause drift when WebM container PTS inflates beyond active elapsed time.
       const rawMeta = await probeVideoMetadata(assembledScreen.blob);
-      const hasContainerInflation = this.didPause || rawMeta.durationMs > finalElapsedMs + 1000;
+      const hasContainerInflation = drainingScreen || this.didPause || rawMeta.durationMs > finalElapsedMs + 1000;
       const durationMs =
         !hasContainerInflation && rawMeta.durationMs > 200 ? rawMeta.durationMs : finalElapsedMs;
       const repaired = await fixWebmDuration(assembledScreen.blob, durationMs);
@@ -1026,7 +1046,7 @@ export class StudioRecorderSession {
           const camMeta = await probeVideoMetadata(assembledWebcam.blob).catch(() => ({
             durationMs: 0,
           }));
-          const camDurationMs = camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
+          const camDurationMs = !drainingCamera && camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
           const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, camDurationMs);
           webcamBlobId = `media_cam_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
           media.push({ id: webcamBlobId, blob: fixedCamBlob, mimeType: assembledWebcam.mimeType });
@@ -1034,6 +1054,7 @@ export class StudioRecorderSession {
       }
 
       const isCameraOnly = this.mode === 'camera';
+      const telemetry = await pendingTelemetry;
       const isPortraitPrimary = rawMeta.height > rawMeta.width;
       const now = Date.now();
       const rawProject: Project = {
@@ -1107,17 +1128,18 @@ export class StudioRecorderSession {
     }
   }
 
-  private stopMediaRecordersQuietly(): void {
-    try {
-      if (this.screenRecorder && this.screenRecorder.state !== 'inactive') {
-        this.screenRecorder.stop();
+  private async stopRecorders(drain: boolean): Promise<boolean> {
+    // Also silence the upstream sources of a mixed track while draining.
+    if (drain && this.screenChunkIdx === 0) {
+      for (const stream of [this.micStream, this.screenStream]) {
+        for (const track of stream?.getAudioTracks() ?? []) track.enabled = false;
       }
-      if (this.webcamRecorder && this.webcamRecorder.state !== 'inactive') {
-        this.webcamRecorder.stop();
-      }
-    } catch {
-      // Ignore already stopped recorder
     }
+    const results = await Promise.all([
+      this.screenRecorder ? finishChunkRecorder(this.screenRecorder, drain && !this.screenChunkIdx) : true,
+      this.webcamRecorder ? finishChunkRecorder(this.webcamRecorder, drain && !this.webcamChunkIdx) : true,
+    ]);
+    return results.every(Boolean);
   }
 
   private releaseStreams(): void {

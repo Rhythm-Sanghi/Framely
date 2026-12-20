@@ -1166,17 +1166,18 @@ export function RecordingStudio() {
       setFinalizationStage('stopping');
       setFinalizationError(null);
 
-      let finalTelemetry: TelemetryTrack | undefined;
+      let finalTelemetry: Promise<TelemetryTrack | undefined> | undefined;
       if (session.getMode() === 'screen') {
         window.postMessage({ source: 'ssw-studio', type: 'SSW_STOP_TELEMETRY' }, '*');
-        const [bridgeTelemetry] = await Promise.all([
+        // Do not keep recording while the bridge sends its final events.
+        finalTelemetry = Promise.all([
           desktopBridgeClient.stopCapture(),
           new Promise((r) => setTimeout(r, 150)),
-        ]);
-        finalTelemetry =
+        ]).then(([bridgeTelemetry]) =>
           bridgeTelemetry && (bridgeTelemetry.cursorEvents.length > 0 || bridgeTelemetry.keyEvents.length > 0)
             ? bridgeTelemetry
-            : telemetryRef.current;
+            : telemetryRef.current
+        ).catch(() => telemetryRef.current);
       }
 
       try {
@@ -1548,7 +1549,7 @@ export function RecordingStudio() {
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-[var(--text-primary)]">
-                    Recording chunks were preserved, but final Studio save failed
+                    Studio could not finish saving. Check Projects for any recoverable recording.
                   </p>
                   <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                     {finalizationError.message}
