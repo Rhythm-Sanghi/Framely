@@ -42,6 +42,56 @@ async function recordNote(page: Page) {
   await expect(page.getByTestId('recorded-audio-note-card')).toBeVisible();
 }
 
+recordingTest('black-only Stop keeps the original until recovery is explicitly accepted', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d')!;
+      const stream = canvas.captureStream(30);
+      const paint = () => {
+        if (stream.active) {
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          requestAnimationFrame(paint);
+        }
+      };
+      paint();
+      return stream;
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-screen').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByLabel('System Audio').uncheck();
+  const mic = page.getByRole('switch', { name: 'Microphone' });
+  if (await mic.getAttribute('aria-checked') === 'true') await mic.click();
+  await page.getByTestId('recording-start-btn').click();
+  await page.getByTestId('recording-stop-btn').click();
+  await expect(page.getByTestId('recording-finalization-error')).toContainText(/picture/i, { timeout: 12000 });
+  const held = await counts(page);
+  expect(held.chunks).toBeGreaterThan(0);
+  expect(held.projects).toBe(0);
+  await expect(page.getByTestId('finalization-download-fallback-btn')).toBeVisible();
+  await page.getByTestId('finalization-back-landing-btn').click();
+  const recover = page.getByRole('button', { name: /recover project/i });
+  for (const keep of [false, true]) {
+    await page.reload();
+    const prompt = page.waitForEvent('dialog');
+    const click = recover.click();
+    const dialog = await prompt;
+    expect(dialog.message()).toMatch(/black/i);
+    if (keep) await dialog.accept();
+    else await dialog.dismiss();
+    await click;
+    if (!keep) {
+      await expect(page.getByText(/recovery cancelled/i).first()).toBeVisible();
+      expect(await counts(page)).toEqual(held);
+    }
+  }
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
+});
+
 recordingTest('a two-second silent take keeps the final still through Stop', async ({ page }) => {
   await page.addInitScript(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {

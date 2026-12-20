@@ -730,7 +730,7 @@ export async function probeVideoMetadata(blob: Blob, requireFrame = false): Prom
   durationMs: number;
   hasAudio: boolean;
   hasVideoTrack: boolean;
-  startsBlack: boolean;
+  pictureUnconfirmed: boolean;
 }> {
   const url = URL.createObjectURL(blob);
   const video = document.createElement('video');
@@ -791,20 +791,9 @@ export async function probeVideoMetadata(blob: Blob, requireFrame = false): Prom
       video.addEventListener('error', onError);
     });
 
-    // Disabling a still-starting display track can yield a valid container
-    // with only a synthetic black frame. A black opening may also be intentional.
-    let startsBlack = false;
-    if (requireFrame) {
-      const sample = document.createElement('canvas');
-      sample.width = 64;
-      sample.height = 36;
-      const ctx = sample.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, sample.width, sample.height);
-        const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
-        startsBlack = !pixels.some((value, index) => index % 4 !== 3 && value > 4);
-      }
-    }
+    // An encoder can emit a valid black frame when Stop precedes its first
+    // picture. Check later samples only for dark openings, including fades.
+    let pictureUnconfirmed = requireFrame && !hasVisiblePixels(video);
     let durationSec = video.duration;
     if (!Number.isFinite(durationSec) || durationSec <= 0) {
       // Chrome WebM Infinity workaround: seek to a large time
@@ -826,6 +815,25 @@ export async function probeVideoMetadata(blob: Blob, requireFrame = false): Prom
       const ebml = await inspectWebmMetadata(blob).catch(() => null);
       if (ebml?.durationMs && ebml.durationMs > 0) {
         durationMs = ebml.durationMs;
+      }
+    }
+
+    if (pictureUnconfirmed && durationMs > 0) {
+      for (const fraction of [0.5, 0.9]) {
+        const decoded = await new Promise<boolean>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            video.removeEventListener('seeked', done);
+            resolve(!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+          };
+          const timer = setTimeout(done, 1000);
+          video.addEventListener('seeked', done);
+          video.currentTime = (durationMs / 1000) * fraction;
+        });
+        if (decoded && hasVisiblePixels(video)) {
+          pictureUnconfirmed = false;
+          break;
+        }
       }
     }
 
@@ -870,11 +878,22 @@ export async function probeVideoMetadata(blob: Blob, requireFrame = false): Prom
       durationMs,
       hasAudio,
       hasVideoTrack,
-      startsBlack,
+      pictureUnconfirmed,
     };
   } finally {
     video.removeAttribute('src');
     video.load();
     URL.revokeObjectURL(url);
   }
+}
+
+function hasVisiblePixels(video: HTMLVideoElement): boolean {
+  const sample = document.createElement('canvas');
+  sample.width = 64;
+  sample.height = 36;
+  const ctx = sample.getContext('2d');
+  if (!ctx) return false;
+  ctx.drawImage(video, 0, 0, sample.width, sample.height);
+  const pixels = ctx.getImageData(0, 0, sample.width, sample.height).data;
+  return pixels.some((value, index) => index % 4 !== 3 && value > 4);
 }

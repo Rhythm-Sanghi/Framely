@@ -230,13 +230,21 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
     useProjectStore.getState().beginBusyOperation('recovery');
     try {
       const { recoverOrphanedRecordingSession } = await import('../../engine/capture/captureEngine');
-      const recovered = await recoverOrphanedRecordingSession(sessionId);
+      let acceptedDarkRecording = false;
+      const recovered = await recoverOrphanedRecordingSession(sessionId, () => {
+        acceptedDarkRecording = window.confirm(
+          'The sampled frames appear black. Recover anyway to keep any audio or an intentionally dark scene? ' +
+          'Cancel to leave the original saved parts in Projects.'
+        );
+        return acceptedDarkRecording;
+      });
       if (recovered) {
         void requestPersistentStorageOnce();
         libraryReturn.current = { id: recovered.id };
         setProject(recovered);
         setView('editor');
-        addToast('Recovered unsaved recording session.', 'success');
+        if (acceptedDarkRecording) addToast('Check playback before exporting. The picture may be black.', 'info');
+        else addToast('Recovered unsaved recording session.', 'success');
       } else {
         await refreshProjectsAndStorage();
         addToast('No playable chunks found. Stored data was kept. Try again or choose Discard to remove it.', 'error');
@@ -251,7 +259,9 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
 
   const handleDiscardSession = async (sessionId: string) => {
     try {
+      const { clearSessionModeTag } = await import('../../engine/capture/captureEngine');
       await clearSessionChunks(sessionId);
+      clearSessionModeTag(sessionId);
       await refreshProjectsAndStorage();
       addToast('Discarded orphaned recording chunks', 'info');
     } catch (err) {

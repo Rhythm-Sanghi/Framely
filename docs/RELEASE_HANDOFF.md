@@ -50,6 +50,10 @@ The public demo source public/media/showcase/reset/review-queue-raw-wide.mp4 was
 
 ## Rollback and smoke checks
 
+Final acceptance after fa6e0bd keeps the creative worktree on its existing baseline. No V4 assets are approved. Stop now checks for visible pixels on the first frame and samples later frames for dark openings. If the primary picture is unconfirmed, keep the original parts in Projects and offer a backup. Recovery requires an explicit choice for black samples. Cancel leaves chunks intact. Inputs still cut off at Stop. The edit no longer pads immediate takes to 500 ms. Test black, empty, intentionally dark and short visible recordings with tests/recording-durability.spec.ts and the local acceptance fixtures.
+
+Authenticated Wrangler reported production version `1e2b5bee-575f-4450-a5de-dc1647e3c7b9` at 100% on 20 December 2026. Recheck with `wrangler deployments status --name framely` before any approved change. The database version is unchanged. Preserve 2.2 project archives and origin storage, and avoid editing newer projects in 2.1.1 during rollback. Reopen them in the compatible build after restoration. See ../rc-review/ACCEPTANCE.md for final checks and device limits.
+
 The 2.1.1 source baseline is `dd890ce7dfdd1084f0ec580181fa9769141f24e0`, [successful Workers check](https://github.com/Rhythm-Sanghi/Framely/runs/153342966989), build `8aa83e67-59a0-48c8-92cc-7f3aa9d80144`. Before any merge, confirm main still matches and record the active production version ID from Workers deployments. The build ID cannot be used as a version ID. After explicit approval prefer a merge commit to preserve the reviewed history. Watch the main build. If production regresses, restore that recorded working version through Workers with authorization, then revert the merge via a reviewed PR. Preserve browser storage. Check a previously used browser as well as a fresh profile for a stale service worker.
 
 After release or rollback run these read-only smoke checks. Expect HTTPS apex redirects, 200 pages, a branded 404, security headers, production canonicals and no preview noindex on indexable pages.

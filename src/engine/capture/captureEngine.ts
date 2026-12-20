@@ -151,6 +151,7 @@ export function getLastSessionDiagnostics(): RecordingDiagnosticsSnapshot | null
 }
 
 const SESSION_MODE_PREFIX = 'framely_rec_mode_';
+const SESSION_STOP_PREFIX = 'framely_rec_stop_';
 const SESSION_BOOKMARK_PREFIX = 'framely_rec_bm_';
 const SESSION_AUDIO_META_PREFIX = 'framely_rec_audio_meta_';
 
@@ -222,10 +223,11 @@ function readSessionMode(sessionId: string): 'screen' | 'camera' | 'audio' {
   return 'screen';
 }
 
-function clearSessionModeTag(sessionId: string): void {
+export function clearSessionModeTag(sessionId: string): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(`${SESSION_MODE_PREFIX}${sessionId}`);
+      localStorage.removeItem(`${SESSION_STOP_PREFIX}${sessionId}`);
     }
   } catch {
     // Ignore
@@ -1016,7 +1018,7 @@ export class StudioRecorderSession {
     this.isStopping = true;
     this.accumulatedMs = this.getElapsedMs();
     this.startTimestamp = 0;
-    const finalElapsedMs = Math.max(500, Math.round(this.getElapsedMs()));
+    const finalElapsedMs = Math.max(1, Math.round(this.getElapsedMs()));
 
     const drainingScreen = this.screenChunkIdx === 0;
     const drainingCamera = this.webcamChunkIdx === 0;
@@ -1043,21 +1045,17 @@ export class StudioRecorderSession {
       }
 
       const assembledScreen = await assembleSessionChunks(this.sessionId, 'screen', this.screenMime);
-      if (!assembledScreen) {
+      if (!assembledScreen?.blob.size) {
         throw new Error(
-          this.mode === 'camera'
-            ? 'No camera recording data was captured.'
-            : 'No screen recording data was captured.'
+          'No video arrived before Stop. Check the selected source and record again after the picture appears.'
         );
       }
       assembledMime = assembledScreen.mimeType;
+      fixedScreenBlob = assembledScreen.blob;
 
       // Probe true decoded duration first before patching EBML Segment Info once.
       // Exclude countdown / pause drift when WebM container PTS inflates beyond active elapsed time.
       const rawMeta = await probeVideoMetadata(assembledScreen.blob, true);
-      if (drainingScreen && rawMeta.startsBlack) {
-        this.captureWarning = 'The recording starts black. Check playback before relying on it. If the picture is missing, record again and wait for the shared view to appear before stopping.';
-      }
       const hasContainerInflation = drainingScreen || this.didPause || rawMeta.durationMs > finalElapsedMs + 1000;
       // Static tabs may emit no frames between the last change and Stop.
       // Keep that final still on the active recording clock, excluding pauses
@@ -1067,6 +1065,17 @@ export class StudioRecorderSession {
         : Math.max(finalElapsedMs, rawMeta.durationMs);
       const repaired = await fixWebmDuration(assembledScreen.blob, durationMs);
       fixedScreenBlob = repaired.blob;
+      if (rawMeta.pictureUnconfirmed) {
+        // Keep the original chunks (including any sound and camera track).
+        // Encoder drain time must not become part of a later recovered edit.
+        try { localStorage.setItem(SESSION_STOP_PREFIX + this.sessionId, String(finalElapsedMs)); }
+        catch { /* Recovery can still use the saved container. */ }
+        throw new Error(
+          'No visible picture was detected. The recording may be black. Saved parts are in Projects. ' +
+          'Download a backup or choose Recover there to keep the audio or a deliberately dark scene. ' +
+          'For a new take, wait for the shared view or camera picture before stopping.'
+        );
+      }
 
       recordLastSessionDiagnostics({
         mode: this.mode,
@@ -1088,8 +1097,8 @@ export class StudioRecorderSession {
         const assembledWebcam = await assembleSessionChunks(this.sessionId, 'webcam', this.webcamMime);
         if (assembledWebcam) {
           const camMeta = await probeVideoMetadata(assembledWebcam.blob, true);
-          if (drainingCamera && camMeta.startsBlack) {
-            this.captureWarning = 'The camera starts black. Check the inset before exporting and record again if needed.';
+          if (camMeta.pictureUnconfirmed) {
+            this.captureWarning = 'The camera may be black. Your screen was saved. Check the inset before exporting and record again if needed.';
           }
           const camDurationMs = !drainingCamera && camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
           const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, camDurationMs);
@@ -1347,7 +1356,10 @@ async function assemblePlayableAudioChunks(
  * Reassembles persisted chunks from an interrupted recording tab/crash into a playable Project.
  * Supports screen, camera, and voice-only ('audio') sessions.
  */
-export async function recoverOrphanedRecordingSession(sessionId: string): Promise<Project | null> {
+export async function recoverOrphanedRecordingSession(
+  sessionId: string,
+  confirmDarkRecording?: () => boolean,
+): Promise<Project | null> {
   if (await isRecordingSessionActive(sessionId)) {
     throw new Error('This recording session is still active in another tab.');
   }
@@ -1406,10 +1418,17 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
 
   const probe = await probeVideoMetadata(assembledScreen.blob);
   if (!probe.hasVideoTrack) return null;
-  const estDurationMs = probe.durationMs > 200 ? probe.durationMs : 4000;
+  let stoppedAtMs = 0;
+  try { stoppedAtMs = Number(localStorage.getItem(SESSION_STOP_PREFIX + sessionId)); }
+  catch { /* Fall back to container timing. */ }
+  const stopMs = Number.isSafeInteger(stoppedAtMs) && stoppedAtMs > 0 ? stoppedAtMs : undefined;
+  const estDurationMs = stopMs ?? (probe.durationMs > 0 ? probe.durationMs : 4000);
   const { blob: fixedScreen } = await fixWebmDuration(assembledScreen.blob, estDurationMs);
   const finalMeta = await probeVideoMetadata(fixedScreen, true);
-  const durationMs = finalMeta.durationMs > 200 ? finalMeta.durationMs : estDurationMs;
+  if (finalMeta.pictureUnconfirmed && !confirmDarkRecording?.()) {
+    throw new Error('Recovery cancelled. Your saved parts are still in Projects.');
+  }
+  const durationMs = stopMs ?? (finalMeta.durationMs > 0 ? finalMeta.durationMs : estDurationMs);
 
   const screenBlobId = `media_recovered_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   media.push({ id: screenBlobId, blob: fixedScreen, mimeType: assembledScreen.mimeType });
