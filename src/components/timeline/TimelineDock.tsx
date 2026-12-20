@@ -1549,13 +1549,20 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                   }
                 }
 
+                const clipLabel = clip.isFreeze
+                  ? `Freeze ${((clip.freezeDurationMs ?? 2000) / 1000).toFixed(1)}s`
+                  : `Clip ${idx + 1}`;
+                const frameStatus = clipThumbs.length === 0 && widthPx >= 110
+                  ? (status === 'unavailable' ? 'Frames unavailable' : 'Loading frames...')
+                  : '';
+                const speedLabel = !clip.isFreeze && clip.speed !== 1 ? `${clip.speed}×` : '';
                 return (
                   <div
                     key={clip.id}
                     data-testid={`timeline-clip-${idx}`}
                     role="button"
                     tabIndex={0}
-                    aria-label={clip.isFreeze ? `Freeze clip ${idx + 1}` : `Clip ${idx + 1}`}
+                    aria-label={[clipLabel, speedLabel, frameStatus, clip.isFreeze && `Freeze clip ${idx + 1}`].filter(Boolean).join(' ')}
                     aria-pressed={isSelected}
                     data-range-selected={isSelected}
                     onKeyDown={(event) => activateRange(event, () => selectClip(clip.id, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace'))}
@@ -1599,13 +1606,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                         ))}
                         <div className="absolute inset-0 filmstrip-shade" />
                       </div>
-                    ) : (
-                      widthPx >= 110 && (
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-[var(--text-muted)] pointer-events-none">
-                          {status === 'unavailable' ? 'Frames unavailable' : 'Loading frames...'}
-                        </span>
-                      )
-                    )}
+                    ) : null}
 
                     {/* Left Trim Handle */}
                     <div
@@ -1614,13 +1615,16 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     />
                     <span className="relative z-10 text-xs font-medium text-[var(--text-primary)] truncate rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 px-1.5 py-0.5 flex items-center gap-1">
                       {clip.isFreeze && <Snowflake className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />}
-                      {clip.isFreeze
-                        ? `Freeze ${((clip.freezeDurationMs ?? 2000) / 1000).toFixed(1)}s`
-                        : `Clip ${idx + 1}`}
+                      {clipLabel}
                     </span>
-                    {!clip.isFreeze && clip.speed !== 1 && (
+                    {speedLabel && (
                       <span className="relative z-10 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white shadow-sm">
-                        {clip.speed}×
+                        {speedLabel}
+                      </span>
+                    )}
+                    {frameStatus && (
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-[var(--text-muted)] pointer-events-none">
+                        {frameStatus}
                       </span>
                     )}
                     {/* Right Trim Handle */}
