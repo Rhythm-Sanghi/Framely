@@ -346,6 +346,31 @@ export function pickSupportedMimeType(hasAudio: boolean): string {
 // The inactive state can precede the final dataavailable and stop events.
 const stoppedRecorders = new WeakSet<MediaRecorder>();
 
+// A browser tab can be granted before its first frame is available. Prime
+// only the chosen display track, before the countdown or recording begins.
+async function waitForTabVideo(track: MediaStreamTrack): Promise<void> {
+  if (track.getSettings?.().displaySurface !== 'browser') return;
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = new MediaStream([track]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      video.play(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(
+          'No picture arrived from the shared tab. Bring it to the foreground and try again.'
+        )), 6000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    video.pause();
+    video.srcObject = null;
+  }
+}
+
 export function finishChunkRecorder(rec: MediaRecorder, waitForFirstChunk: boolean): Promise<boolean> {
   if (stoppedRecorders.has(rec)) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -700,6 +725,10 @@ export class StudioRecorderSession {
         }
 
         const screenVideoTrack = this.screenStream.getVideoTracks()[0];
+        await waitForTabVideo(screenVideoTrack);
+        if (this.isAborted || screenVideoTrack.readyState === 'ended') {
+          throw new DOMException('Screen sharing ended before recording started.', 'AbortError');
+        }
         this.registerTrackListeners(screenVideoTrack, 'screen', () => {
           this.onEndedExternally?.();
         });
