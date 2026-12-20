@@ -24,6 +24,9 @@ test('M04 private project requires explicit consent from palette and toolbar', a
   await portable(page);
   const warning = page.getByTestId('unredacted-archive-disclosure-dialog');
   await expect(warning).toContainText('original, unredacted', { timeout: 5000 });
+  await page.keyboard.press('Control+e');
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(blur).toBeFocused();
   const toolbar = page.getByRole('button', { name: '.framely', exact: true });
@@ -71,4 +74,54 @@ test('M04 toolbar retry retains disclosure and clean palette saves directly', as
   await confirm.press('Enter');
   expect((await retry).suggestedFilename()).toMatch(/\.framely$/);
   await expect(confirm).toBeHidden();
+});
+
+test('M07 only one blocking dialog owns shortcuts', async ({ page }) => {
+  await demo(page);
+  await page.keyboard.press('Control+k');
+  const input = page.getByTestId('command-palette-input');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Control+e');
+  await expect(page.getByRole('dialog', { name: /Export Video/ })).not.toBeVisible();
+  await input.fill('Zoom');
+  await expect(input).toBeFocused({ timeout: 2500 });
+  await expect(page.getByRole('dialog')).toHaveCount(1, { timeout: 2500 });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+e');
+  const close = page.getByRole('button', { name: 'Close export modal' });
+  await expect(close).toBeVisible();
+  for (const key of ['Control+k', 'Control+e', 'Shift+E']) await page.keyboard.press(key);
+  await expect(close).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('M07 text, help and running export retain keyboard ownership', async ({ page }) => {
+  await demo(page);
+  await page.getByTestId('editor-project-title').click();
+  const title = page.getByRole('textbox', { name: 'Project title' });
+  await title.fill('Disposable draft');
+  await title.press('Control+k');
+  await title.press('Control+e');
+  await expect(title).toBeFocused();
+  await title.press('Enter');
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Control+e');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+e');
+  await page.getByRole('button', { name: /Export MP4 Video/i }).click();
+  const cancel = page.getByRole('button', { name: 'Cancel Export' });
+  await expect(cancel).toBeVisible();
+  for (const key of ['Control+e', 'Control+k', 'Escape']) await page.keyboard.press(key);
+  await expect(cancel).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await cancel.click();
+  await expect(page.getByText('Export cancelled')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('editor-project-title')).toHaveText('Disposable draft');
 });

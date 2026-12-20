@@ -1,4 +1,5 @@
 import './studio.css';
+import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
 import { useFramelyTheme } from '../../hooks/useFramelyTheme';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
@@ -19,9 +20,6 @@ import { EditorToolbar } from './EditorToolbar';
 
 const QuickTourModal = lazy(() =>
   import('./QuickTourModal').then((m) => ({ default: m.QuickTourModal }))
-);
-const ArchiveDisclosureDialog = lazy(() =>
-  import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
 );
 const LocalAiModal = lazy(() =>
   import('../common/LocalAiModal').then((m) => ({ default: m.LocalAiModal }))
@@ -146,7 +144,9 @@ export function EditorWorkspace({
   useEffect(() => {
     if (!portraitFocused) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) {
+      if (document.querySelector('[aria-modal="true"]') ||
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+      if (event.key === 'Escape') {
         event.preventDefault();
         leavePortraitFocus();
         workspaceRef.current?.querySelector<HTMLButtonElement>('[data-testid="portrait-focus-toggle"]')?.focus();
@@ -773,15 +773,13 @@ export function EditorWorkspace({
 
       {paletteSlot?.(handleSaveArchive)}
       {pendingArchiveId === project.id && (
-        <Suspense fallback={null}>
-          <ArchiveDisclosureDialog
-            open
-            projectTitle={project.title}
-            loading={isArchiving}
-            onCancel={() => setPendingArchiveId(null)}
-            onConfirm={() => void executeSaveArchive()}
-          />
-        </Suspense>
+        <ArchiveDisclosureDialog
+          open
+          projectTitle={project.title}
+          loading={isArchiving}
+          onCancel={() => setPendingArchiveId(null)}
+          onConfirm={() => void executeSaveArchive()}
+        />
       )}
 
       {isAiModelsModalOpen && (
