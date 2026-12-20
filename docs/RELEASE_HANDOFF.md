@@ -71,6 +71,8 @@ Open the demo, play and seek the showcase, export a short MP4, reopen a disposab
 
 ## Release gates
 
+The Windows acceptance pass used the integrated webcam, Realtek mic and an isolated Chrome tab with sound. Revoking both device permissions exposed overlapping alerts that intercepted Stop. Recording alerts now sit above the controls. Test both disconnect notices together without dismissing them. The 2.2 → 2.1.1 → 2.2 rehearsal preserved project records, pending chunks, media and OPFS. Only lastOpenedAt changed on reopening. Physical unplug, whole-desktop audio, perceptual sync and Safari/mobile sign-off still need owner testing. See the existing acceptance report for measurements and the PR for the final CI revision.
+
 1. Check the latest commit, clean status, Actions verify, OPFS stress and cross-browser jobs. Review the Workers preview, noindex, static routes, offline update and exports. Cloudflare builds the Vite dist directory via wrangler.jsonc. Confirm live rollback target before release.
 2. Owner to review the showcase at normal speed, media permissions and physical-device capture, mic, camera and A/V sync. A longer narrated walkthrough and genuine webcam demos need consented sources. No advertising approval.
 3. Do not merge, tag or deploy production before explicit owner approval. After approval follow the existing main workflow and verify apex HTTPS, WWW redirects, headers, canonical URLs, 404 and runtime. Baseline HSTS max-age=300. No account or DNS changes needed.

@@ -16,7 +16,9 @@ export function ToastContainer() {
       className={
         isEditor
           ? 'fixed top-[98px] left-1/2 -translate-x-1/2 md:top-[50px] md:left-auto md:right-4 md:translate-x-0 z-50 flex flex-col items-center md:items-end gap-1.5 w-[min(calc(100vw-1.5rem),24rem)] pointer-events-none'
-          : 'fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 w-[min(calc(100vw-2rem),24rem)] pointer-events-none'
+          : view === 'recording'
+            ? 'fixed top-4 right-4 z-50 flex flex-col items-end gap-2 w-[min(calc(100vw-2rem),24rem)] max-h-[35dvh] overflow-y-auto pointer-events-none'
+            : 'fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 w-[min(calc(100vw-2rem),24rem)] pointer-events-none'
       }
     >
       {toasts.map((toast) => (

@@ -42,6 +42,40 @@ async function recordNote(page: Page) {
   await expect(page.getByTestId('recorded-audio-note-card')).toBeVisible();
 }
 
+recordingTest('disconnect alerts leave Stop clickable while screen sharing continues', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/');
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const original = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async options => {
+      const stream = await original(options);
+      for (const track of stream.getTracks()) {
+        window.addEventListener('disconnect-inputs', () => {
+          if (track.readyState === 'live') {
+            track.stop();
+            track.dispatchEvent(new Event('ended'));
+          }
+        }, { once: true });
+      }
+      return stream;
+    };
+  });
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-screen-cam').click();
+  await page.getByTestId('countdown-opt-0').click();
+  const mic = page.getByRole('switch', { name: 'Microphone' });
+  if (await mic.getAttribute('aria-checked') !== 'true') await mic.click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect.poll(async () => (await counts(page)).chunks).toBeGreaterThanOrEqual(4);
+  await page.evaluate(() => window.dispatchEvent(new Event('disconnect-inputs')));
+  const alerts = page.getByTestId('toast-container');
+  await expect(alerts).toContainText('Microphone disconnected');
+  await expect(alerts).toContainText('Webcam disconnected');
+  await page.getByTestId('recording-stop-btn').click({ timeout: 5000 });
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+});
+
 recordingTest('black-only Stop keeps the original until recovery is explicitly accepted', async ({ page }) => {
   await page.addInitScript(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
