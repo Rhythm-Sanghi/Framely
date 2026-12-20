@@ -1,0 +1,60 @@
+/* Scoped to the local media proposal. The standard landing page is unchanged. */
+.home-page .home-hero {display:grid;grid-template-columns:minmax(0, .83fr) minmax(0,1.55fr);grid-template-rows:auto 1fr auto auto auto 1fr auto;gap:0 4.4%;padding:clamp(66px,7vw,116px) 0 clamp(66px,7vw,110px);text-align:left;align-items:center}
+.home-hero>div:first-child,.home-hero>div.space-y-3{grid-column:1/-1;grid-row:1}
+.home-page .home-hero h1 {grid-column:1;grid-row:3;font-size:clamp(43px,4.78vw,67px);letter-spacing:-.069em;font-weight:600;line-height:1.025;margin:0}
+.home-page .home-hero h1 span{color:#596FC9}
+.home-page[data-theme=dark] .home-hero h1 span{color:#aab8ff}
+.home-page .home-hero .intro{grid-row:4;grid-column:1;font-size:clamp(17px,1.5vw,21px);max-width:19em;text-wrap:pretty;margin:22px 0 0;line-height:1.48}
+.home-page .home-hero .home-utilities{grid-column:1;grid-row:5;justify-content:flex-start;margin:28px 0 0;flex-wrap:wrap;gap:9px}
+.home-page .home-hero .home-utilities button{font-size:14px;min-height:44px;border-radius:28px;border:1px solid var(--line);padding:0 18px;text-decoration:none;color:var(--ink);background:transparent}
+.home-page .home-hero .home-utilities button:first-child{background:var(--ink);color:var(--paper)}
+.home-page .home-hero .home-utilities button:hover{box-shadow:0 0 0 3px var(--line)}
+.home-page .home-hero .local-note{grid-column:1;grid-row:6;align-self:start;margin:18px 0 0;justify-content:flex-start;font-size:13px;gap:6px}
+.home-page .home-hero>p:not(.intro,.local-note){grid-column:1;grid-row:7}
+.meridian-player{width:100%;min-width:0;margin:0;position:relative}
+.v4-intro{grid-column:2;grid-row:2/7;align-self:center}
+.meridian-player figcaption{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px;gap:8px;margin-top:0;line-height:1.3}
+.meridian-player figcaption a{min-height:44px;display:inline-flex;align-items:center;gap:3px;white-space:nowrap;color:var(--ink)}
+.meridian-player figcaption a:hover{text-decoration:underline}
+.home-page .v4-show{border-top:1px solid var(--line);padding:clamp(50px,6vw,88px) 0;text-align:center}
+.home-page .v4-show h2{font-size:clamp(38px,4.2vw,62px);letter-spacing:-.057em}
+.v4-choice{display:flex;justify-content:center;gap:5px;flex-wrap:wrap;margin:30px 0 46px}
+.v4-choice button{min-height:44px;font-size:15px;border:1px solid transparent;border-radius:99px;padding:0 17px;color:var(--muted);font-weight:500}
+.v4-choice button:hover{border-color:var(--line)}
+.v4-choice button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.v4-detail{display:grid;grid-template-columns:1fr 2.1fr;align-items:center;gap:6%;text-align:left}
+.v4-detail h3{font-size:clamp(30px,3vw,44px);letter-spacing:-.052em;font-weight:600;line-height:1.08;text-wrap:balance}
+.v4-detail p{font-size:18px;line-height:1.52;color:var(--muted);margin-top:16px;letter-spacing:-.02em}
+.home-page :is(.meridian-player,.v4-choice) :focus-visible{outline:3px solid var(--text-accent);outline-offset:4px}
+@media(max-width:910px){
+.home-page .home-hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding:46px 0 56px}
+.home-page .home-hero h1{font-size:clamp(48px,10.5vw,75px)}
+.home-page .home-hero .intro{max-width:25em;margin:16px auto 0;padding:0 5px}
+.home-page .home-hero .home-utilities{justify-content:center;margin:18px auto 16px}
+.home-page .home-hero .local-note{align-self:center;margin:4px auto 0}
+.v4-intro{order:4;width:100%;margin-top:10px}
+.home-page .home-hero .local-note{order:5}
+.v4-choice {margin:20px auto 28px;gap:2px}
+.v4-choice button{padding:0 12px;font-size:14px}
+.v4-detail{display:flex;flex-direction:column;gap:24px;text-align:center}
+.v4-detail p{font-size:16px;margin:12px auto;max-width:33em}
+.meridian-player figcaption{font-size:12px;text-align:left;margin-top:0}
+
+}
+@media(prefers-reduced-motion:reduce){.home-page *{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+
+
+.home-page .v4-path{font-size:13px;font-weight:600;letter-spacing:.025em;margin-bottom:14px;color:var(--muted)}
+.v4-path span{padding:0 .45em;color:var(--text-accent)}
+.home-page .v4-choice button:focus-visible,.home-page .meridian-player a:focus-visible{outline:3px solid var(--text-accent);outline-offset:2px}
+.home-page .meridian-player .v4-hit:focus-visible{outline:none}
+.home-page .meridian-player .v4-bar :focus-visible{outline-offset:0}
+@media(max-width:700px){
+.home-page .home-hero{padding:34px 0 38px}
+.home-page .home-hero .intro{font-size:16px}
+.home-page .v4-detail{gap:14px}
+.home-page .v4-detail>div{min-height:9.5em}
+.home-page .v4-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 2px}
+.home-page .v4-choice button{padding:0 3px;font-size:clamp(13px,3.32vw,15px);line-height:1.2}
+.home-page .v4-detail p{margin-bottom:0}
+}

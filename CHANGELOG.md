@@ -2,6 +2,19 @@
 
 All notable releases and engineering updates for Framely are documented here.
 
+## [2.2.0] — Release candidate (unreleased)
+
+### What's new
+- Edit multiple clips with ripple controls, track locks, frame navigation and per-aspect layouts.
+- Review local captions, suggested zooms and chapters. Download optional models for offline use.
+- Export selected ranges, queue outputs and save separate audio, subtitle and image files.
+- Recover interrupted voice recordings and check local storage from Studio.
+
+### Compatibility
+- Keeps the existing local database. Back up projects before switching versions. Archives contain original media even when masks hide it in exports.
+- Retries reordered H.264 output with a compatible profile and preserves archive media when browser storage rejects Blobs.
+- Capture, local playback and export support vary by browser. The optional extension and Desktop Bridge remain at security release 2.1.1.
+
 ## [2.1.1] — Security, Privacy & Export Correctness Hotfix
 
 ### Security & Privacy

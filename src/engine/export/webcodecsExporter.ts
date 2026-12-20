@@ -1,23 +1,32 @@
+import { isOpfsTempLocked, OPFS_EXPORT_NAME } from '../../db/database';
 import {
   ArrayBufferTarget,
   FileSystemWritableFileStreamTarget,
   Muxer,
   StreamTarget,
 } from 'mp4-muxer';
-import { getEditedDurationMs } from '../../store/useProjectStore';
 import type { ExportFps, ExportResolution, ExportSettings, Project } from '../../types/project';
 import { projectExpectsAudio, renderDeterministicExportAudio } from '../audio/audioProcessor';
 import { renderFrame } from '../compositor/renderFrame';
 import { getCanvasDimensions, mapTimelineToSource } from '../compositor/timelineMath';
-import { disposeCameraSegmenter, processWebcamFrame } from '../vision/cameraSegmenter';
 import { acquireScreenWakeLock, createBackgroundClock } from './exportClock';
 import { loadExportMediaAssets, type LoadedExportMediaAssets } from './exportMediaAssets';
 import { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport } from './audioCodecSupport';
 export { findSupportedMp4AudioCodec, type Mp4AudioCodecSupport };
+import { normalizeAvcConfig } from './avcConfig';
 import { sanitizeExportFilename } from './filenameUtils';
+import {
+  applyNonDestructiveExportOverrides,
+  resolveExportRange,
+  resolveOutputDimensions,
+  resolvePreferredH264CodecsForOutput,
+  resolveVideoBitrateBps,
+  type ExportDiagnostics,
+} from './exportConfig';
+import { validateCompletedOutput, type OutputValidationResult } from './outputValidator';
 
 export interface ExportProgress {
-  phase: 'preparing' | 'encoding' | 'audio' | 'muxing';
+  phase: 'preparing' | 'encoding' | 'audio' | 'muxing' | 'validating';
   currentFrame: number;
   totalFrames: number;
   percent: number;
@@ -32,10 +41,15 @@ export interface ExportResult {
   extension: 'mp4' | 'webm';
   durationMs: number;
   elapsedMs: number;
+  width?: number;
+  height?: number;
+  fps?: number;
   streamedToDisk?: boolean;
   hasAudioTrack?: boolean;
   audioCodec?: 'aac' | 'opus';
   audioOmittedReason?: string;
+  diagnostics?: ExportDiagnostics;
+  validation?: OutputValidationResult;
   cleanup?: () => Promise<void>;
 }
 
@@ -43,57 +57,44 @@ const activeOpfsTempNames = new Set<string>();
 const opfsLockReleasers = new Map<string, () => void>();
 const STALE_OPFS_TEMP_MAX_AGE_MS = 30 * 60 * 1000;
 
-function acquireOpfsCrossTabLock(tempName: string): void {
-  if (opfsLockReleasers.has(tempName)) return;
-  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-  if (!locks || typeof locks.request !== 'function') return;
-  let released = false;
-  let releaseFn: (() => void) | null = null;
-  const release = () => {
-    released = true;
-    releaseFn?.();
-    releaseFn = null;
-  };
-  opfsLockReleasers.set(tempName, release);
-  void locks
-    .request(`framely_opfs_${tempName}`, { mode: 'exclusive' }, () => {
-      if (released) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        releaseFn = resolve;
-      });
-    })
-    .catch(() => {});
-}
-
-function releaseOpfsTempLock(tempName: string): void {
-  activeOpfsTempNames.delete(tempName);
-  const rel = opfsLockReleasers.get(tempName);
-  if (rel) {
-    opfsLockReleasers.delete(tempName);
-    rel();
+export async function openOpfsTempFile(root: FileSystemDirectoryHandle, extension: 'mp4' | 'wav') {
+  const tempName = `framely_stream_${Date.now()}_${crypto.randomUUID().replaceAll('-', '')}.${extension}`;
+  // Take ownership before the file becomes visible to another tab's storage cleanup.
+  if (navigator.locks?.request) {
+    await new Promise<void>((resolve, reject) => {
+      void navigator.locks.request(`framely_opfs_${tempName}`, { ifAvailable: true }, (lock) => {
+        if (!lock) throw new Error('Temporary export file already in use.');
+        return new Promise<void>((release) => {
+          opfsLockReleasers.set(tempName, release);
+          resolve();
+        });
+      }).catch(reject);
+    });
+  }
+  activeOpfsTempNames.add(tempName);
+  try {
+    const handle = await root.getFileHandle(tempName, { create: true });
+    return { tempName, writable: await handle.createWritable() };
+  } catch (error) {
+    await discardOpfsTempFile(root, tempName);
+    throw error;
   }
 }
 
-async function isOpfsFileLockedCrossTab(tempName: string): Promise<boolean> {
-  if (activeOpfsTempNames.has(tempName)) return true;
-  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
-  if (!locks || typeof locks.request !== 'function') return false;
+export async function discardOpfsTempFile(root: FileSystemDirectoryHandle, tempName: string): Promise<void> {
   try {
-    const acquired = await locks.request(
-      `framely_opfs_${tempName}`,
-      { mode: 'exclusive', ifAvailable: true },
-      (lock) => Boolean(lock)
-    );
-    return !acquired;
-  } catch {
-    return false;
+    await root.removeEntry(tempName).catch(() => {});
+  } finally {
+    activeOpfsTempNames.delete(tempName);
+    opfsLockReleasers.get(tempName)?.();
+    opfsLockReleasers.delete(tempName);
   }
 }
 
 export async function pruneStaleOpfsTempFiles(
   opfsRoot: FileSystemDirectoryHandle,
   maxAgeMs = STALE_OPFS_TEMP_MAX_AGE_MS,
-  isLocked: (name: string) => Promise<boolean> = isOpfsFileLockedCrossTab
+  isLocked: (name: string) => Promise<boolean> = isOpfsTempLocked
 ): Promise<void> {
   const entriesFn = (
     opfsRoot as unknown as {
@@ -105,7 +106,7 @@ export async function pruneStaleOpfsTempFiles(
   try {
     for await (const [name] of entriesFn.call(opfsRoot)) {
       if (activeOpfsTempNames.has(name)) continue;
-      const match = /^framely_stream_(\d+)(?:_[a-z0-9]+)?\.mp4$/i.exec(name);
+      const match = OPFS_EXPORT_NAME.exec(name);
       if (!match) continue;
       const createdAt = Number(match[1]);
       if (Number.isFinite(createdAt) && now - createdAt >= maxAgeMs) {
@@ -130,63 +131,20 @@ export async function createDeferredOpfsBlobResult(
   // Keep a disk-backed File/Blob slice rather than loading the entire OPFS file into JS heap
   const opfsBlob =
     file.type === 'video/mp4' ? file : file.slice(0, file.size, 'video/mp4');
-  const cleanup = async () => {
-    releaseOpfsTempLock(tempName);
-    await opfsRoot.removeEntry(tempName).catch(() => {});
-  };
+  const cleanup = () => discardOpfsTempFile(opfsRoot, tempName);
   return { blob: opfsBlob, cleanup };
 }
 
 export function getPreferredH264Codecs(resolution: ExportResolution, fps: ExportFps): string[] {
-  if (resolution === '4k') {
-    return fps >= 60
-      ? ['avc1.640034', 'avc1.4d0034', 'avc1.640033', 'avc1.4d0033', 'avc1.42E01F']
-      : ['avc1.640033', 'avc1.4d0033', 'avc1.640034', 'avc1.4d0034', 'avc1.42E01F'];
-  }
-  if (resolution === '1080p' && fps >= 60) {
-    return ['avc1.64002a', 'avc1.4d002a', 'avc1.4d0034', 'avc1.640032', 'avc1.42E01F'];
-  }
-  return ['avc1.640028', 'avc1.64002a', 'avc1.4d0034', 'avc1.4D4028', 'avc1.42E01F'];
+  return resolvePreferredH264CodecsForOutput(resolution, fps);
 }
 
 export function getBitrateForSettings(settings: ExportSettings): number {
-  if (settings.quality === 'draft') {
-    return 2_200_000;
-  }
-  let base: number;
-  if (settings.resolution === '4k') {
-    base = settings.fps >= 60 ? 35_000_000 : 22_000_000;
-  } else if (settings.resolution === '1080p') {
-    base = settings.fps >= 60 ? 12_000_000 : 8_000_000;
-  } else {
-    base = settings.fps >= 60 ? 6_000_000 : 4_000_000;
-  }
-
-  if (settings.quality === 'lossless') return Math.round(base * 1.45);
-  if (settings.quality === 'standard' || settings.quality === 'medium') {
-    return Math.round(base * 0.68);
-  }
-  return base;
+  return resolveVideoBitrateBps(settings, 'mp4');
 }
 
 export function getWebmBitrateForSettings(settings: ExportSettings): number {
-  if (settings.quality === 'draft') {
-    return 2_200_000;
-  }
-  let base: number;
-  if (settings.resolution === '4k') {
-    base = settings.fps >= 60 ? 28_000_000 : 18_000_000;
-  } else if (settings.resolution === '1080p') {
-    base = settings.fps >= 60 ? 12_000_000 : 9_000_000;
-  } else {
-    base = settings.fps >= 60 ? 6_000_000 : 4_500_000;
-  }
-
-  if (settings.quality === 'lossless') return Math.round(base * 1.45);
-  if (settings.quality === 'standard' || settings.quality === 'medium') {
-    return Math.round(base * 0.68);
-  }
-  return base;
+  return resolveVideoBitrateBps(settings, 'webm');
 }
 
 export function estimateExportBytes(
@@ -321,15 +279,17 @@ async function seekVideoTo(
     return clamped;
   }
 
-  await new Promise<void>((resolve) => {
+  // Drawing through an unresolved seek can repeat a stale frame for the rest
+  // of the export. Allow slow decoders time to catch up, then fail explicitly.
+  await new Promise<void>((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
         video.removeEventListener('seeked', finish);
-        resolve();
+        reject(new Error(`Could not seek the source video to ${clamped.toFixed(2)}s. Check playback there and retry export.`));
       }
-    }, 300);
+    }, 5000);
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -350,12 +310,8 @@ export async function exportWithWebCodecs(
   signal: AbortSignal
 ): Promise<ExportResult> {
   const startWallMs = performance.now();
-  const rawDims = getCanvasDimensions(
-    project.canvasStyle.aspectRatio,
-    project.media.width,
-    project.media.height,
-    settings.resolution
-  );
+  const effectiveProject = applyNonDestructiveExportOverrides(project, settings);
+  const rawDims = resolveOutputDimensions(effectiveProject, settings);
   const width = Math.max(2, Math.floor(rawDims.width / 2) * 2);
   const height = Math.max(2, Math.floor(rawDims.height / 2) * 2);
 
@@ -373,7 +329,9 @@ export async function exportWithWebCodecs(
     throw new Error('WebCodecs H.264 configuration is not supported in this browser.');
   }
 
-  const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
+  const resolvedRange = resolveExportRange(effectiveProject, settings.range, fps);
+  const rangeStartMs = resolvedRange.startMs;
+  const editedDurationMs = resolvedRange.durationMs;
   const totalFrames = Math.max(1, Math.ceil((editedDurationMs / 1000) * fps));
 
   onProgress({
@@ -382,7 +340,7 @@ export async function exportWithWebCodecs(
     totalFrames,
     percent: 0,
     elapsedMs: 0,
-    etaMs: 0,
+    etaMs: -1,
   });
 
   let mediaAssets: LoadedExportMediaAssets | null = null;
@@ -396,10 +354,12 @@ export async function exportWithWebCodecs(
   let directCompleted = false;
 
   try {
-    mediaAssets = await loadExportMediaAssets(project, signal);
+    mediaAssets = await loadExportMediaAssets(effectiveProject, signal);
     const { videoMap, webcamVideo, customBgImg, brandLogoImg } = mediaAssets;
-    const primaryVideo = videoMap.get(project.media.screenBlobId);
-    if (!primaryVideo) throw new Error('Source screen recording not found in IndexedDB.');
+    const primaryVideo = videoMap.get(effectiveProject.media.screenBlobId) ?? null;
+    if (!primaryVideo && effectiveProject.media.captureSource !== 'audio') {
+      throw new Error('Source screen recording not found in IndexedDB.');
+    }
 
     // Prepare deterministic audio mix (voice enhance + voiceovers + ducked music)
     const targetSampleRate = 48000;
@@ -410,7 +370,12 @@ export async function exportWithWebCodecs(
 
     if (audioCodecSpec) {
       try {
-        mixedAudio = await renderDeterministicExportAudio(project);
+        mixedAudio = await renderDeterministicExportAudio(effectiveProject, {
+          range:
+            resolvedRange.mode === 'full'
+              ? undefined
+              : { startMs: resolvedRange.startMs, endMs: resolvedRange.endMs },
+        });
         if (signal.aborted) throw new DOMException('Export cancelled', 'AbortError');
         encodeAudio = mixedAudio !== null;
       } catch (err) {
@@ -418,7 +383,7 @@ export async function exportWithWebCodecs(
         encodeAudio = false;
         audioOmittedReason = 'Audio mixing failed for this clip.';
       }
-    } else if (projectExpectsAudio(project)) {
+    } else if (projectExpectsAudio(effectiveProject)) {
       if (!settings.allowSilentFallback) {
         throw new Error(
           'This browser cannot encode MP4 audio (neither AAC nor Opus WebCodecs AudioEncoder is available). Allow video-only MP4 export or switch to WebM fallback to preserve audio.'
@@ -440,10 +405,11 @@ export async function exportWithWebCodecs(
     if (!ctx) throw new Error('Unable to create 2D canvas context for export.');
 
     const buildVideoEncoderConfig = async (
-      hwAccel: 'prefer-hardware' | 'prefer-software' | 'no-preference'
+      hwAccel: 'prefer-hardware' | 'prefer-software' | 'no-preference',
+      activeCodec = codec
     ): Promise<VideoEncoderConfig> => {
       const fullConfig: VideoEncoderConfig = {
-        codec,
+        codec: activeCodec,
         width,
         height,
         bitrate,
@@ -459,7 +425,7 @@ export async function exportWithWebCodecs(
         // Fallback below
       }
       return {
-        codec,
+        codec: activeCodec,
         width,
         height,
         bitrate,
@@ -468,7 +434,10 @@ export async function exportWithWebCodecs(
       };
     };
 
-    const outFilename = sanitizeExportFilename(project.title, 'mp4');
+    const outFilename = sanitizeExportFilename(
+      settings.outputFilename?.trim() || project.title,
+      'mp4'
+    );
 
     const estBytes = estimateExportBytes(editedDurationMs, settings, encodeAudio);
     const wantStreaming = Boolean(settings.streamToDisk || estBytes > 150 * 1024 * 1024);
@@ -481,17 +450,8 @@ export async function exportWithWebCodecs(
       try {
         opfsRoot = await navigator.storage.getDirectory();
         await pruneStaleOpfsTempFiles(opfsRoot);
-        opfsTempName = `framely_stream_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.mp4`;
-        activeOpfsTempNames.add(opfsTempName);
-        acquireOpfsCrossTabLock(opfsTempName);
-        const handle = await opfsRoot.getFileHandle(opfsTempName, { create: true });
-        opfsWritable = await handle.createWritable();
+        ({ tempName: opfsTempName, writable: opfsWritable } = await openOpfsTempFile(opfsRoot, 'mp4'));
       } catch (opfsInitErr) {
-        if (opfsTempName) {
-          releaseOpfsTempLock(opfsTempName);
-          await opfsRoot?.removeEntry(opfsTempName).catch(() => {});
-        }
-        opfsTempName = null;
         opfsRoot = null;
         opfsWritable = null;
         if (estBytes > 150 * 1024 * 1024) {
@@ -560,12 +520,34 @@ export async function exportWithWebCodecs(
       });
     };
 
-    const runAttempt = async (hwAccel: 'prefer-hardware' | 'prefer-software') => {
+    const runAttempt = async (
+      hwAccel: 'prefer-hardware' | 'prefer-software',
+      activeCodec = codec
+    ) => {
+      signal.throwIfAborted();
       const muxer = createAttemptMuxer();
 
       let encoderError: Error | null = null;
       let localVideoEncoder: VideoEncoder | null = new VideoEncoder({
-        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        output: (chunk, meta) => {
+          if (encoderError || signal.aborted) return;
+          try {
+            const config = meta?.decoderConfig;
+            const description = config?.description;
+            if (description && config) {
+              const bytes = ArrayBuffer.isView(description)
+                ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+                : new Uint8Array(description);
+              const repaired = normalizeAvcConfig(bytes);
+              if (repaired !== bytes) {
+                meta = { ...meta, decoderConfig: { ...config, description: repaired } };
+              }
+            }
+            muxer.addVideoChunk(chunk, meta);
+          } catch (err) {
+            encoderError ??= err instanceof Error ? err : new Error(String(err));
+          }
+        },
         error: (err) => {
           encoderError = err instanceof Error ? err : new Error(String(err));
         },
@@ -573,13 +555,49 @@ export async function exportWithWebCodecs(
       let localAudioEncoder: AudioEncoder | null = null;
 
       try {
-        const vConfig = await buildVideoEncoderConfig(hwAccel);
+        const vConfig = await buildVideoEncoderConfig(hwAccel, activeCodec);
         localVideoEncoder.configure(vConfig);
 
-        const frameDurationUs = Math.round(1_000_000 / fps);
+        const frameTimeUs = (index: number) => Math.round((index * 1_000_000) / fps);
         const lastSeekSecMap = new WeakMap<HTMLVideoElement, number>();
         const minSeekDeltaSec = Math.min(0.008, 0.45 / fps);
+        const startMapping = mapTimelineToSource(effectiveProject.clips, rangeStartMs);
+        let prevClipIndex = startMapping ? startMapping.clipIndex : 0;
+        let lastScreenVideoRef: HTMLVideoElement | null = primaryVideo;
+        let outgoingSnapshotCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+        const captureOutgoingSnapshot = (srcVideo: HTMLVideoElement | null) => {
+          if (!srcVideo) return;
+          const sw = srcVideo.videoWidth || effectiveProject.media.width || 1280;
+          const sh = srcVideo.videoHeight || effectiveProject.media.height || 720;
+          if (!outgoingSnapshotCanvas) {
+            outgoingSnapshotCanvas =
+              typeof OffscreenCanvas !== 'undefined'
+                ? new OffscreenCanvas(sw, sh)
+                : Object.assign(document.createElement('canvas'), { width: sw, height: sh });
+          } else if (outgoingSnapshotCanvas.width !== sw || outgoingSnapshotCanvas.height !== sh) {
+            outgoingSnapshotCanvas.width = sw;
+            outgoingSnapshotCanvas.height = sh;
+          }
+          const sctx = outgoingSnapshotCanvas.getContext('2d') as
+            | CanvasRenderingContext2D
+            | OffscreenCanvasRenderingContext2D
+            | null;
+          sctx?.drawImage(srcVideo, 0, 0, sw, sh);
+        };
 
+        // If the selected export range begins inside a crossfade transition, pre-capture outgoing clip frame
+        if (startMapping && startMapping.clipIndex > 0 && startMapping.clip.transition === 'crossfade') {
+          const prevClip = effectiveProject.clips[startMapping.clipIndex - 1];
+          const prevVideo =
+            (prevClip.sourceBlobId ? videoMap.get(prevClip.sourceBlobId) : null) ?? primaryVideo;
+          if (prevVideo) {
+            await seekVideoTo(prevVideo, prevClip.sourceEndMs / 1000, minSeekDeltaSec);
+            captureOutgoingSnapshot(prevVideo);
+            lastScreenVideoRef = prevVideo;
+          }
+        }
+
+        let emaMsPerFrame = 0;
         for (let i = 0; i < totalFrames; i++) {
           if (signal.aborted) {
             throw new DOMException('Export cancelled', 'AbortError');
@@ -587,13 +605,28 @@ export async function exportWithWebCodecs(
           if (encoderError) throw encoderError;
           if (opfsWriteError) throw opfsWriteError;
 
-          const timelineMs = (i / fps) * 1000;
-          const mapping = mapTimelineToSource(project.clips, timelineMs);
+          const localMs = (i / fps) * 1000;
+          // Sample the centre of the displayed interval, including a partial
+          // last frame. A source change then lands on its nearest output frame
+          // instead of always rounding up. Encoder PTS and audio stay unchanged.
+          const intervalMs = Math.min(1000 / fps, editedDurationMs - localMs);
+          const timelineMs = rangeStartMs + localMs + intervalMs / 2;
+          const mapping = mapTimelineToSource(effectiveProject.clips, timelineMs);
           const activeScreenVideo =
             (mapping?.clip.sourceBlobId ? videoMap.get(mapping.clip.sourceBlobId) : null) ??
             primaryVideo;
 
-          const opaqueTitleCoversFrame = (project.titleCards ?? []).some(
+          if (mapping && mapping.clipIndex !== prevClipIndex) {
+            if (mapping.clip.transition === 'crossfade') {
+              captureOutgoingSnapshot(lastScreenVideoRef);
+            } else {
+              outgoingSnapshotCanvas = null;
+            }
+            prevClipIndex = mapping.clipIndex;
+          }
+          lastScreenVideoRef = activeScreenVideo;
+
+          const opaqueTitleCoversFrame = (effectiveProject.titleCards ?? []).some(
             (tc) => timelineMs >= tc.startTimeMs + 250 && timelineMs <= tc.endTimeMs - 250
           );
 
@@ -611,26 +644,33 @@ export async function exportWithWebCodecs(
                 lastSeekSecMap.set(vid, actualClamped);
               }
             };
-            const seeks: Promise<void>[] = [seekOne(activeScreenVideo)];
+            const seeks: Promise<void>[] = [];
+            if (activeScreenVideo) seeks.push(seekOne(activeScreenVideo));
             if (webcamVideo) seeks.push(seekOne(webcamVideo));
-            await Promise.all(seeks);
+            if (seeks.length > 0) await Promise.all(seeks);
             if (signal.aborted) {
               throw new DOMException('Export cancelled', 'AbortError');
             }
           }
 
           let segmentedWebcam: CanvasImageSource | null = null;
-          if (webcamVideo && project.webcamConfig.enabled && project.webcamConfig.bgMode !== 'original') {
+          if (
+            webcamVideo &&
+            effectiveProject.webcamConfig.enabled &&
+            effectiveProject.webcamConfig.bgMode !== 'original'
+          ) {
             usedSegmentation = true;
-            segmentedWebcam = await processWebcamFrame(webcamVideo, project.webcamConfig);
+            const { processWebcamFrame } = await import('../vision/cameraSegmenter');
+            segmentedWebcam = await processWebcamFrame(webcamVideo, effectiveProject.webcamConfig);
           }
 
           renderFrame(
             ctx,
-            project,
+            effectiveProject,
             timelineMs,
             {
               screenVideo: activeScreenVideo,
+              outgoingScreenVideo: outgoingSnapshotCanvas,
               webcamVideo,
               segmentedWebcam,
               customBgImage: customBgImg,
@@ -649,10 +689,10 @@ export async function exportWithWebCodecs(
             await clock.waitMs(8);
           }
 
-          const timestampUs = i * frameDurationUs;
+          const timestampUs = frameTimeUs(i);
           const frame = new VideoFrame(canvas as CanvasImageSource, {
             timestamp: timestampUs,
-            duration: frameDurationUs,
+            duration: frameTimeUs(i + 1) - timestampUs,
           });
 
           try {
@@ -667,10 +707,13 @@ export async function exportWithWebCodecs(
 
           const elapsedMs = performance.now() - startWallMs;
           const pct = Math.min(92, Math.round(((i + 1) / totalFrames) * 92));
-          const msPerFrame = elapsedMs / (i + 1);
-          const etaMs = Math.max(0, msPerFrame * (totalFrames - i - 1));
+          const instantMsPerFrame = elapsedMs / (i + 1);
+          emaMsPerFrame =
+            emaMsPerFrame === 0 ? instantMsPerFrame : emaMsPerFrame * 0.8 + instantMsPerFrame * 0.2;
+          const stableEta = i + 1 >= 4 && elapsedMs >= 300;
+          const etaMs = stableEta ? Math.max(0, emaMsPerFrame * (totalFrames - i - 1)) : -1;
           const speedMultiplier =
-            elapsedMs > 50 ? Number((timelineMs / elapsedMs).toFixed(2)) : undefined;
+            elapsedMs > 120 ? Number((localMs / elapsedMs).toFixed(2)) : undefined;
 
           onProgress({
             phase: 'encoding',
@@ -686,6 +729,8 @@ export async function exportWithWebCodecs(
         await localVideoEncoder.flush();
         if (localVideoEncoder.state !== 'closed') localVideoEncoder.close();
         localVideoEncoder = null;
+        if (encoderError) throw encoderError;
+        if (opfsWriteError) throw opfsWriteError;
 
         if (encodeAudio && mixedAudio && audioCodecSpec) {
           onProgress({
@@ -698,7 +743,14 @@ export async function exportWithWebCodecs(
           });
 
           localAudioEncoder = new AudioEncoder({
-            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+            output: (chunk, meta) => {
+              if (encoderError || signal.aborted) return;
+              try {
+                muxer.addAudioChunk(chunk, meta);
+              } catch (err) {
+                encoderError ??= err instanceof Error ? err : new Error(String(err));
+              }
+            },
             error: (err) => {
               encoderError = err instanceof Error ? err : new Error(String(err));
             },
@@ -748,6 +800,8 @@ export async function exportWithWebCodecs(
           await localAudioEncoder.flush();
           if (localAudioEncoder.state !== 'closed') localAudioEncoder.close();
           localAudioEncoder = null;
+          if (encoderError) throw encoderError;
+          if (opfsWriteError) throw opfsWriteError;
         }
 
         return muxer;
@@ -785,45 +839,109 @@ export async function exportWithWebCodecs(
       preferHardwareSupported = false;
     }
 
+    let encodedCodec = codec;
+    let softwareFallbackUsed = !preferHardwareSupported;
     let muxer: ActiveMuxer;
-    if (!preferHardwareSupported) {
-      muxer = (await runAttempt('prefer-software')) as ActiveMuxer;
-    } else {
+    // The muxer assumes DTS = PTS without an explicit composition offset. Some
+    // H.264 encoders emit B-frames in decode order. Restart with a profile that
+    // forbids B-frames instead of retiming or dropping the offending samples.
+    for (;;) {
       try {
-        muxer = (await runAttempt('prefer-hardware')) as ActiveMuxer;
-      } catch (hwErr) {
-        if (hwErr instanceof DOMException && hwErr.name === 'AbortError') throw hwErr;
-        if (directWritable || (opfsWritable && opfsBytesWritten)) throw hwErr; // Don't retry onto already-written stream
-        console.warn('Hardware WebCodecs attempt failed, retrying software encoder:', hwErr);
-        muxer = (await runAttempt('prefer-software')) as ActiveMuxer;
+        muxer = await runAttempt(
+          softwareFallbackUsed ? 'prefer-software' : 'prefer-hardware',
+          encodedCodec
+        );
+        break;
+      } catch (err) {
+        signal.throwIfAborted();
+        if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        // Never append another attempt to a potentially partial stream.
+        if (directWritable || opfsBytesWritten || opfsWriteError) throw err;
+        if (err instanceof Error && /Timestamps must be monotonically increasing/i.test(err.message)) {
+          if (encodedCodec.startsWith('avc1.42')) throw err;
+          const baseline = 'avc1.42E0' + codec.slice(-2);
+          const config = await buildVideoEncoderConfig('prefer-software', baseline);
+          if (!(await VideoEncoder.isConfigSupported(config)).supported) throw err;
+          encodedCodec = baseline;
+        } else if (softwareFallbackUsed) {
+          throw err;
+        }
+        softwareFallbackUsed = true;
       }
     }
+    signal.throwIfAborted();
     mixedAudio = null;
 
     onProgress({
       phase: 'muxing',
       currentFrame: totalFrames,
       totalFrames,
-      percent: 99,
+      percent: 97,
       elapsedMs: performance.now() - startWallMs,
       etaMs: 0,
     });
 
     muxer.finalize();
 
+    const buildDiagnostics = (finalElapsedMs: number): ExportDiagnostics => {
+      const sec = Math.max(0.05, finalElapsedMs / 1000);
+      const throughputFps = Number((totalFrames / sec).toFixed(1));
+      const speedMultiplier = Number(((editedDurationMs / 1000) / sec).toFixed(2));
+      const warnings: string[] = [];
+      if (softwareFallbackUsed) {
+        warnings.push('Software H.264 encoder path was selected or used after hardware retry.');
+      }
+      if (audioOmittedReason) warnings.push(audioOmittedReason);
+      return {
+        encoderLabel: `WebCodecs H.264 (${encodedCodec})`,
+        encoderPath: 'webcodecs-h264',
+        videoCodec: encodedCodec,
+        audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
+        width,
+        height,
+        fps,
+        hardwareAccelerationRequested: preferHardwareSupported,
+        // WebCodecs API does not certify whether the underlying driver ran on GPU/ASIC vs software fallback
+        hardwareAccelerationConfirmed: false,
+        softwareFallbackUsed,
+        throughputFps,
+        speedMultiplier,
+        exportDurationMs: finalElapsedMs,
+        warningNotes: warnings,
+      };
+    };
+
     if (directWritable) {
       await directWritable.close();
       directCompleted = true;
+      const elapsedFinal = performance.now() - startWallMs;
+      onProgress({
+        phase: 'validating',
+        currentFrame: totalFrames,
+        totalFrames,
+        percent: 99,
+        elapsedMs: elapsedFinal,
+        etaMs: 0,
+      });
+      const dummyBlob = new Blob([], { type: 'video/mp4' });
+      const validation = await validateCompletedOutput(dummyBlob, 'mp4', {
+        streamedDirectlyToDisk: true,
+      });
       return {
-        blob: new Blob([], { type: 'video/mp4' }),
+        blob: dummyBlob,
         filename: outFilename,
         extension: 'mp4',
         durationMs: editedDurationMs,
-        elapsedMs: performance.now() - startWallMs,
+        elapsedMs: elapsedFinal,
+        width,
+        height,
+        fps,
         streamedToDisk: true,
         hasAudioTrack: encodeAudio,
         audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
         audioOmittedReason,
+        diagnostics: buildDiagnostics(elapsedFinal),
+        validation,
       };
     }
 
@@ -837,17 +955,35 @@ export async function exportWithWebCodecs(
       const rootRef = opfsRoot;
       const nameRef = opfsTempName;
       const { blob: opfsBlob, cleanup } = await createDeferredOpfsBlobResult(rootRef, nameRef);
-      // Transfer ownership to result.cleanup() so finally does not delete the backing file while download URLs use it
+      const elapsedValidate = performance.now() - startWallMs;
+      onProgress({
+        phase: 'validating',
+        currentFrame: totalFrames,
+        totalFrames,
+        percent: 99,
+        elapsedMs: elapsedValidate,
+        etaMs: 0,
+      });
+      const validation = await validateCompletedOutput(opfsBlob, 'mp4');
+      signal.throwIfAborted();
+      if (validation.status === 'invalid') throw new Error(validation.note);
+      // Transfer file ownership only after successful validation.
       opfsTempName = null;
+      const elapsedFinal = performance.now() - startWallMs;
       return {
         blob: opfsBlob,
         filename: outFilename,
         extension: 'mp4',
         durationMs: editedDurationMs,
-        elapsedMs: performance.now() - startWallMs,
+        elapsedMs: elapsedFinal,
+        width,
+        height,
+        fps,
         hasAudioTrack: encodeAudio,
         audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
         audioOmittedReason,
+        diagnostics: buildDiagnostics(elapsedFinal),
+        validation,
         cleanup,
       };
     }
@@ -855,15 +991,34 @@ export async function exportWithWebCodecs(
     const arrayTarget = muxer.target as ArrayBufferTarget;
     const mp4Blob = new Blob([arrayTarget.buffer], { type: 'video/mp4' });
 
+    onProgress({
+      phase: 'validating',
+      currentFrame: totalFrames,
+      totalFrames,
+      percent: 99,
+      elapsedMs: performance.now() - startWallMs,
+      etaMs: 0,
+    });
+    const validation = await validateCompletedOutput(mp4Blob, 'mp4');
+    if (validation.status === 'invalid') {
+      throw new Error(validation.note);
+    }
+    const elapsedFinal = performance.now() - startWallMs;
+
     return {
       blob: mp4Blob,
       filename: outFilename,
       extension: 'mp4',
       durationMs: editedDurationMs,
-      elapsedMs: performance.now() - startWallMs,
+      elapsedMs: elapsedFinal,
+      width,
+      height,
+      fps,
       hasAudioTrack: encodeAudio,
       audioCodec: encodeAudio ? audioCodecSpec?.muxerCodec : undefined,
       audioOmittedReason,
+      diagnostics: buildDiagnostics(elapsedFinal),
+      validation,
     };
   } finally {
     if (directWritable && !directCompleted) {
@@ -873,11 +1028,12 @@ export async function exportWithWebCodecs(
       await opfsWritable.abort().catch(() => {});
     }
     if (opfsRoot && opfsTempName) {
-      releaseOpfsTempLock(opfsTempName);
-      await opfsRoot.removeEntry(opfsTempName).catch(() => {});
+      await discardOpfsTempFile(opfsRoot, opfsTempName);
     }
     if (usedSegmentation) {
-      disposeCameraSegmenter();
+      await import('../vision/cameraSegmenter')
+        .then((m) => m.disposeCameraSegmenter())
+        .catch(() => {});
     }
     clock.dispose();
     await wakeLock.release();

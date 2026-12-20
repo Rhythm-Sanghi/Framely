@@ -3,11 +3,16 @@ import { getClipDurationMs } from '../compositor/timelineMath';
 import { getEditedDurationMs } from '../../store/useProjectStore';
 import type {
   AudioConfig,
+  Clip,
   MusicTrackConfig,
   Project,
   SynthMusicPreset,
 } from '../../types/project';
 import { decodeAudioFromBlob } from '../analysis/audioAnalyzer';
+import {
+  resolveVoiceEnhanceIntensity,
+  resolveVoiceEnhanceParams,
+} from '../ai/voiceEnhancement';
 import { synthesizeClickSamples } from './clickSoundSynthesizer';
 
 /**
@@ -35,6 +40,84 @@ export function computeEnvelopeGain(
 }
 
 /**
+ * Resolves track-level mute/solo semantics identically for live preview and offline export.
+ */
+export function resolveAudioTrackState(project: Project): {
+  speechAudible: boolean;
+  musicAndSfxAudible: boolean;
+} {
+  const track = project.trackSettings?.audio;
+  const trackMuted = Boolean(track?.muted);
+  const trackSolo = Boolean(track?.solo);
+  return {
+    speechAudible: !project.audioConfig.muted && !trackMuted,
+    musicAndSfxAudible: !trackMuted && !trackSolo,
+  };
+}
+
+/**
+ * Computes sample-consistent audio envelope multiplier across clip boundaries for
+ * crossfade, fade-black, and fade-from-black transitions.
+ */
+export function computeClipTransitionAudioGain(
+  clips: Clip[],
+  clipIndex: number,
+  timeWithinClipMs: number,
+  clipDurationMs: number
+): number {
+  const clip = clips[clipIndex];
+  if (!clip || clipDurationMs <= 0) return 1;
+  let gain = 1;
+
+  const trans = clip.transition ?? 'cut';
+  const rawTransDur = Math.max(120, Math.min(2000, clip.transitionDurationMs ?? 350));
+  const transDur = Math.min(clipDurationMs * 0.55, rawTransDur);
+  const headWindow = trans === 'fade-black' ? transDur * 0.5 : transDur;
+  const allowIncoming = trans === 'fade-from-black' || (clipIndex > 0 && trans !== 'cut' && trans !== 'zoom-blur');
+  if (allowIncoming && timeWithinClipMs < headWindow) {
+    const p = Math.max(0, Math.min(1, timeWithinClipMs / Math.max(1, headWindow)));
+    gain *= Math.sin((p * Math.PI) / 2);
+  }
+
+  const nextClip = clips[clipIndex + 1];
+  if (nextClip && (nextClip.transition === 'fade-black' || nextClip.transition === 'crossfade')) {
+    const rawNextDur = Math.max(120, Math.min(2000, nextClip.transitionDurationMs ?? 350));
+    const nextDur = Math.min(clipDurationMs * 0.45, rawNextDur);
+    const tailWindow = nextClip.transition === 'fade-black' ? nextDur * 0.5 : nextDur;
+    const toEnd = clipDurationMs - timeWithinClipMs;
+    if (toEnd < tailWindow) {
+      const p = Math.max(0, Math.min(1, toEnd / Math.max(1, tailWindow)));
+      gain *= Math.sin((p * Math.PI) / 2);
+    }
+  }
+
+  return Math.max(0, Math.min(1, gain));
+}
+
+/**
+ * Measures peak amplitude in linear and dBFS after applying user gain scaling.
+ */
+export function measureWaveformPeakDb(
+  peaks: readonly number[],
+  gainMultiplier = 1
+): { peakLinear: number; peakDb: number; isClipping: boolean } {
+  let maxAbs = 0;
+  for (let i = 0; i < peaks.length; i++) {
+    const scaled = Math.abs(peaks[i]) * Math.max(0, gainMultiplier);
+    if (scaled > maxAbs) maxAbs = scaled;
+  }
+  if (maxAbs <= 1e-6) {
+    return { peakLinear: 0, peakDb: -96, isClipping: false };
+  }
+  const peakDb = 20 * Math.log10(maxAbs);
+  return {
+    peakLinear: maxAbs,
+    peakDb: Math.round(peakDb * 10) / 10,
+    isClipping: maxAbs >= 0.99,
+  };
+}
+
+/**
  * Attaches the deterministic Studio Voice Enhance Web Audio graph for live preview.
  */
 export function buildVoiceProcessingGraph(
@@ -50,43 +133,51 @@ export function buildVoiceProcessingGraph(
 } {
   let activeConfig = config;
   let envelopeScale = 1;
+  const initParams = resolveVoiceEnhanceParams(config);
+
   const highPass = ctx.createBiquadFilter();
   highPass.type = 'highpass';
-  highPass.frequency.value = config.voiceEnhance || config.noiseReduction ? 85 : 20;
+  highPass.frequency.value = initParams.highPassHz;
+
+  const humNotch = ctx.createBiquadFilter();
+  humNotch.type = initParams.humNotchHz ? 'notch' : 'allpass';
+  humNotch.frequency.value = initParams.humNotchHz || 60;
+  humNotch.Q.value = initParams.humNotchHz ? initParams.humNotchQ : 0.7;
 
   const warmthEq = ctx.createBiquadFilter();
   warmthEq.type = 'lowshelf';
   warmthEq.frequency.value = 160;
-  warmthEq.gain.value = config.voiceEnhance ? 1.8 : 0;
+  warmthEq.gain.value = initParams.warmthGainDb;
 
   const presenceEq = ctx.createBiquadFilter();
   presenceEq.type = 'peaking';
   presenceEq.frequency.value = 3500;
   presenceEq.Q.value = 1.1;
-  presenceEq.gain.value = config.voiceEnhance ? 2.5 : 0;
+  presenceEq.gain.value = initParams.presenceGainDb;
 
   const deEsser = ctx.createBiquadFilter();
   deEsser.type = 'peaking';
   deEsser.frequency.value = 6800;
   deEsser.Q.value = 2.2;
-  deEsser.gain.value = config.voiceEnhance ? -3.0 : 0;
+  deEsser.gain.value = initParams.deEsserGainDb;
 
   const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.value = config.autoLevel ? -22 : -14;
+  compressor.threshold.value = initParams.compressorThresholdDb;
   compressor.knee.value = 18;
-  compressor.ratio.value = config.voiceEnhance || config.autoLevel ? 4.5 : 1.0;
+  compressor.ratio.value = initParams.compressorRatio;
   compressor.attack.value = 0.004;
   compressor.release.value = 0.18;
 
   const gainNode = ctx.createGain();
   const computeTargetGain = (c: AudioConfig) => {
-    const makeup = c.autoLevel ? 1.35 : 1.0;
-    return c.muted ? 0 : Math.max(0, Math.min(2, c.volume * makeup)) * envelopeScale;
+    const params = resolveVoiceEnhanceParams(c);
+    return c.muted ? 0 : Math.max(0, Math.min(2.2, c.volume * params.makeupGain)) * envelopeScale;
   };
   gainNode.gain.value = computeTargetGain(config);
 
   sourceNode
     .connect(highPass)
+    .connect(humNotch)
     .connect(warmthEq)
     .connect(presenceEq)
     .connect(deEsser)
@@ -97,12 +188,16 @@ export function buildVoiceProcessingGraph(
   return {
     updateConfig: (next: AudioConfig) => {
       activeConfig = next;
-      highPass.frequency.value = next.voiceEnhance || next.noiseReduction ? 85 : 20;
-      warmthEq.gain.value = next.voiceEnhance ? 1.8 : 0;
-      presenceEq.gain.value = next.voiceEnhance ? 2.5 : 0;
-      deEsser.gain.value = next.voiceEnhance ? -3.0 : 0;
-      compressor.threshold.value = next.autoLevel ? -22 : -14;
-      compressor.ratio.value = next.voiceEnhance || next.autoLevel ? 4.5 : 1.0;
+      const p = resolveVoiceEnhanceParams(next);
+      highPass.frequency.value = p.highPassHz;
+      humNotch.type = p.humNotchHz ? 'notch' : 'allpass';
+      humNotch.frequency.value = p.humNotchHz || 60;
+      humNotch.Q.value = p.humNotchHz ? p.humNotchQ : 0.7;
+      warmthEq.gain.value = p.warmthGainDb;
+      presenceEq.gain.value = p.presenceGainDb;
+      deEsser.gain.value = p.deEsserGainDb;
+      compressor.threshold.value = p.compressorThresholdDb;
+      compressor.ratio.value = p.compressorRatio;
       gainNode.gain.value = computeTargetGain(next);
     },
     setEnvelopeScale: (scale: number) => {
@@ -127,6 +222,7 @@ export function buildVoiceProcessingGraph(
     disconnect: () => {
       try {
         highPass.disconnect();
+        humNotch.disconnect();
         warmthEq.disconnect();
         presenceEq.disconnect();
         deEsser.disconnect();
@@ -385,29 +481,67 @@ function stretchStereoClipWSOLAInto(
  * music bed, or click SFX that expects an audio track on export.
  */
 export function projectExpectsAudio(project: Project): boolean {
-  const hasPrimaryAudio = Boolean(project.media.hasAudio) && !project.audioConfig.muted;
-  const hasVoiceover = (project.voiceoverClips?.length ?? 0) > 0;
+  const { speechAudible, musicAndSfxAudible } = resolveAudioTrackState(project);
+  const hasPrimaryAudio = Boolean(project.media.hasAudio) && speechAudible;
+  const hasVoiceover = (project.voiceoverClips?.length ?? 0) > 0 && speechAudible;
   const hasMusic =
+    musicAndSfxAudible &&
     Boolean(project.musicTrack?.enabled) &&
     (project.musicTrack?.sourceType === 'upload' ||
       (project.musicTrack?.synthPreset ?? 'none') !== 'none');
   const hasClickSfx =
+    musicAndSfxAudible &&
     Boolean(project.cursorConfig?.clickSoundEnabled) &&
     (project.telemetry?.cursorEvents?.some((ev) => ev.type === 'click' || ev.type === 'mousedown') ??
       false);
   return hasPrimaryAudio || hasVoiceover || hasMusic || hasClickSfx;
 }
 
+export interface RenderDeterministicAudioOptions {
+  range?: { startMs: number; endMs: number };
+  sampleRate?: 44100 | 48000;
+  channels?: 1 | 2;
+}
+
+export interface RenderedDeterministicAudio {
+  left: Float32Array;
+  right: Float32Array;
+  totalSamples: number;
+  sampleRate: 44100 | 48000;
+  channels: 1 | 2;
+}
+
+function resampleLinearChannel(
+  input: Float32Array,
+  fromRate: number,
+  toRate: number,
+  outLen: number
+): Float32Array<ArrayBuffer> {
+  if (fromRate === toRate) return new Float32Array(input);
+  const out = new Float32Array(new ArrayBuffer(outLen * 4));
+  const ratio = fromRate / toRate;
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const i0 = Math.min(input.length - 1, Math.floor(pos));
+    const i1 = Math.min(input.length - 1, i0 + 1);
+    const frac = pos - i0;
+    out[i] = input[i0] + (input[i1] - input[i0]) * frac;
+  }
+  return out;
+}
+
 /**
- * Produces the final deterministic 48kHz Stereo mix for MP4 export:
+ * Produces the final deterministic 48kHz (or resampled 44.1kHz) project audio mix:
  * - Main edited video clips (with 8ms zero-click fades & WSOLA pitch-safe speed ramps)
  * - Voiceover clips inserted at timeline timestamps (with 8ms micro-fades)
- * - Studio Voice Enhance (85Hz HPF, Noise Gate, EQ, Compressor, -14 LUFS normalize)
+ * - Studio Voice Enhance (85Hz HPF, Noise Gate, EQ, Compressor, peak leveling)
  * - Background music (uploaded or synthesized) with smooth -14dB auto-ducking on speech
+ * - Optional selected timeline range slicing + Mono/Stereo formatting without mutating project state
  */
 export async function renderDeterministicExportAudio(
-  project: Project
-): Promise<{ left: Float32Array; right: Float32Array; totalSamples: number } | null> {
+  project: Project,
+  options?: RenderDeterministicAudioOptions
+): Promise<RenderedDeterministicAudio | null> {
   const targetRate = 48000;
   const editedDurationMs = Math.max(250, getEditedDurationMs(project.clips));
   const totalSamples = Math.max(1, Math.floor((editedDurationMs / 1000) * targetRate));
@@ -432,7 +566,9 @@ export async function renderDeterministicExportAudio(
     return norm;
   };
 
-  if (!project.audioConfig.muted) {
+  const { speechAudible, musicAndSfxAudible } = resolveAudioTrackState(project);
+
+  if (speechAudible) {
     let outOffset = 0;
     for (let ci = 0; ci < project.clips.length; ci++) {
       const clip = project.clips[ci];
@@ -482,10 +618,19 @@ export async function renderDeterministicExportAudio(
         const transitionFade = speedTransition ? Math.round(0.015 * targetRate) : fadeSamples;
         applyMicroFadeInPlace(speechLeft, speechRight, outOffset, clipOutSamples, transitionFade);
         const clipVol = Math.max(0, Math.min(2, clip.volume ?? 1));
-        if (Math.abs(clipVol - 1) > 1e-4) {
+        const hasTransEnv =
+          (clip.transition && clip.transition !== 'cut' && clip.transition !== 'zoom-blur') ||
+          nextClip?.transition === 'fade-black' ||
+          nextClip?.transition === 'crossfade';
+        if (Math.abs(clipVol - 1) > 1e-4 || hasTransEnv) {
           for (let sIdx = 0; sIdx < clipOutSamples; sIdx++) {
-            targetL[sIdx] *= clipVol;
-            targetR[sIdx] *= clipVol;
+            const tInClipMs = (sIdx / targetRate) * 1000;
+            const envGain = hasTransEnv
+              ? computeClipTransitionAudioGain(project.clips, ci, tInClipMs, clipOutMs)
+              : 1;
+            const totalGain = clipVol * envGain;
+            targetL[sIdx] *= totalGain;
+            targetR[sIdx] *= totalGain;
           }
         }
       }
@@ -495,30 +640,32 @@ export async function renderDeterministicExportAudio(
   decodedCache.clear();
 
   // 2. Mix Voiceover clips with symmetric 8ms micro-fades
-  for (const vo of project.voiceoverClips ?? []) {
-    const rec = await loadMediaBlob(vo.blobId);
-    if (!rec) continue;
-    const raw = await decodeAudioFromBlob(rec.blob);
-    if (!raw || raw.length === 0) continue;
-    const buf = await to48kStereo(raw);
-    hasAnyAudio = true;
-    const srcL = buf.getChannelData(0);
-    const srcR = buf.numberOfChannels > 1 ? buf.getChannelData(1) : srcL;
-    const startIdx = Math.max(0, Math.floor((vo.startTimeMs / 1000) * targetRate));
-    const voLen = Math.min(srcL.length, Math.max(0, totalSamples - startIdx));
-    if (voLen > 0) {
-      const rampLen = Math.min(fadeSamples, Math.floor(voLen / 2));
-      for (let i = 0; i < voLen; i++) {
-        let env = 1;
-        if (rampLen > 1) {
-          if (i < rampLen) env = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
-          else if (i >= voLen - rampLen) {
-            const distFromEnd = voLen - 1 - i;
-            env = 0.5 * (1 - Math.cos((Math.PI * distFromEnd) / rampLen));
+  if (speechAudible) {
+    for (const vo of project.voiceoverClips ?? []) {
+      const rec = await loadMediaBlob(vo.blobId);
+      if (!rec) continue;
+      const raw = await decodeAudioFromBlob(rec.blob);
+      if (!raw || raw.length === 0) continue;
+      const buf = await to48kStereo(raw);
+      hasAnyAudio = true;
+      const srcL = buf.getChannelData(0);
+      const srcR = buf.numberOfChannels > 1 ? buf.getChannelData(1) : srcL;
+      const startIdx = Math.max(0, Math.floor((vo.startTimeMs / 1000) * targetRate));
+      const voLen = Math.min(srcL.length, Math.max(0, totalSamples - startIdx));
+      if (voLen > 0) {
+        const rampLen = Math.min(fadeSamples, Math.floor(voLen / 2));
+        for (let i = 0; i < voLen; i++) {
+          let env = 1;
+          if (rampLen > 1) {
+            if (i < rampLen) env = 0.5 * (1 - Math.cos((Math.PI * i) / rampLen));
+            else if (i >= voLen - rampLen) {
+              const distFromEnd = voLen - 1 - i;
+              env = 0.5 * (1 - Math.cos((Math.PI * distFromEnd) / rampLen));
+            }
           }
+          speechLeft[startIdx + i] += srcL[i] * vo.volume * env;
+          speechRight[startIdx + i] += srcR[i] * vo.volume * env;
         }
-        speechLeft[startIdx + i] += srcL[i] * vo.volume * env;
-        speechRight[startIdx + i] += srcR[i] * vo.volume * env;
       }
     }
   }
@@ -551,7 +698,8 @@ export async function renderDeterministicExportAudio(
     }
 
     const needsOfflineDsp =
-      project.audioConfig.voiceEnhance ||
+      resolveVoiceEnhanceIntensity(project.audioConfig) !== 'off' ||
+      (project.audioConfig.humFilterHz ?? 0) > 0 ||
       project.audioConfig.noiseReduction ||
       project.audioConfig.autoLevel;
 
@@ -562,11 +710,19 @@ export async function renderDeterministicExportAudio(
       speechBuf.copyToChannel(speechRight, 1);
       const src = speechCtx.createBufferSource();
       src.buffer = speechBuf;
-      buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
+      const graph = buildVoiceProcessingGraph(speechCtx, src, speechCtx.destination, project.audioConfig);
       src.start(0);
       const processedSpeech = await speechCtx.startRendering();
       speechLeft.set(processedSpeech.getChannelData(0));
       speechRight.set(processedSpeech.getChannelData(1));
+      // Release AudioBufferSource references immediately so long renders don't pin an extra full copy in heap
+      try {
+        src.buffer = null;
+        src.disconnect();
+        graph.disconnect();
+      } catch {
+        // Ignore cleanup errors on completed OfflineAudioContext
+      }
     } else if (project.audioConfig.muted) {
       speechLeft.fill(0);
       speechRight.fill(0);
@@ -578,7 +734,7 @@ export async function renderDeterministicExportAudio(
       }
     }
 
-    // Normalize toward -14 LUFS approx (~0.2 RMS) if autoLevel is enabled
+    // Peak-normalize toward ~0.89 (-1 dBFS headroom) if autoLevel is enabled
     if (project.audioConfig.autoLevel) {
       let peak = 0;
       for (let i = 0; i < totalSamples; i++) {
@@ -597,7 +753,7 @@ export async function renderDeterministicExportAudio(
 
   // 4. Background Music + Auto-Ducking (-14dB)
   const musicCfg: MusicTrackConfig | undefined = project.musicTrack;
-  if (musicCfg?.enabled) {
+  if (musicCfg?.enabled && musicAndSfxAudible) {
     let musicBuf: AudioBuffer | null = null;
     if (musicCfg.sourceType === 'upload' && musicCfg.blobId) {
       const rec = await loadMediaBlob(musicCfg.blobId);
@@ -634,7 +790,7 @@ export async function renderDeterministicExportAudio(
   if (!hasAnyAudio && !project.cursorConfig?.clickSoundEnabled) return null;
 
   // 5. Mix Tactile Click SFX at exact telemetry click timestamps
-  if (project.cursorConfig?.clickSoundEnabled && project.telemetry?.cursorEvents.length) {
+  if (musicAndSfxAudible && project.cursorConfig?.clickSoundEnabled && project.telemetry?.cursorEvents.length) {
     const clickStyle = project.cursorConfig.clickSoundStyle ?? 'macos-trackpad';
     const clickVol = Math.max(0, Math.min(1, project.cursorConfig.clickSoundVolume ?? 0.45));
     const clickPcm = synthesizeClickSamples(clickStyle, targetRate);
@@ -689,5 +845,60 @@ export async function renderDeterministicExportAudio(
     speechRight[i] = Math.tanh(speechRight[i] * fadeEnv);
   }
 
-  return { left: speechLeft, right: speechRight, totalSamples };
+  let outLeft = speechLeft;
+  let outRight = speechRight;
+  let outSamples = totalSamples;
+
+  if (options?.range) {
+    const startSample = Math.max(
+      0,
+      Math.min(totalSamples - 1, Math.floor((options.range.startMs / 1000) * targetRate))
+    );
+    const endSample = Math.max(
+      startSample + 1,
+      Math.min(totalSamples, Math.ceil((options.range.endMs / 1000) * targetRate))
+    );
+    outLeft = speechLeft.slice(startSample, endSample);
+    outRight = speechRight.slice(startSample, endSample);
+    outSamples = outLeft.length;
+
+    // Apply short 5ms de-click micro-fades on sub-range cut edges
+    const edgeFade = Math.min(Math.floor(outSamples / 2), Math.round(0.005 * targetRate));
+    if (edgeFade > 1) {
+      if (startSample > 0) {
+        for (let i = 0; i < edgeFade; i++) {
+          const g = 0.5 * (1 - Math.cos((Math.PI * i) / edgeFade));
+          outLeft[i] *= g;
+          outRight[i] *= g;
+        }
+      }
+      if (endSample < totalSamples) {
+        for (let i = 0; i < edgeFade; i++) {
+          const idx = outSamples - 1 - i;
+          const g = 0.5 * (1 - Math.cos((Math.PI * i) / edgeFade));
+          outLeft[idx] *= g;
+          outRight[idx] *= g;
+        }
+      }
+    }
+  }
+
+  const outRate: 44100 | 48000 = options?.sampleRate === 44100 ? 44100 : 48000;
+  if (outRate === 44100 && outSamples > 1) {
+    const resampledLen = Math.max(1, Math.round((outSamples / 48000) * 44100));
+    outLeft = resampleLinearChannel(outLeft, 48000, 44100, resampledLen);
+    outRight = resampleLinearChannel(outRight, 48000, 44100, resampledLen);
+    outSamples = resampledLen;
+  }
+
+  const channels: 1 | 2 = options?.channels === 1 ? 1 : 2;
+  if (channels === 1) {
+    const mono = new Float32Array(outSamples);
+    for (let i = 0; i < outSamples; i++) {
+      mono[i] = 0.5 * (outLeft[i] + outRight[i]);
+    }
+    return { left: mono, right: mono, totalSamples: outSamples, sampleRate: outRate, channels: 1 };
+  }
+
+  return { left: outLeft, right: outRight, totalSamples: outSamples, sampleRate: outRate, channels: 2 };
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -14,7 +15,7 @@ export interface DialogProps {
   children: React.ReactNode;
 }
 
-let openDialogCount = 0;
+const openDialogs: React.RefObject<HTMLDivElement | null>[] = [];
 let savedBodyOverflow: string | null = null;
 
 export function useDialogFocus(
@@ -30,17 +31,18 @@ export function useDialogFocus(
 
   useEffect(() => {
     if (!open) return;
-    if (openDialogCount === 0) {
+    if (!openDialogs.length) {
       savedBodyOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
     }
-    openDialogCount += 1;
+    openDialogs.push(dialogRef);
 
     const prevFocus = document.activeElement as HTMLElement | null;
     const autoFocusTarget = dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]');
     (autoFocusTarget ?? closeRef.current)?.focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (openDialogs.at(-1) !== dialogRef) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -76,8 +78,8 @@ export function useDialogFocus(
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      openDialogCount = Math.max(0, openDialogCount - 1);
-      if (openDialogCount === 0) {
+      openDialogs.splice(openDialogs.indexOf(dialogRef), 1);
+      if (!openDialogs.length) {
         document.body.style.overflow = savedBodyOverflow ?? '';
         savedBodyOverflow = null;
       }
@@ -102,6 +104,7 @@ export function Dialog({
 }: DialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const { theme } = useFramelyTheme();
   const titleId = useId();
   const descId = useId();
 
@@ -111,7 +114,8 @@ export function Dialog({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex justify-center bg-black/75 backdrop-blur-xs ${mobileSheet ? 'items-end sm:items-center sm:p-4' : 'items-center p-4'}`}
+      data-theme={theme}
+      className={`framely-surface fixed inset-0 z-50 flex justify-center bg-black/75 backdrop-blur-xs ${mobileSheet ? 'items-end sm:items-center sm:p-4' : 'items-center p-4'}`}
       onClick={onClose}
     >
       <div
@@ -329,11 +333,13 @@ export function DropdownMenu({
   items,
   label,
   placement = 'auto',
+  surfaceClassName,
 }: {
   trigger: (props: { open: boolean; toggle: () => void }) => React.ReactNode;
   items: readonly MenuItem[];
   label?: string;
   placement?: 'auto' | 'above';
+  surfaceClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{
@@ -432,6 +438,9 @@ export function DropdownMenu({
   const menuElement = open ? (
     <div
       ref={portalRef}
+      className={surfaceClassName}
+      data-theme={rootRef.current?.closest<HTMLElement>('[data-theme]')?.dataset.theme}
+      data-menu-theme={rootRef.current?.closest<HTMLElement>('[data-theme]')?.dataset.theme}
       style={{
         position: 'fixed',
         top: coords.top,

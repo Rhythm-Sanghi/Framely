@@ -1,0 +1,213 @@
+{
+  "id": "oldA",
+  "title": "Legacy Screen + Zoom + Privacy",
+  "createdAt": 1765880000000,
+  "updatedAt": 1765880001000,
+  "media": {
+    "screenBlobId": "screen",
+    "webcamBlobId": "cam",
+    "captureSource": "screen",
+    "width": 320,
+    "height": 180,
+    "durationMs": 8000,
+    "hasAudio": true,
+    "mimeType": "video/mp4"
+  },
+  "clips": [
+    {
+      "id": "c1",
+      "sourceStartMs": 0,
+      "sourceEndMs": 8000,
+      "speed": 1
+    }
+  ],
+  "zoomSegments": [
+    {
+      "id": "z1",
+      "startTimeMs": 100,
+      "endTimeMs": 2400,
+      "scale": 1.5,
+      "targetX": 0,
+      "targetY": 0.5,
+      "preset": "snappy"
+    }
+  ],
+  "canvasStyle": {
+    "aspectRatio": "16:9",
+    "backgroundType": "gradient",
+    "gradientId": "obsidian",
+    "solidColor": "#0C0C0E",
+    "customImageBlur": 12,
+    "noiseEnabled": false,
+    "paddingPercent": 0,
+    "borderRadius": 14,
+    "shadowIntensity": 0.5,
+    "insetBorder": true,
+    "macWindowChrome": false,
+    "macWindowTitle": "",
+    "showWindowTitle": false,
+    "chromeTone": "auto",
+    "motionBlurEnabled": true,
+    "deviceFrame": "none",
+    "browserUrl": "",
+    "tiltIntensity": 0,
+    "smartFollowCrop": false,
+    "springPhysics": {
+      "tension": 240,
+      "friction": 30,
+      "mass": 1
+    },
+    "sourceCrop": {
+      "top": 0,
+      "right": 0,
+      "bottom": 0,
+      "left": 0
+    },
+    "animatedBackground": false,
+    "animationSpeed": 1,
+    "compositionLayout": "floating",
+    "compositionByAspect": {}
+  },
+  "webcamConfig": {
+    "enabled": true,
+    "corner": "bottom-right",
+    "customX": 0.88,
+    "customY": 0.84,
+    "sizePercent": 17,
+    "shape": "rounded",
+    "cornerRadius": 18,
+    "borderWidth": 2,
+    "borderColor": "rgba(255,255,255,0.24)",
+    "shadowEnabled": true,
+    "mirrored": false,
+    "autoShrinkOnZoom": true,
+    "cropZoom": 1,
+    "cropOffsetY": 0,
+    "bgMode": "original",
+    "bgBlurStrength": 12,
+    "bgBackdropColor": "#14161D",
+    "aspectPlacements": {
+      "16:9": {
+        "visible": true,
+        "corner": "bottom-right",
+        "customX": 0.88,
+        "customY": 0.84,
+        "sizePercent": 17,
+        "shape": "rounded"
+      }
+    }
+  },
+  "audioConfig": {
+    "volume": 0,
+    "muted": false,
+    "fadeInMs": 0,
+    "fadeOutMs": 0,
+    "silenceThresholdDb": -40,
+    "minSilenceMs": 650,
+    "voiceEnhance": false,
+    "noiseReduction": false,
+    "autoLevel": false
+  },
+  "layoutSegments": [
+    {
+      "id": "layout",
+      "startTimeMs": 0,
+      "endTimeMs": 4000,
+      "layout": "split"
+    }
+  ],
+  "transcript": [
+    {
+      "word": "Migrated",
+      "startMs": 0,
+      "endMs": 1200,
+      "id": "w1",
+      "isFiller": false
+    }
+  ],
+  "annotations": [
+    {
+      "id": "mask",
+      "type": "privacy-solid",
+      "x": 0.5,
+      "y": 0.5,
+      "width": 0.3,
+      "height": 0.1,
+      "startTimeMs": 0,
+      "endTimeMs": 4000,
+      "color": "#09090b"
+    }
+  ],
+  "voiceoverClips": [
+    {
+      "id": "vo1",
+      "blobId": "vo",
+      "startTimeMs": 0,
+      "durationMs": 1000,
+      "volume": 0.6
+    }
+  ],
+  "musicTrack": {
+    "enabled": true,
+    "sourceType": "upload",
+    "synthPreset": "lofi-chill",
+    "title": "Lo-Fi Ambient Bed",
+    "volume": 0,
+    "autoDuck": true,
+    "blobId": "music"
+  },
+  "cursorConfig": {
+    "enabled": true,
+    "theme": "macos",
+    "scale": 1.35,
+    "smoothing": 0.72,
+    "hideWhenIdle": true,
+    "clickRipples": true,
+    "clickSoundEnabled": false,
+    "clickSoundStyle": "macos-trackpad",
+    "clickSoundVolume": 0.45,
+    "motionBlur": true,
+    "rippleColor": "#6366f1"
+  },
+  "keystrokeHudConfig": {
+    "enabled": true,
+    "position": "bottom-center",
+    "scale": 1
+  },
+  "captionConfig": {
+    "enabled": true,
+    "preset": "apple-minimal",
+    "fontFamily": "sans",
+    "fontSize": 28,
+    "verticalPosition": 85,
+    "maxWordsPerLine": 5,
+    "textColor": "#ffffff",
+    "highlightColor": "#596FC9"
+  },
+  "titleCards": [],
+  "brandWatermark": {
+    "enabled": false,
+    "corner": "top-right",
+    "sizePx": 44,
+    "opacity": 0.85
+  },
+  "retentionBar": {
+    "enabled": false,
+    "position": "bottom",
+    "heightPx": 6,
+    "color": "#596FC9",
+    "gradientColor": "#8FA2F2",
+    "segmentedByChapters": true
+  },
+  "chapters": [],
+  "lowerThird": {
+    "enabled": false,
+    "name": "Alex Rivera",
+    "role": "Founder & Product Lead",
+    "startTimeMs": 400,
+    "durationMs": 4000,
+    "position": "bottom-left",
+    "accentColor": "#596FC9"
+  },
+  "snapshots": []
+}

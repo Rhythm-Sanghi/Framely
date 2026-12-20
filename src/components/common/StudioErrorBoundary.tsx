@@ -5,8 +5,8 @@ import { buildGitHubIssueUrl } from '../../config/support';
 import {
   projectHasPrivacyOverlays,
   UNREDACTED_ARCHIVE_WARNING,
-} from '../../engine/storage/projectArchive';
-import { useProjectStore } from '../../store/useProjectStore';
+} from '../../engine/storage/privacyArchiveHelpers';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 
 interface StudioErrorBoundaryProps {
   children: ReactNode;

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowUpRight,
+  Check,
   Copy,
   Grid,
   MousePointer2,
@@ -17,12 +18,21 @@ import {
 import { loadMediaBlob } from '../../../db/database';
 import {
   proposeSensitiveTextMasks,
+  scanRangeForSensitiveText,
   type PrivacyRedactionType,
   type SensitiveOcrProposal,
 } from '../../../engine/analysis/privacyScanner';
+import {
+  extractLumaFrameFromRgba,
+  sampleVideoFramesRgba,
+  suggestChaptersFromProject,
+  trackOverlayRegionAcrossFrames,
+  type ChapterSuggestion,
+  type TrackedMaskSegmentResult,
+} from '../../../engine/ai/smartEditing';
 import { formatYouTubeChapters } from '../../../engine/compositor/retentionRenderer';
 import { mapTimelineToSource } from '../../../engine/compositor/timelineMath';
-import { useProjectStore } from '../../../store/useProjectStore';
+import { getEditedDurationMs, useProjectStore } from '../../../store/useProjectStore';
 import {
   DEFAULT_LOWER_THIRD,
   DEFAULT_RETENTION_BAR,
@@ -64,15 +74,20 @@ export function OverlaysTab() {
   const updateRetentionBar = useProjectStore((s) => s.updateRetentionBar);
   const updateLowerThird = useProjectStore((s) => s.updateLowerThird);
   const addChapter = useProjectStore((s) => s.addChapter);
+  const applyChapterSuggestions = useProjectStore((s) => s.applyChapterSuggestions);
   const updateChapter = useProjectStore((s) => s.updateChapter);
   const deleteChapter = useProjectStore((s) => s.deleteChapter);
   const addToast = useProjectStore((s) => s.addToast);
 
   const [section, setSection] = useState<'annotations' | 'retention'>('annotations');
   const [isScanning, setIsScanning] = useState(false);
+  const [scanScope, setScanScope] = useState<'frame' | 'range'>('frame');
   const [scanMaskStyle, setScanMaskStyle] = useState<PrivacyRedactionType>('privacy-solid');
   const [ocrProposals, setOcrProposals] = useState<SensitiveOcrProposal[]>([]);
   const [selectedProposalIds, setSelectedProposalIds] = useState<Set<string>>(() => new Set());
+  const [isTrackingMask, setIsTrackingMask] = useState(false);
+  const [trackedMaskPreview, setTrackedMaskPreview] = useState<TrackedMaskSegmentResult | null>(null);
+  const [chapterSuggestions, setChapterSuggestions] = useState<ChapterSuggestion[]>([]);
 
   if (!project) return null;
 
@@ -107,6 +122,7 @@ export function OverlaysTab() {
 
   const handleScanSensitive = async () => {
     setIsScanning(true);
+    useProjectStore.getState().beginBusyOperation('ai');
     try {
       const rec = await loadMediaBlob(project.media.screenBlobId);
       if (!rec) return;
@@ -124,16 +140,27 @@ export function OverlaysTab() {
         });
 
         const nowMs = useProjectStore.getState().currentTimeMs;
-        const mapping = mapTimelineToSource(project.clips, nowMs);
-        if (mapping) {
-          video.currentTime = mapping.sourceTimeMs / 1000;
-          await new Promise<void>((r) => {
-            video.onseeked = () => r();
-            setTimeout(r, 400);
+        let proposals: SensitiveOcrProposal[] = [];
+        if (scanScope === 'range') {
+          const totalMs = getEditedDurationMs(project.clips);
+          proposals = await scanRangeForSensitiveText({
+            video,
+            clips: project.clips,
+            startMs: 0,
+            endMs: totalMs,
+            overlayType: scanMaskStyle,
           });
+        } else {
+          const mapping = mapTimelineToSource(project.clips, nowMs);
+          if (mapping) {
+            video.currentTime = mapping.sourceTimeMs / 1000;
+            await new Promise<void>((r) => {
+              video.onseeked = () => r();
+              setTimeout(r, 400);
+            });
+          }
+          proposals = await proposeSensitiveTextMasks(video, nowMs, scanMaskStyle);
         }
-
-        const proposals = await proposeSensitiveTextMasks(video, nowMs, scanMaskStyle);
         if (proposals.length === 0) {
           setOcrProposals([]);
           setSelectedProposalIds(new Set());
@@ -160,6 +187,7 @@ export function OverlaysTab() {
       );
     } finally {
       setIsScanning(false);
+      useProjectStore.getState().endBusyOperation('ai');
     }
   };
 
@@ -261,6 +289,33 @@ export function OverlaysTab() {
                   <option value="privacy-blur">Privacy Blur</option>
                   <option value="privacy-mosaic">Mosaic Box</option>
                 </select>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-[var(--text-secondary)]">Scan Scope</span>
+                <div className="flex items-center gap-1" role="group" aria-label="OCR scan scope">
+                  {(['frame', 'range'] as const).map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      aria-pressed={scanScope === sc}
+                      onClick={() => setScanScope(sc)}
+                      className={`px-2 py-0.5 rounded-[var(--radius-xs)] border text-[10px] capitalize cursor-pointer ${
+                        scanScope === sc
+                          ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {sc === 'frame' ? 'Frame' : 'Clip Keyframes'}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => useProjectStore.getState().setAiModelsModalOpen(true)}
+                    className="ml-1 text-[10px] text-[var(--text-accent)] hover:underline cursor-pointer"
+                  >
+                    Model
+                  </button>
+                </div>
               </div>
 
               {ocrProposals.length > 0 && (
@@ -417,6 +472,128 @@ export function OverlaysTab() {
                   onChange={(v) => updateAnnotation(selected.id, { height: v / 100 })}
                 />
 
+                {selected.trackingUncertain && (
+                  <div
+                    role="alert"
+                    data-testid="uncertain-mask-alert"
+                    className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--status-warning)]/12 border border-[var(--status-warning)]/40 space-y-1.5 text-[11px]"
+                  >
+                    <p className="font-medium text-[var(--status-warning-text)]">
+                      Uncertain moving-mask range
+                    </p>
+                    <p className="text-[var(--text-secondary)] leading-snug">
+                      {selected.trackingNote || 'Automatic 2D tracking paused here and held the last known mask position. Verify coverage before exporting.'}
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      data-testid="mark-mask-reviewed-btn"
+                      onClick={() =>
+                        updateAnnotation(selected.id, {
+                          trackingUncertain: false,
+                          trackingNote: undefined,
+                        })
+                      }
+                    >
+                      Mark Reviewed
+                    </Button>
+                  </div>
+                )}
+
+                {(selected.type.startsWith('privacy-') ||
+                  selected.type === 'box' ||
+                  selected.type === 'spotlight') && (
+                  <div className="pt-1 space-y-2 border-t border-[var(--divider-subtle)]">
+                    <Button
+                      variant="subtle"
+                      size="sm"
+                      className="w-full"
+                      loading={isTrackingMask}
+                      data-testid="track-mask-btn"
+                      onClick={() => {
+                        void (async () => {
+                          setIsTrackingMask(true);
+                          setTrackedMaskPreview(null);
+                          try {
+                            const rec = await loadMediaBlob(project.media.screenBlobId);
+                            if (!rec) return;
+                            const start = Math.max(0, selected.startTimeMs);
+                            const end = Math.min(
+                              getEditedDurationMs(project.clips),
+                              Math.max(start + 500, Math.min(selected.endTimeMs, start + 4000))
+                            );
+                            const timesMs: number[] = [];
+                            for (let t = start; t <= end; t += 250) timesMs.push(t);
+                            const sampled = await sampleVideoFramesRgba({
+                              videoBlob: rec.blob,
+                              clips: project.clips,
+                              timesMs,
+                            });
+                            const lumaFrames = sampled.map((s) =>
+                              extractLumaFrameFromRgba(s.rgba, s.width, s.height, s.timeMs)
+                            );
+                            const result = trackOverlayRegionAcrossFrames({
+                              frames: lumaFrames,
+                              initialSegment: selected,
+                            });
+                            setTrackedMaskPreview(result);
+                          } finally {
+                            setIsTrackingMask(false);
+                          }
+                        })();
+                      }}
+                    >
+                      Assist Motion Tracking (2D Patch)
+                    </Button>
+                    {trackedMaskPreview && (
+                      <div
+                        data-testid="track-mask-review"
+                        className="p-2 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-1.5 text-[11px]"
+                      >
+                        <p className="text-[var(--text-primary)]">
+                          Generated {trackedMaskPreview.segments.length} step(s) to{' '}
+                          {(trackedMaskPreview.trackedUntilMs / 1000).toFixed(1)}s.
+                        </p>
+                        {trackedMaskPreview.stopReason && (
+                          <p className="text-[var(--status-warning-text)] leading-snug">
+                            {trackedMaskPreview.stopReason}
+                          </p>
+                        )}
+                        {trackedMaskPreview.segments.length > 0 && (
+                          <div className="flex gap-1.5">
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              data-testid="apply-tracked-mask-btn"
+                              onClick={() => {
+                                if (project.trackSettings?.overlays?.locked) {
+                                  addToast('Overlays track is locked.', 'info');
+                                  return;
+                                }
+                                deleteAnnotation(selected.id);
+                                for (const seg of trackedMaskPreview.segments) {
+                                  addAnnotation(seg);
+                                }
+                                setTrackedMaskPreview(null);
+                                addToast('Applied tracked mask segments (Ctrl+Z to undo).', 'success');
+                              }}
+                            >
+                              Apply
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setTrackedMaskPreview(null)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {(selected.type === 'arrow' ||
                   selected.type === 'box' ||
                   selected.type === 'text' ||
@@ -455,7 +632,14 @@ export function OverlaysTab() {
                         : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="capitalize font-medium">{ann.type.replace('-', ' ')}</span>
+                    <span className="capitalize font-medium inline-flex items-center gap-1.5">
+                      <span>{ann.type.replace('-', ' ')}</span>
+                      {ann.trackingUncertain && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--status-warning)]/15 text-[10px] text-[var(--status-warning-text)]">
+                          Review
+                        </span>
+                      )}
+                    </span>
                     <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
                       {(ann.startTimeMs / 1000).toFixed(1)}s–{(ann.endTimeMs / 1000).toFixed(1)}s
                     </span>
@@ -568,17 +752,103 @@ export function OverlaysTab() {
           <InspectorSection
             title={`Chapters (${chapters.length})`}
             action={
-              <Button
-                variant="subtle"
-                size="sm"
-                iconLeft={<Plus className="w-3 h-3" strokeWidth={1.75} />}
-                onClick={() => addChapter(useProjectStore.getState().currentTimeMs)}
-                title="Mark Chapter (M)"
-              >
-                Add (M)
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  data-testid="suggest-chapters-btn"
+                  onClick={() => {
+                    const list = suggestChaptersFromProject(project);
+                    if (list.length === 0) {
+                      addToast('No distinct speech pauses, cuts, or action peaks found yet.', 'info');
+                      return;
+                    }
+                    setChapterSuggestions(list);
+                  }}
+                >
+                  Suggest
+                </Button>
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  iconLeft={<Plus className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => addChapter(useProjectStore.getState().currentTimeMs)}
+                  title="Mark Chapter (M)"
+                >
+                  Add (M)
+                </Button>
+              </div>
             }
           >
+            {chapterSuggestions.length > 0 && (
+              <div
+                data-testid="chapter-suggestions-panel"
+                className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--brand-periwinkle)]/40 space-y-2 text-[11px] mb-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Suggested Chapters ({chapterSuggestions.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChapterSuggestions([])}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <div className="max-h-32 overflow-y-auto space-y-1">
+                  {chapterSuggestions.map((cs) => (
+                    <div key={cs.id} className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={cs.selected}
+                        onChange={(e) =>
+                          setChapterSuggestions((prev) =>
+                            prev.map((item) =>
+                              item.id === cs.id ? { ...item, selected: e.target.checked } : item
+                            )
+                          )
+                        }
+                      />
+                      <span className="font-mono text-[10px] text-[var(--text-accent)] shrink-0">
+                        {(cs.timeMs / 1000).toFixed(1)}s
+                      </span>
+                      <input
+                        type="text"
+                        value={cs.title}
+                        onChange={(e) =>
+                          setChapterSuggestions((prev) =>
+                            prev.map((item) =>
+                              item.id === cs.id ? { ...item, title: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="flex-1 bg-[var(--bg-elevated)] rounded px-1.5 py-0.5 text-[11px] text-[var(--text-primary)] min-w-0"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="w-full"
+                  data-testid="apply-suggested-chapters-btn"
+                  iconLeft={<Check className="w-3 h-3" />}
+                  onClick={() => {
+                    const chosen = chapterSuggestions.filter((c) => c.selected);
+                    if (chosen.length === 0) return;
+                    applyChapterSuggestions(
+                      chosen.map((c) => ({ timeMs: c.timeMs, title: c.title }))
+                    );
+                    setChapterSuggestions([]);
+                    addToast(`Added ${chosen.length} chapter(s) (Ctrl+Z to undo).`, 'success');
+                  }}
+                >
+                  Apply Selected Chapters
+                </Button>
+              </div>
+            )}
             {chapters.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)]">
                 Press <kbd className="font-mono text-[var(--text-secondary)]">M</kbd> on the timeline to drop a chapter marker.

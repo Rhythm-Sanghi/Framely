@@ -6,7 +6,7 @@ import {
   ensureProjectDefaults,
   type Project,
 } from '../../types/project';
-import { probeVideoMetadata } from './webmDurationFix';
+import { ensureSeekableWebm, probeVideoMetadata } from './webmDurationFix';
 
 export async function importVideoFile(file: File): Promise<Project> {
   if (file.size === 0) {
@@ -40,9 +40,30 @@ export async function importVideoFile(file: File): Promise<Project> {
   }
 
   const now = Date.now();
-  const screenBlobId = `media_import_${now}_${Math.random().toString(36).slice(2, 7)}`;
   const normalizedMime = file.type || (file.name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4');
-  await saveMediaBlob(screenBlobId, file, normalizedMime);
+  const isWebm = normalizedMime.includes('webm') || file.name.toLowerCase().endsWith('.webm');
+
+  let activeBlob: Blob = file;
+  let originalScreenBlobId: string | undefined;
+  let metadataRepairNote: string | undefined;
+
+  if (isWebm) {
+    const repair = await ensureSeekableWebm(file, meta.durationMs);
+    if (repair.repaired) {
+      // Verify the derived seek-indexed WebM decodes cleanly before committing it; never touch original bytes
+      const verified = await probeVideoMetadata(repair.blob).catch(() => null);
+      if (verified && verified.hasVideoTrack && verified.durationMs > 0) {
+        originalScreenBlobId = `media_orig_${now}_${Math.random().toString(36).slice(2, 7)}`;
+        await saveMediaBlob(originalScreenBlobId, file, normalizedMime);
+        activeBlob = repair.blob;
+        meta = verified;
+        metadataRepairNote = repair.repairReason;
+      }
+    }
+  }
+
+  const screenBlobId = `media_import_${now}_${Math.random().toString(36).slice(2, 7)}`;
+  await saveMediaBlob(screenBlobId, activeBlob, normalizedMime);
 
   const cleanName = file.name.replace(/\.[^/.]+$/, '') || 'Imported Video';
   const isPortraitSource = meta.height > meta.width;
@@ -53,6 +74,8 @@ export async function importVideoFile(file: File): Promise<Project> {
     updatedAt: now,
     media: {
       screenBlobId,
+      originalScreenBlobId,
+      metadataRepairNote,
       captureSource: 'import',
       width: meta.width,
       height: meta.height,

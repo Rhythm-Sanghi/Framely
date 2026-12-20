@@ -1,0 +1,22 @@
+/* B03-R3.1 interface palette shared by the app and the static guides.
+   Keep creative canvas, caption and preset colors independent. */
+:root {
+  --brand-periwinkle: #596fc9;
+  --action-primary: var(--brand-periwinkle);
+  --action-primary-hover: #4e62ba;
+  --action-primary-pressed: #4356ac;
+  --text-on-brand: #fff;
+  --selection-bg: var(--action-primary-hover);
+  --selection-text: var(--text-on-brand);
+}
+
+#root, [data-theme=dark] {
+  --text-accent: #a9baff;
+  --bg-selected: #252f51;
+  --border-focus: #8fa2f2;
+}
+:root:not([data-theme=dark]), [data-theme=light] {
+  --text-accent: #3e50a2;
+  --bg-selected: #e8ecfb;
+  --border-focus: var(--action-primary-hover);
+}

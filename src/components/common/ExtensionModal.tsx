@@ -18,7 +18,7 @@ import {
   desktopBridgeClient,
   type DesktopBridgeSnapshot,
 } from '../../engine/capture/desktopBridgeClient';
-import { useProjectStore } from '../../store/useProjectStore';
+import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
 import { Dialog } from '../ui';
 
 export function ExtensionModal() {

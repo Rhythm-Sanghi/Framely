@@ -36,6 +36,7 @@ test('OPFS deferred export blob avoids full-file arrayBuffer duplication and cle
   const freshName = `framely_stream_${Date.now()}_active.mp4`;
   const store = new Map<string, File>([
     [oldName, fakeFile],
+    [oldName + '.crswap', fakeFile],
     [freshName, fakeFile],
   ]);
 
@@ -62,7 +63,7 @@ test('OPFS deferred export blob avoids full-file arrayBuffer duplication and cle
     },
   } as unknown as FileSystemDirectoryHandle;
 
-  await pruneStaleOpfsTempFiles(fakeOpfsRoot);
+  await pruneStaleOpfsTempFiles(fakeOpfsRoot, undefined, async () => false);
   assert.deepEqual(removed, [oldName]);
   assert.equal(store.has(freshName), true);
 
@@ -148,7 +149,7 @@ test('exportErrorClassifier separates abort, storage, permission, source, runtim
 test('pruneStaleOpfsTempFiles preserves files held under cross-tab Web Locks regardless of age', async () => {
   const removed: string[] = [];
   const oldLocked = `framely_stream_${Date.now() - 3 * 60 * 60 * 1000}_tabB.mp4`;
-  const oldOrphan = `framely_stream_${Date.now() - 3 * 60 * 60 * 1000}_dead.mp4`;
+  const oldOrphan = `framely_stream_${Date.now() - 3 * 60 * 60 * 1000}_dead.wav`;
   const store = new Set([oldLocked, oldOrphan]);
 
   const fakeOpfsRoot = {

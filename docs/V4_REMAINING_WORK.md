@@ -1,0 +1,9 @@
+# Outstanding decisions
+
+1. Preserve local review decisions. Export JSON from each relevant browser profile before moving accounts. Keep private ZIPs and hashes on a separate trusted disk. No signed owner approval has been established.
+2. Review the recommended shorter hero, six selector clips, demo pairing and written timing at 1×. Watch the 7.5 s boundary and the end state. Inspect any suspected seam at actual display scale. The visible Studio divider is intentional. Do not crop or blur to conceal it.
+3. Verify physical iPhone Safari and Android Chrome in portrait and landscape and desktop Safari in both themes. Check corner clipping through poster, loading, playback and seeking, small Studio text, captions, fullscreen and return, touch targets, keyboard focus and reduced motion. Record OS, browser, display scale, timecode and screenshots for failures. Physical checks remain pending. Desktop WebKit alone is insufficient.
+4. Confirm rights for interface, brand, footage, fonts, artwork and any audio separately for each intended channel. Inter license is in 01-Demo-Environments/fonts. Clear the optional checklist separately if selected. The seven proposed videos have no audio sync track.
+5. Get explicit owner approval of the selected hashes and integration scope. Coordinate any baseline movement with the engineering owner of draft PR #4. Only then port the selected presentation changes and cleared derivatives on a separate integration branch. Keep the previous placements available for rollback. Run targeted changed-path checks and required CI. Leave publication for a separate explicit decision.
+
+Do not change application recording or export internals, alter PR #4, merge, deploy, publish ads or assets, initiate paid services, replace originals or rewrite shared history without specific authority. Do not repeat completed release testing as part of migration.

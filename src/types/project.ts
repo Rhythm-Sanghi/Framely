@@ -6,11 +6,24 @@ import {
   type TelemetryTrack,
 } from './telemetry';
 
-export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:3' | 'auto';
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5' | '4:3' | 'custom' | 'auto';
+
+export interface CustomAspectRatio {
+  width: number; // 320..3840 even px
+  height: number; // 320..3840 even px
+}
 
 export type BackgroundType = 'gradient' | 'solid' | 'image';
 
-export type SpringPreset = 'snappy' | 'smooth' | 'bouncy' | 'custom';
+export type SpringPreset =
+  | 'snappy'
+  | 'smooth'
+  | 'bouncy'
+  | 'custom'
+  | 'linear'
+  | 'ease-in'
+  | 'ease-out'
+  | 'ease-in-out';
 
 export type WebcamCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'custom';
 
@@ -51,6 +64,8 @@ export type CaptionPreset =
 
 export type CaptionFontFamily = 'sans' | 'geometric' | 'mono' | 'serif';
 
+export type VoiceEnhanceIntensity = 'off' | 'light' | 'standard' | 'strong';
+
 export type AnnotationType =
   | 'privacy-blur'
   | 'privacy-mosaic'
@@ -61,13 +76,42 @@ export type AnnotationType =
   | 'box'
   | 'text';
 
-export type ClipTransition = 'cut' | 'crossfade' | 'zoom-blur';
+export type ClipTransition = 'cut' | 'crossfade' | 'fade-black' | 'fade-from-black' | 'zoom-blur';
+
+export type TrackId = 'video' | 'audio' | 'zoom' | 'layout' | 'overlays';
+
+export interface TrackState {
+  locked?: boolean;
+  hidden?: boolean;
+  muted?: boolean;
+  solo?: boolean;
+}
+
+export interface StageTransformConfig {
+  scale: number; // 0.25..2.0
+  offsetX: number; // normalized -0.5..0.5 of canvas width
+  offsetY: number; // normalized -0.5..0.5 of canvas height
+  rotationDeg: number; // -180..180
+  opacity: number; // 0..1
+  aspectLock: boolean;
+}
 
 export type PlaybackSpeed = 0.5 | 1 | 1.25 | 1.5 | 2;
 
-export type ExportResolution = '720p' | '1080p' | '4k';
+export type ExportResolution = '720p' | '1080p' | '1440p' | '4k';
 
-export type ExportFps = 30 | 60;
+export type ExportFps = 24 | 25 | 30 | 50 | 60;
+
+export type ExportRangeMode = 'full' | 'range' | 'chapter' | 'clip';
+
+export interface ExportRangeSpec {
+  mode: ExportRangeMode;
+  startMs: number;
+  endMs: number;
+  label?: string;
+  chapterId?: string;
+  clipId?: string;
+}
 
 export type InspectorTab =
   | 'background'
@@ -164,6 +208,9 @@ export interface CanvasStyle {
   // Creative Composition additions
   compositionLayout?: CompositionLayoutMode;
   compositionByAspect?: Partial<Record<AspectRatio, CompositionLayoutMode>>;
+  // Phase 3 Custom Dimensions & Canvas Stage Transform
+  customAspectRatio?: CustomAspectRatio;
+  stageTransform?: StageTransformConfig;
 }
 
 export interface WebcamConfig {
@@ -185,8 +232,12 @@ export interface WebcamConfig {
   bgMode: WebcamBgMode;
   bgBlurStrength: number; // 4 - 24px
   bgBackdropColor: string;
-  // Non-destructive per-aspect-ratio overrides
+  bgEdgeSoftness?: number; // 0.5 - 3.5px feathering
+  bgQuality?: 'balanced' | 'crisp';
+  // Non-destructive per-aspect-ratio overrides & transform
   aspectPlacements?: Partial<Record<AspectRatio, AspectCameraPlacement>>;
+  opacity?: number; // 0..1
+  rotationDeg?: number; // -180..180
 }
 
 export interface AudioConfig {
@@ -196,8 +247,11 @@ export interface AudioConfig {
   fadeOutMs?: number; // 0 - 3000
   silenceThresholdDb: number; // e.g., -42 dB
   minSilenceMs: number; // e.g., 800 ms
+  silencePaddingMs?: number; // 50 - 300 ms
   // V2.0 Studio Voice Enhance
   voiceEnhance: boolean;
+  voiceEnhanceIntensity?: VoiceEnhanceIntensity;
+  humFilterHz?: 0 | 50 | 60;
   noiseReduction: boolean;
   autoLevel: boolean;
 }
@@ -210,6 +264,7 @@ export interface Clip {
   speed: PlaybackSpeed;
   volume?: number; // Optional per-clip multiplier 0..1.5
   transition?: ClipTransition;
+  transitionDurationMs?: number; // 200..1200ms
   isFreeze?: boolean;
   freezeDurationMs?: number;
 }
@@ -222,6 +277,7 @@ export interface ZoomSegment {
   targetX: number; // normalized 0..1 relative to source video
   targetY: number; // normalized 0..1 relative to source video
   preset: SpringPreset;
+  transitionDurationMs?: number; // 200..1500ms for easing curves
 }
 
 export interface LayoutSegment {
@@ -245,6 +301,8 @@ export interface AnnotationSegment {
   text?: string;
   magnification?: number; // 1.5 - 3.0 for Glass Loupe
   blurStrength?: number; // 8 - 30 for privacy blur / mosaic pixel size
+  trackingUncertain?: boolean; // Flagged when automatic 2D mask tracking stopped early
+  trackingNote?: string;
 }
 
 export interface TitleCardSegment {
@@ -275,7 +333,10 @@ export interface CaptionConfig {
   fontFamily?: CaptionFontFamily;
   fontSize: number; // 18 - 54
   verticalPosition: number; // 10 - 90 (% from top)
+  safeAreaAware?: boolean;
   maxWordsPerLine: number; // 2 - 8
+  maxLines?: 1 | 2;
+  maxCharsPerLine?: number;
   textColor: string;
   highlightColor: string;
 }
@@ -342,8 +403,10 @@ export interface SilenceRegion {
 
 export interface MediaMetadata {
   screenBlobId: string;
+  originalScreenBlobId?: string;
+  metadataRepairNote?: string;
   webcamBlobId?: string;
-  captureSource?: 'screen' | 'camera' | 'import';
+  captureSource?: 'screen' | 'camera' | 'import' | 'audio';
   width: number;
   height: number;
   durationMs: number;
@@ -405,6 +468,10 @@ export interface Project {
   chapters?: ChapterMarker[];
   lowerThird?: LowerThirdConfig;
   snapshots?: ProjectSnapshot[];
+  // Phase 3 Timeline Precision & Track Settings
+  fps?: 30 | 60;
+  snappingEnabled?: boolean;
+  trackSettings?: Partial<Record<TrackId, TrackState>>;
 }
 
 export interface BrandPreset {
@@ -421,16 +488,51 @@ export interface BrandPreset {
 export interface ExportSettings {
   resolution: ExportResolution;
   fps: ExportFps;
-  quality: 'draft' | 'standard' | 'high' | 'lossless' | 'medium';
+  quality: 'draft' | 'standard' | 'high' | 'lossless' | 'medium' | 'custom';
+  customBitrateMbps?: number;
+  aspectRatioOverride?: AspectRatio;
+  customAspectRatioOverride?: CustomAspectRatio;
+  preferredWebmCodec?: 'auto' | 'vp9' | 'vp8';
+  includeCaptions?: boolean;
+  range?: ExportRangeSpec;
+  outputFilename?: string;
   streamToDisk?: boolean;
   directWritableStream?: FileSystemWritableFileStream | null;
   allowSilentFallback?: boolean;
+}
+
+export const DEFAULT_STAGE_TRANSFORM: StageTransformConfig = {
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  rotationDeg: 0,
+  opacity: 1,
+  aspectLock: true,
+};
+
+export function clampCustomAspectRatio(
+  raw?: Partial<CustomAspectRatio>
+): CustomAspectRatio {
+  const clampEven = (n: unknown, fallback: number) => {
+    const val = typeof n === 'number' && Number.isFinite(n) ? n : fallback;
+    const bounded = Math.max(320, Math.min(3840, val));
+    return Math.max(320, Math.floor(bounded / 2) * 2);
+  };
+  return {
+    width: clampEven(raw?.width, 1080),
+    height: clampEven(raw?.height, 1350),
+  };
 }
 
 export const DEFAULT_SPRING_PHYSICS: CustomSpringPhysics = {
   tension: 240,
   friction: 30,
   mass: 1.0,
+};
+
+export const DEFAULT_CUSTOM_ASPECT_RATIO: CustomAspectRatio = {
+  width: 1280,
+  height: 720,
 };
 
 export const DEFAULT_CANVAS_STYLE: CanvasStyle = {
@@ -459,6 +561,7 @@ export const DEFAULT_CANVAS_STYLE: CanvasStyle = {
   animationSpeed: 1.0,
   compositionLayout: 'floating',
   compositionByAspect: {},
+  stageTransform: { ...DEFAULT_STAGE_TRANSFORM },
 };
 
 export const DEFAULT_WEBCAM_CONFIG: WebcamConfig = {
@@ -489,7 +592,10 @@ export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
   fadeOutMs: 0,
   silenceThresholdDb: -40,
   minSilenceMs: 650,
+  silencePaddingMs: 120,
   voiceEnhance: false,
+  voiceEnhanceIntensity: 'off',
+  humFilterHz: 0,
   noiseReduction: false,
   autoLevel: false,
 };
@@ -500,7 +606,10 @@ export const DEFAULT_CAPTION_CONFIG: CaptionConfig = {
   fontFamily: 'sans',
   fontSize: 28,
   verticalPosition: 85,
+  safeAreaAware: true,
   maxWordsPerLine: 5,
+  maxLines: 2,
+  maxCharsPerLine: 42,
   textColor: '#ffffff',
   highlightColor: '#596FC9',
 };
@@ -566,6 +675,7 @@ export function clampWebcamSize(sizePercent: number): number {
 export function collectProjectBlobIds(project: Project): string[] {
   const ids = new Set<string>();
   if (project.media?.screenBlobId) ids.add(project.media.screenBlobId);
+  if (project.media?.originalScreenBlobId) ids.add(project.media.originalScreenBlobId);
   if (project.media?.webcamBlobId) ids.add(project.media.webcamBlobId);
   if (project.canvasStyle?.customImageId) ids.add(project.canvasStyle.customImageId);
   if (project.musicTrack?.blobId) ids.add(project.musicTrack.blobId);
@@ -596,11 +706,27 @@ export function ensureProjectDefaults(project: Project): Project {
     compositionByAspect: {
       ...(project.canvasStyle?.compositionByAspect ?? {}),
     },
+    ...(project.canvasStyle?.customAspectRatio
+      ? { customAspectRatio: clampCustomAspectRatio(project.canvasStyle.customAspectRatio) }
+      : {}),
+    stageTransform: {
+      ...DEFAULT_STAGE_TRANSFORM,
+      ...project.canvasStyle?.stageTransform,
+    },
   };
 
   const mergedWebcam: WebcamConfig = {
     ...DEFAULT_WEBCAM_CONFIG,
     ...project.webcamConfig,
+    opacity:
+      typeof project.webcamConfig?.opacity === 'number' && Number.isFinite(project.webcamConfig.opacity)
+        ? Math.max(0, Math.min(1, project.webcamConfig.opacity))
+        : 1,
+    rotationDeg:
+      typeof project.webcamConfig?.rotationDeg === 'number' &&
+      Number.isFinite(project.webcamConfig.rotationDeg)
+        ? Math.max(-180, Math.min(180, project.webcamConfig.rotationDeg))
+        : 0,
     sizePercent: clampWebcamSize(project.webcamConfig?.sizePercent ?? DEFAULT_WEBCAM_CONFIG.sizePercent),
     aspectPlacements: {
       ...(project.webcamConfig?.aspectPlacements ?? {}),
@@ -614,6 +740,12 @@ export function ensureProjectDefaults(project: Project): Project {
 
   return {
     ...project,
+    clips: Array.isArray(project.clips) ? project.clips : [],
+    zoomSegments: Array.isArray(project.zoomSegments)
+      ? project.zoomSegments.map((zoom) =>
+          Number.isFinite(zoom.scale) ? zoom : { ...zoom, scale: 1.5 }
+        )
+      : [],
     canvasStyle: mergedCanvas,
     webcamConfig: mergedWebcam,
     audioConfig: {
@@ -633,6 +765,10 @@ export function ensureProjectDefaults(project: Project): Project {
     captionConfig: {
       ...DEFAULT_CAPTION_CONFIG,
       ...project.captionConfig,
+      safeAreaAware:
+        project.captionConfig?.safeAreaAware ??
+        (project.captionConfig?.verticalPosition === undefined ||
+          project.captionConfig.verticalPosition === DEFAULT_CAPTION_CONFIG.verticalPosition),
     },
     transcript: project.transcript ?? [],
     layoutSegments: project.layoutSegments ?? [],
@@ -659,5 +795,8 @@ export function ensureProjectDefaults(project: Project): Project {
     snapshots: Array.isArray(project.snapshots)
       ? project.snapshots.slice(0, MAX_PROJECT_SNAPSHOTS)
       : [],
+    fps: project.fps === 60 ? 60 : 30,
+    snappingEnabled: project.snappingEnabled ?? true,
+    trackSettings: project.trackSettings ? { ...project.trackSettings } : {},
   };
 }

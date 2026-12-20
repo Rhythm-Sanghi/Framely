@@ -19,6 +19,12 @@ import {
   detectSilences,
   downsampleToMono16k,
 } from '../../../engine/analysis/audioAnalyzer';
+import {
+  analyzeAudioSignalMetrics,
+  resolveVoiceEnhanceIntensity,
+  type AudioSignalMetrics,
+} from '../../../engine/ai/voiceEnhancement';
+import { measureWaveformPeakDb } from '../../../engine/audio/audioProcessor';
 import { VoiceoverRecorder } from '../../../engine/capture/voiceoverRecorder';
 import { probeVideoMetadata } from '../../../engine/capture/webmDurationFix';
 import { useProjectStore } from '../../../store/useProjectStore';
@@ -27,6 +33,7 @@ import {
   DEFAULT_MUSIC_TRACK,
   type SilenceRegion,
   type SynthMusicPreset,
+  type VoiceEnhanceIntensity,
 } from '../../../types/project';
 import { Button, IconButton, InspectorSection, Select, TextInput } from '../../ui';
 import {
@@ -39,9 +46,15 @@ export function AudioTab() {
   const project = useProjectStore((s) => s.project);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const detectedSilences = useProjectStore((s) => s.detectedSilences);
+  const waveformPeaks = useProjectStore((s) => s.waveformPeaks);
+  const copiedProperties = useProjectStore((s) => s.copiedProperties);
+  const bypassAudioProcessing = useProjectStore((s) => s.bypassAudioProcessing);
+  const setBypassAudioProcessing = useProjectStore((s) => s.setBypassAudioProcessing);
 
   const updateAudioConfig = useProjectStore((s) => s.updateAudioConfig);
   const setClipVolume = useProjectStore((s) => s.setClipVolume);
+  const copyProperties = useProjectStore((s) => s.copyProperties);
+  const pasteProperties = useProjectStore((s) => s.pasteProperties);
   const setDetectedSilences = useProjectStore((s) => s.setDetectedSilences);
   const removeSilenceRegions = useProjectStore((s) => s.removeSilenceRegions);
   const updateMusicTrack = useProjectStore((s) => s.updateMusicTrack);
@@ -56,6 +69,7 @@ export function AudioTab() {
   const [isRecordingVo, setIsRecordingVo] = useState(false);
   const [isScanningSilence, setIsScanningSilence] = useState(false);
   const [selectedSilenceIds, setSelectedSilenceIds] = useState<string[]>([]);
+  const [signalMetrics, setSignalMetrics] = useState<AudioSignalMetrics | null>(null);
   const voRecorderRef = useRef<VoiceoverRecorder | null>(null);
   const musicInputRef = useRef<HTMLInputElement>(null);
   const clipInputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +81,10 @@ export function AudioTab() {
   const music = project.musicTrack ?? DEFAULT_MUSIC_TRACK;
   const voiceovers = project.voiceoverClips ?? [];
   const titleCards = project.titleCards ?? [];
+  const peakStats = measureWaveformPeakDb(
+    waveformPeaks,
+    audioConfig.muted || project.trackSettings?.audio?.muted ? 0 : audioConfig.volume
+  );
 
   const handleScanSilences = async () => {
     if (!project.media.hasAudio) {
@@ -86,12 +104,14 @@ export function AudioTab() {
         return;
       }
       const summary = downsampleToMono16k(decoded);
+      setSignalMetrics(analyzeAudioSignalMetrics(summary.samples, summary.sampleRate));
+      const paddingMs = audioConfig.silencePaddingMs ?? 120;
       const regions: SilenceRegion[] = detectSilences(
         summary,
         project.clips,
         audioConfig.silenceThresholdDb,
         audioConfig.minSilenceMs,
-        150
+        paddingMs
       );
       setDetectedSilences(regions);
       setSelectedSilenceIds(regions.map((r) => r.id));
@@ -168,7 +188,7 @@ export function AudioTab() {
     <div>
       {/* Broadcast Voice Mastering */}
       <InspectorSection
-        title="Broadcast Voice Mastering"
+        title="Speech & Mix Controls"
         noBorder
         action={
           <IconButton
@@ -186,23 +206,68 @@ export function AudioTab() {
           </IconButton>
         }
       >
-        <ToggleField
-          label="Broadcast Voice EQ + Comp"
-          checked={audioConfig.voiceEnhance}
-          onChange={(v) => updateAudioConfig({ voiceEnhance: v })}
-        />
-        <ToggleField
-          label="85Hz HPF + Noise Reduction"
-          checked={audioConfig.noiseReduction}
-          onChange={(v) => updateAudioConfig({ noiseReduction: v })}
-        />
-        <ToggleField
-          label="Auto-Level (-14 LUFS)"
-          checked={audioConfig.autoLevel}
-          onChange={(v) => updateAudioConfig({ autoLevel: v })}
-        />
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-[var(--text-secondary)]">Voice Enhancement</span>
+            <button
+              type="button"
+              data-testid="audio-bypass-preview-btn"
+              aria-pressed={bypassAudioProcessing}
+              onClick={() => setBypassAudioProcessing(!bypassAudioProcessing)}
+              className={`px-2 py-0.5 rounded-[var(--radius-xs)] border text-[10px] font-medium cursor-pointer transition-colors ${
+                bypassAudioProcessing
+                  ? 'bg-[var(--status-warning)]/15 border-[var(--status-warning)]/40 text-[var(--status-warning-text)]'
+                  : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+              title="Toggle live preview bypass to compare original vs enhanced voice (exports always use configured settings)"
+            >
+              {bypassAudioProcessing ? 'Bypassing (Original)' : 'Compare Original'}
+            </button>
+          </div>
+          <div
+            className="grid grid-cols-4 gap-1"
+            role="group"
+            aria-label="Voice enhancement intensity"
+          >
+            {(
+              [
+                ['off', 'Off'],
+                ['light', 'Light'],
+                ['standard', 'Standard'],
+                ['strong', 'Strong'],
+              ] as [VoiceEnhanceIntensity, string][]
+            ).map(([level, label]) => {
+              const active = resolveVoiceEnhanceIntensity(audioConfig) === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  data-testid={`voice-enhance-${level}`}
+                  aria-pressed={active}
+                  onClick={() =>
+                    updateAudioConfig({
+                      voiceEnhanceIntensity: level,
+                      voiceEnhance: level !== 'off',
+                    })
+                  }
+                  className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+            Shapes midrange vocal EQ, soft de-ess, and dynamic leveling locally in Web Audio.
+          </p>
+        </div>
         <ToggleField
           label="Mute Main Audio"
+          description="Silences clip audio and voiceovers in preview and export"
           checked={audioConfig.muted}
           onChange={(v) => updateAudioConfig({ muted: v })}
         />
@@ -214,24 +279,6 @@ export function AudioTab() {
           unit="%"
           onChange={(v) => updateAudioConfig({ volume: v / 100 })}
         />
-        <SliderField
-          label="Fade In"
-          value={audioConfig.fadeInMs ?? 0}
-          min={0}
-          max={3000}
-          step={100}
-          unit="ms"
-          onChange={(v) => updateAudioConfig({ fadeInMs: v })}
-        />
-        <SliderField
-          label="Fade Out"
-          value={audioConfig.fadeOutMs ?? 0}
-          min={0}
-          max={3000}
-          step={100}
-          unit="ms"
-          onChange={(v) => updateAudioConfig({ fadeOutMs: v })}
-        />
         {selectedClip && !selectedClip.isFreeze && (
           <SliderField
             label="Selected Clip Volume"
@@ -242,10 +289,139 @@ export function AudioTab() {
             onChange={(v) => setClipVolume(selectedClip.id, v / 100)}
           />
         )}
+        <div
+          data-testid="audio-peak-readout"
+          className={`px-2.5 py-1.5 rounded-[var(--radius-xs)] border text-[11px] flex items-center justify-between gap-2 ${
+            peakStats.isClipping
+              ? 'bg-[var(--status-danger)]/10 border-[var(--status-danger)]/35 text-[var(--status-danger-text)]'
+              : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+          }`}
+          title="Estimated from decoded source peaks × configured gain; final encoded bitstream may vary slightly."
+        >
+          <span>Estimated Peak Output</span>
+          <span className="font-mono tabular-nums font-medium">
+            {!project.media.hasAudio
+              ? 'No source audio'
+              : waveformPeaks.length === 0
+              ? 'Analyzing...'
+              : peakStats.peakLinear <= 0.0001
+              ? 'Muted / -∞ dBFS'
+              : `${peakStats.peakDb > 0 ? '+' : ''}${peakStats.peakDb.toFixed(1)} dBFS${
+                  peakStats.isClipping ? ' (Clipping risk)' : ''
+                }`}
+          </span>
+        </div>
+        {signalMetrics && (
+          <div
+            data-testid="audio-signal-metrics"
+            className="px-2.5 py-1.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[10px] font-mono tabular-nums text-[var(--text-muted)] flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>Noise floor {signalMetrics.noiseFloorDb.toFixed(0)} dBFS</span>
+            <span>RMS {signalMetrics.rmsDb.toFixed(1)} dBFS</span>
+            {(signalMetrics.hum60Ratio > 0.25 || signalMetrics.hum50Ratio > 0.25) && (
+              <span className="text-[var(--status-warning-text)]">
+                {signalMetrics.hum60Ratio >= signalMetrics.hum50Ratio ? '60 Hz hum detected' : '50 Hz hum detected'}
+              </span>
+            )}
+          </div>
+        )}
+        <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+          Track Mute silences speech &amp; voiceovers; Track Solo (S) isolates speech by silencing music &amp; click SFX.
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <Button
+            variant="subtle"
+            size="sm"
+            onClick={() => copyProperties('audio')}
+          >
+            Copy Audio
+          </Button>
+          {copiedProperties?.audio && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => pasteProperties(['audio'])}
+            >
+              Paste Audio
+            </Button>
+          )}
+        </div>
+        <InspectorSection title="Fades & Advanced Mastering" collapsible defaultOpen={false}>
+          <SliderField
+            label="Fade In"
+            value={audioConfig.fadeInMs ?? 0}
+            min={0}
+            max={3000}
+            step={100}
+            unit="ms"
+            onChange={(v) => updateAudioConfig({ fadeInMs: v })}
+          />
+          <SliderField
+            label="Fade Out"
+            value={audioConfig.fadeOutMs ?? 0}
+            min={0}
+            max={3000}
+            step={100}
+            unit="ms"
+            onChange={(v) => updateAudioConfig({ fadeOutMs: v })}
+          />
+          <ToggleField
+            label="Background Rumble & Hum Trim"
+            description="85 Hz high-pass filter + upper-mid EQ rolloff"
+            checked={audioConfig.noiseReduction}
+            onChange={(v) => updateAudioConfig({ noiseReduction: v })}
+          />
+          <ToggleField
+            label="Automatic Gain Leveling"
+            description="Dynamic compressor makeup leveling (not measured LUFS)"
+            checked={audioConfig.autoLevel}
+            onChange={(v) => updateAudioConfig({ autoLevel: v })}
+          />
+          <Select
+            label="Electrical Hum Filter"
+            aria-label="Electrical hum notch filter"
+            value={String(audioConfig.humFilterHz ?? 0)}
+            onChange={(e) =>
+              updateAudioConfig({ humFilterHz: Number(e.target.value) as 0 | 50 | 60 })
+            }
+          >
+            <option value="0">Off</option>
+            <option value="60">60 Hz Notch (Americas)</option>
+            <option value="50">50 Hz Notch (EU / Asia / UK)</option>
+          </Select>
+        </InspectorSection>
       </InspectorSection>
 
       {/* Silence Detection & Review */}
       <InspectorSection title="Pause & Silence Cleanup">
+        <div className="grid grid-cols-3 gap-1" role="group" aria-label="Silence detection sensitivity">
+          {[
+            { label: 'Gentle', db: -48, ms: 950 },
+            { label: 'Balanced', db: -40, ms: 650 },
+            { label: 'Tight', db: -34, ms: 450 },
+          ].map((preset) => {
+            const active =
+              audioConfig.silenceThresholdDb === preset.db &&
+              audioConfig.minSilenceMs === preset.ms;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  updateAudioConfig({ silenceThresholdDb: preset.db, minSilenceMs: preset.ms })
+                }
+                className={`h-7 rounded-[var(--radius-xs)] border text-[11px] font-medium cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
         <Button
           variant="secondary"
           size="sm"
@@ -271,6 +447,33 @@ export function AudioTab() {
 
         {detectedSilences.length > 0 && (
           <div className="space-y-2 pt-1" data-testid="silence-review-list">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+              <span>
+                Save ~
+                {(
+                  detectedSilences
+                    .filter((g) => selectedSilenceIds.includes(g.id))
+                    .reduce((acc, g) => acc + Math.max(0, g.endTimeMs - g.startTimeMs), 0) / 1000
+                ).toFixed(1)}
+                s
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSilenceIds(detectedSilences.map((g) => g.id))}
+                  className="text-[var(--text-accent)] hover:underline cursor-pointer"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSilenceIds([])}
+                  className="text-[var(--text-muted)] hover:underline cursor-pointer"
+                >
+                  None
+                </button>
+              </div>
+            </div>
             <div className="space-y-1 max-h-36 overflow-y-auto">
               {detectedSilences.map((gap, idx) => {
                 const checked = selectedSilenceIds.includes(gap.id);
@@ -557,6 +760,15 @@ export function AudioTab() {
           step={100}
           unit="ms"
           onChange={(v) => updateAudioConfig({ minSilenceMs: v })}
+        />
+        <SliderField
+          label="Breath Padding"
+          value={audioConfig.silencePaddingMs ?? 120}
+          min={50}
+          max={250}
+          step={10}
+          unit="ms"
+          onChange={(v) => updateAudioConfig({ silencePaddingMs: v })}
         />
       </AdvancedSection>
     </div>

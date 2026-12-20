@@ -6,7 +6,7 @@ import {
   type Project,
   type WindowChromeTone,
 } from '../../types/project';
-import { findGradientPreset } from '../compositor/backgrounds';
+import { findGradientPreset } from '../compositor/gradientPresets';
 
 export interface LookRecipe {
   id: string;

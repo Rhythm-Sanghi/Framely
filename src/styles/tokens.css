@@ -8,7 +8,6 @@
   color-scheme: dark;
 
   /* ── Canonical B03-R3.1 Brand Palette (Locked) ───────────────────────── */
-  --brand-periwinkle: #596FC9;
   --brand-obsidian: #0C0C0E;
   --brand-porcelain: #F7F7F5;
   --brand-graphite: #242429;
@@ -24,7 +23,6 @@
   --bg-interactive: #242429;
   --bg-hover: #2C2C34;
   --bg-active: #34343D;
-  --bg-selected: rgba(89, 111, 201, 0.16);
   --bg-scrim: rgba(6, 6, 8, 0.78);
 
   /* ── Text Hierarchy (WCAG 2.2 AA/AAA Calibrated) ─────────────────────── */
@@ -32,22 +30,12 @@
   --text-secondary: #A8A8B3;    /*  8.30:1 on canvas,  7.7:1 on panel */
   --text-muted: #8E8E9E;        /*  5.85:1 on canvas,  5.4:1 on panel */
   --text-disabled: #646470;
-  --text-accent: #8FA2F2;       /*  8.02:1 on canvas,  7.5:1 on panel */
-  --text-on-brand: #FFFFFF;     /*  4.62:1 on #596FC9 */
 
   /* ── Hairlines, Borders & Dividers ───────────────────────────────────── */
   --divider-subtle: rgba(255, 255, 255, 0.065);
   --border-subtle: rgba(255, 255, 255, 0.085);
   --border-default: rgba(255, 255, 255, 0.14);
   --border-control: #52525E;    /* >3.0:1 graphical contrast on panel */
-  --border-focus: #8FA2F2;
-
-  /* ── Brand Actions & Selection ───────────────────────────────────────── */
-  --action-primary: #596FC9;
-  --action-primary-hover: #4E62BA;
-  --action-primary-pressed: #4356AC;
-  --selection-bg: rgba(89, 111, 201, 0.28);
-  --selection-text: #FFFFFF;
 
   /* ── Functional Status Palette ───────────────────────────────────────── */
   --status-recording: #BE123C;
@@ -61,30 +49,6 @@
   --status-danger: #BE123C;
   --status-danger-text: #FDA4AF;
   --status-info: #8FA2F2;
-
-  /* ── Restrained Semantic Timeline Track Palette ──────────────────────── */
-  --track-video-bg: #1B1D24;
-  --track-video-border: rgba(255, 255, 255, 0.16);
-  --track-video-selected: #596FC9;
-  --track-audio-bg: rgba(12, 12, 14, 0.45);
-  --track-audio-wave: rgba(143, 162, 242, 0.72);
-  --track-zoom-bg: rgba(89, 111, 201, 0.20);
-  --track-zoom-border: rgba(143, 162, 242, 0.42);
-  --track-zoom-selected: #596FC9;
-  --track-layout-bg: rgba(16, 185, 129, 0.14);
-  --track-layout-border: rgba(110, 231, 183, 0.36);
-  --track-layout-selected: #059669;
-  --track-overlay-bg: rgba(245, 158, 11, 0.14);
-  --track-overlay-border: rgba(252, 211, 77, 0.36);
-  --track-overlay-selected: #D97706;
-  --track-freeze-bg: rgba(245, 158, 11, 0.12);
-  --track-freeze-border: rgba(245, 158, 11, 0.42);
-  --track-chapter-bg: rgba(16, 185, 129, 0.16);
-  --track-chapter-border: rgba(110, 231, 183, 0.38);
-  --track-silence-bg: rgba(244, 63, 94, 0.18);
-  --track-silence-border: rgba(244, 63, 94, 0.48);
-  --playhead-color: #F43F5E;
-  --snap-guide-color: #8FA2F2;
 
   /* ── Typography Scale ────────────────────────────────────────────────── */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
@@ -116,6 +80,8 @@
   --timeline-marker-height: 22px;
   --timeline-header-width: 108px;
   --statusbar-height: 26px;
+  --control-height-sm: 32px;
+  --control-height-touch: 44px;
 
   /* ── Corner Radius Scale ─────────────────────────────────────────────── */
   --radius-xs: 4px;    /* compact controls, numeric fields, keycaps */

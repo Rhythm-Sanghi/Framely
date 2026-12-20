@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Play,
   Pause,
   SkipBack,
@@ -13,7 +15,9 @@ import { IconButton, ToolbarButton } from '../ui';
 import { loadMediaBlob } from '../../db/database';
 import {
   buildVoiceProcessingGraph,
+  computeClipTransitionAudioGain,
   computeEnvelopeGain,
+  resolveAudioTrackState,
 } from '../../engine/audio/audioProcessor';
 import { playLiveClickSound } from '../../engine/audio/clickSoundSynthesizer';
 import {
@@ -22,9 +26,11 @@ import {
 } from '../../engine/compositor/renderFrame';
 import { captureLookThumbnailSource } from '../../engine/compositor/lookThumbnailRenderer';
 import { applyLookRecipe, findLookRecipe } from '../../engine/presets/lookRecipes';
-import { processWebcamFrame } from '../../engine/vision/cameraSegmenter';
 import {
   getCanvasDimensions,
+  getClipDurationMs,
+  getClipTimelineBounds,
+  getEditBoundariesMs,
   mapTimelineToSource,
 } from '../../engine/compositor/timelineMath';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
@@ -39,22 +45,42 @@ function formatTimecode(ms: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${tenths}`;
 }
 
-function TransportCurrentTime() {
+function TransportCurrentTime({ fps }: { fps: number }) {
   const currentTimeMs = useProjectStore((s) => s.currentTimeMs);
-  return <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>;
+  const frameIdx = Math.floor(((Math.max(0, currentTimeMs) % 1000) / 1000) * fps);
+  return (
+    <>
+      <span data-testid="transport-current-time">{formatTimecode(currentTimeMs)}</span>
+      <span
+        data-testid="transport-frame-badge"
+        className="hidden xl:inline ml-1 text-[10px] text-[var(--text-muted)]"
+        title={`Output frame index (${fps} fps output stepping)`}
+      >
+        f{frameIdx.toString().padStart(2, '0')}
+      </span>
+    </>
+  );
 }
 
 export function PreviewStage({
   onScreenVideoReady,
   portraitFocused,
   onTogglePortraitFocus,
+  mobilePaneMode,
+  onCycleMobilePane,
+  compactTransport,
 }: {
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
   portraitFocused: boolean;
   onTogglePortraitFocus?: () => void;
+  mobilePaneMode?: 'split' | 'preview' | 'timeline';
+  onCycleMobilePane?: () => void;
+  compactTransport?: boolean;
 }) {
   const project = useProjectStore((s) => s.project);
   const isPlaying = useProjectStore((s) => s.isPlaying);
+  const shuttleSpeed = useProjectStore((s) => s.shuttleSpeed);
+  const bypassAudioProcessing = useProjectStore((s) => s.bypassAudioProcessing);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
   const selectedAnnotationId = useProjectStore((s) => s.selectedAnnotationId);
   const previewQuality = useProjectStore((s) => s.previewQuality);
@@ -68,8 +94,8 @@ export function PreviewStage({
   const updateAnnotation = useProjectStore((s) => s.updateAnnotation);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
-  const extraVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const screenVideoRef = useRef<HTMLMediaElement | null>(null);
+  const extraVideosRef = useRef<Map<string, { video: HTMLVideoElement; url: string }>>(new Map());
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const segmentedWebcamRef = useRef<CanvasImageSource | null>(null);
   const isSegmentingRef = useRef(false);
@@ -77,6 +103,8 @@ export function PreviewStage({
   const schedulePausedDrawRef = useRef<(() => void) | null>(null);
   const customBgRef = useRef<HTMLImageElement | null>(null);
   const brandLogoRef = useRef<HTMLImageElement | null>(null);
+  const outgoingFrameRef = useRef<HTMLCanvasElement | null>(null);
+  const lastScreenElRef = useRef<HTMLVideoElement | null>(null);
   const voiceGraphRef = useRef<{
     ctx: AudioContext;
     updateConfig: (cfg: NonNullable<typeof project>['audioConfig']) => void;
@@ -85,10 +113,10 @@ export function PreviewStage({
     disconnect: () => void;
   } | null>(null);
   const seekStateRef = useRef(
-    new WeakMap<HTMLVideoElement, { inFlight: boolean; pendingSec: number | null }>()
+    new WeakMap<HTMLMediaElement, { inFlight: boolean; pendingSec: number | null }>()
   );
 
-  const requestCoalescedSeek = useCallback((video: HTMLVideoElement, targetSec: number) => {
+  const requestCoalescedSeek = useCallback((video: HTMLMediaElement, targetSec: number) => {
     const map = seekStateRef.current;
     let st = map.get(video);
     if (!st) {
@@ -164,24 +192,54 @@ export function PreviewStage({
       }
 
       screenUrl = URL.createObjectURL(screenRec.blob);
-      const sv = document.createElement('video');
-      sv.src = screenUrl;
-      sv.preload = 'auto';
-      sv.playsInline = true;
-      sv.preservesPitch = true;
-      const decodedOk = await new Promise<boolean>((resolve) => {
-        sv.onloadeddata = () => resolve(true);
-        sv.onerror = () => resolve(false);
-      });
+      const isAudioOnly =
+        project.media.captureSource === 'audio' || screenRec.mimeType.startsWith('audio/');
+      const sv: HTMLMediaElement = isAudioOnly
+        ? document.createElement('audio')
+        : Object.assign(document.createElement('video'), { playsInline: true });
+      const mimeLower = (screenRec.mimeType || '').toLowerCase();
+      const baseMime = mimeLower.split(';')[0].trim();
+      const codecSupported =
+        !baseMime ||
+        sv.canPlayType(mimeLower) !== '' ||
+        sv.canPlayType(baseMime) !== '';
+      const decodedOk = !codecSupported
+        ? false
+        : await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const settle = (ok: boolean) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              sv.onloadeddata = null;
+              sv.oncanplay = null;
+              sv.onerror = null;
+              resolve(ok);
+            };
+            const timer = window.setTimeout(
+              () => settle(sv.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA),
+              mimeLower.includes('webm') ? 4500 : 12000
+            );
+            sv.onloadeddata = () => settle(true);
+            sv.oncanplay = () => settle(true);
+            sv.onerror = () => settle(false);
+            sv.src = screenUrl!;
+            sv.preload = 'auto';
+            sv.preservesPitch = true;
+          });
       if (cancelled) return;
       if (!decodedOk) {
         setMediaError(
-          'This browser cannot decode the project video codec. Open in desktop Chrome, Edge, or Brave.'
+          isAudioOnly
+            ? 'This browser cannot decode the recorded audio codec.'
+            : mimeLower.includes('webm')
+            ? 'This browser cannot decode WebM video (.webm). Import an MP4/MOV recording or open this project in desktop Chrome, Edge, Firefox, or Brave.'
+            : 'This browser cannot decode this video format or local object-URL stream. Open in desktop Chrome, Edge, Firefox, Brave, or Safari.'
         );
         return;
       }
       screenVideoRef.current = sv;
-      onScreenVideoReady?.(sv);
+      onScreenVideoReady?.(sv instanceof HTMLVideoElement ? sv : null);
 
       if (project.media.webcamBlobId) {
         const camRec = await loadMediaBlob(project.media.webcamBlobId);
@@ -210,7 +268,7 @@ export function PreviewStage({
       const initMapping = latestProj ? mapTimelineToSource(latestProj.clips, startMs) : null;
       if (initMapping && initMapping.sourceTimeMs > 40) {
         const initSec = initMapping.sourceTimeMs / 1000;
-        const seekInit = (vid: HTMLVideoElement | null) =>
+        const seekInit = (vid: HTMLMediaElement | null) =>
           new Promise<void>((resolve) => {
             if (!vid) { resolve(); return; }
             const clamped = Math.max(0, Math.min(initSec, Number.isFinite(vid.duration) && vid.duration > 0.02 ? vid.duration - 0.02 : initSec));
@@ -239,7 +297,7 @@ export function PreviewStage({
             latestProj,
             startMs,
             {
-              screenVideo: sv,
+              screenVideo: sv instanceof HTMLVideoElement ? sv : null,
               webcamVideo: webcamVideoRef.current,
               segmentedWebcam: segmentedWebcamRef.current,
               customBgImage: customBgRef.current,
@@ -270,10 +328,11 @@ export function PreviewStage({
         webcamVideoRef.current.load();
         webcamVideoRef.current = null;
       }
-      extraVideosRef.current.forEach((v) => {
+      extraVideosRef.current.forEach(({ video: v, url }) => {
         v.pause();
         v.removeAttribute('src');
         v.load();
+        URL.revokeObjectURL(url);
       });
       extraVideosRef.current.clear();
       if (voiceGraphRef.current) {
@@ -352,7 +411,18 @@ export function PreviewStage({
           .filter((id): id is string => Boolean(id && id !== project.media.screenBlobId))
       )
     );
-    const createdUrls: string[] = [];
+    const neededSet = new Set(neededIds);
+    // Prune videos whose clips were deleted so decoder RAM & object URLs release immediately
+    for (const [existingId, entry] of extraVideosRef.current.entries()) {
+      if (!neededSet.has(existingId)) {
+        entry.video.pause();
+        entry.video.removeAttribute('src');
+        entry.video.load();
+        URL.revokeObjectURL(entry.url);
+        extraVideosRef.current.delete(existingId);
+      }
+    }
+
     let cancelled = false;
 
     void Promise.all(
@@ -361,7 +431,6 @@ export function PreviewStage({
         const rec = await loadMediaBlob(id);
         if (cancelled || !rec) return;
         const url = URL.createObjectURL(rec.blob);
-        createdUrls.push(url);
         const v = document.createElement('video');
         v.src = url;
         v.preload = 'auto';
@@ -371,16 +440,20 @@ export function PreviewStage({
           v.onloadeddata = () => r();
           v.onerror = () => r();
         });
-        if (!cancelled) {
-          extraVideosRef.current.set(id, v);
-          schedulePausedDrawRef.current?.();
+        if (cancelled) {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+          URL.revokeObjectURL(url);
+          return;
         }
+        extraVideosRef.current.set(id, { video: v, url });
+        schedulePausedDrawRef.current?.();
       })
     );
 
     return () => {
       cancelled = true;
-      createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, [project?.clips, project?.media.screenBlobId]);
 
@@ -411,18 +484,33 @@ export function PreviewStage({
       }
     }
 
+    const { speechAudible } = resolveAudioTrackState(project);
+    const reverseMuted = shuttleSpeed < 0;
+    const isMutedNow = !speechAudible || reverseMuted;
+    const effectiveAudioConfig = bypassAudioProcessing
+      ? {
+          ...project.audioConfig,
+          voiceEnhance: false,
+          voiceEnhanceIntensity: 'off' as const,
+          humFilterHz: 0 as const,
+          noiseReduction: false,
+          autoLevel: false,
+          muted: isMutedNow,
+        }
+      : { ...project.audioConfig, muted: isMutedNow };
+
     if (voiceGraphRef.current) {
       if (isPlaying && voiceGraphRef.current.ctx.state === 'suspended') {
         void voiceGraphRef.current.ctx.resume().catch(() => {});
       }
-      voiceGraphRef.current.updateConfig(project.audioConfig);
-      sv.muted = project.audioConfig.muted;
+      voiceGraphRef.current.updateConfig(effectiveAudioConfig);
+      sv.muted = isMutedNow;
       sv.volume = 1;
     } else {
-      sv.muted = project.audioConfig.muted;
+      sv.muted = isMutedNow;
       sv.volume = Math.max(0, Math.min(1, project.audioConfig.volume));
     }
-  }, [project?.audioConfig, mediaReady, isPlaying]);
+  }, [project?.audioConfig, project?.trackSettings?.audio, bypassAudioProcessing, shuttleSpeed, mediaReady, isPlaying]);
 
   // Keep canvas intrinsic pixel dimensions synchronized immediately on mount, aspect-ratio, and preview-quality changes
   useLayoutEffect(() => {
@@ -432,7 +520,8 @@ export function PreviewStage({
       project.canvasStyle.aspectRatio,
       project.media.width,
       project.media.height,
-      '720p'
+      '720p',
+      project.canvasStyle.customAspectRatio
     );
     const qualityScale = previewQuality === '480p' ? 480 / 720 : 1;
     const dpr =
@@ -448,6 +537,8 @@ export function PreviewStage({
   }, [
     project?.id,
     project?.canvasStyle.aspectRatio,
+    project?.canvasStyle.customAspectRatio?.width,
+    project?.canvasStyle.customAspectRatio?.height,
     project?.media.width,
     project?.media.height,
     previewQuality,
@@ -468,7 +559,8 @@ export function PreviewStage({
       initialProject.canvasStyle.aspectRatio,
       initialProject.media.width,
       initialProject.media.height,
-      '720p'
+      '720p',
+      initialProject.canvasStyle.customAspectRatio
     );
     const qualityScale = previewQuality === '480p' ? 480 / 720 : 1;
     const dpr =
@@ -528,8 +620,16 @@ export function PreviewStage({
       const totalDuration = getEditedDurationMs(latestProject.clips);
 
       if (isPlaying) {
-        activeTimeMs += dtMs;
+        const shuttle = useProjectStore.getState().shuttleSpeed || 1;
+        activeTimeMs += dtMs * shuttle;
         if (activeTimeMs >= totalDuration) {
+          activeTimeMs = 0;
+          lastClickKey = '';
+          setCurrentTimeMs(0);
+          setIsPlaying(false);
+          return;
+        }
+        if (activeTimeMs <= 0 && shuttle < 0) {
           activeTimeMs = 0;
           lastClickKey = '';
           setCurrentTimeMs(0);
@@ -539,8 +639,11 @@ export function PreviewStage({
 
         const mapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
         if (mapping) {
+          const { musicAndSfxAudible } = resolveAudioTrackState(latestProject);
           const deltaSrcMs = mapping.sourceTimeMs - prevSourceMs;
           if (
+            shuttle > 0 &&
+            musicAndSfxAudible &&
             !mapping.clip.isFreeze &&
             deltaSrcMs > 0 &&
             deltaSrcMs <= 250 &&
@@ -567,16 +670,37 @@ export function PreviewStage({
           }
           prevSourceMs = mapping.sourceTimeMs;
           if (mapping.clip.id !== prevClipId) {
+            const prevEl = lastScreenElRef.current;
+            if (prevEl && mapping.clip.transition === 'crossfade') {
+              const sw = prevEl.videoWidth || latestProject.media.width || 1280;
+              const sh = prevEl.videoHeight || latestProject.media.height || 720;
+              if (!outgoingFrameRef.current) {
+                outgoingFrameRef.current = document.createElement('canvas');
+              }
+              outgoingFrameRef.current.width = sw;
+              outgoingFrameRef.current.height = sh;
+              outgoingFrameRef.current.getContext('2d')?.drawImage(prevEl, 0, 0, sw, sh);
+            } else if (mapping.clip.transition !== 'crossfade') {
+              outgoingFrameRef.current = null;
+            }
             prevClipId = mapping.clip.id;
             voiceGraphRef.current?.pulseCutFade();
           }
 
-          const envGain = computeEnvelopeGain(
-            activeTimeMs,
-            totalDuration,
-            latestProject.audioConfig,
-            mapping.clip.volume ?? 1
+          const clipBounds = getClipTimelineBounds(latestProject.clips, mapping.clipIndex);
+          const transGain = computeClipTransitionAudioGain(
+            latestProject.clips,
+            mapping.clipIndex,
+            activeTimeMs - clipBounds.startMs,
+            getClipDurationMs(mapping.clip)
           );
+          const envGain =
+            computeEnvelopeGain(
+              activeTimeMs,
+              totalDuration,
+              latestProject.audioConfig,
+              mapping.clip.volume ?? 1
+            ) * transGain;
           if (voiceGraphRef.current) {
             voiceGraphRef.current.setEnvelopeScale(envGain);
           } else {
@@ -584,18 +708,24 @@ export function PreviewStage({
           }
 
           const expectedSec = mapping.sourceTimeMs / 1000;
-          if (mapping.clip.isFreeze) {
+          if (mapping.clip.isFreeze || shuttle < 0) {
             if (!wasFreeze) {
               wasFreeze = true;
               sv.pause();
               webcamVideoRef.current?.pause();
             }
-            if (Math.abs(sv.currentTime - expectedSec) > 0.04) {
-              sv.currentTime = expectedSec;
-            }
-            const wv = webcamVideoRef.current;
-            if (wv && Math.abs(wv.currentTime - expectedSec) > 0.06) {
-              wv.currentTime = expectedSec;
+            if (shuttle < 0) {
+              requestCoalescedSeek(sv, expectedSec);
+              const wv = webcamVideoRef.current;
+              if (wv) requestCoalescedSeek(wv, expectedSec);
+            } else {
+              if (Math.abs(sv.currentTime - expectedSec) > 0.04) {
+                sv.currentTime = expectedSec;
+              }
+              const wv = webcamVideoRef.current;
+              if (wv && Math.abs(wv.currentTime - expectedSec) > 0.06) {
+                wv.currentTime = expectedSec;
+              }
             }
           } else {
             if (wasFreeze) {
@@ -603,15 +733,16 @@ export function PreviewStage({
               void sv.play().catch(() => {});
               void webcamVideoRef.current?.play().catch(() => {});
             }
+            const effRate = Math.max(0.25, Math.min(4, mapping.speed * shuttle));
             sv.preservesPitch = true;
-            if (sv.playbackRate !== mapping.speed) sv.playbackRate = mapping.speed;
-            if (Math.abs(sv.currentTime - expectedSec) > 0.09) {
+            if (sv.playbackRate !== effRate) sv.playbackRate = effRate;
+            if (Math.abs(sv.currentTime - expectedSec) > 0.12) {
               sv.currentTime = expectedSec;
             }
             const wv = webcamVideoRef.current;
             if (wv) {
-              if (wv.playbackRate !== mapping.speed) wv.playbackRate = mapping.speed;
-              if (Math.abs(wv.currentTime - expectedSec) > 0.11) {
+              if (wv.playbackRate !== effRate) wv.playbackRate = effRate;
+              if (Math.abs(wv.currentTime - expectedSec) > 0.14) {
                 wv.currentTime = expectedSec;
               }
             }
@@ -634,11 +765,13 @@ export function PreviewStage({
         if (lastSegKeyRef.current !== segKey) {
           lastSegKeyRef.current = segKey;
           isSegmentingRef.current = true;
-          void processWebcamFrame(wv, latestProject.webcamConfig)
+          void import('../../engine/vision/cameraSegmenter')
+            .then(({ processWebcamFrame }) => processWebcamFrame(wv, latestProject.webcamConfig))
             .then((res) => {
               segmentedWebcamRef.current = res;
               schedulePausedDrawRef.current?.();
             })
+            .catch(() => {})
             .finally(() => {
               isSegmentingRef.current = false;
             });
@@ -649,20 +782,22 @@ export function PreviewStage({
       }
 
       const activeMapping = mapTimelineToSource(latestProject.clips, activeTimeMs);
-      const activeScreenVid =
+      const activeScreenMedia =
         (activeMapping?.clip.sourceBlobId
-          ? extraVideosRef.current.get(activeMapping.clip.sourceBlobId)
+          ? extraVideosRef.current.get(activeMapping.clip.sourceBlobId)?.video
           : null) ?? sv;
+      const activeScreenVideoEl =
+        activeScreenMedia instanceof HTMLVideoElement ? activeScreenMedia : null;
 
       let pending = false;
       if (!isPlaying && activeMapping) {
         const sourceSec = activeMapping.sourceTimeMs / 1000;
-        const seek = (video: HTMLVideoElement | null) => {
+        const seek = (video: HTMLMediaElement | null) => {
           if (!video || video.error) return false;
           requestCoalescedSeek(video, sourceSec);
           return video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
         };
-        const waitingForScreen = seek(activeScreenVid);
+        const waitingForScreen = seek(activeScreenMedia);
         const waitingForWebcam = latestProject.webcamConfig.enabled && seek(wv);
         pending = waitingForScreen || waitingForWebcam;
       }
@@ -677,20 +812,46 @@ export function PreviewStage({
       }
 
       const state = useProjectStore.getState();
-      if (!isPlaying && state.activeInspectorTab === 'background') {
-        captureLookThumbnailSource(latestProject.media.screenBlobId, activeScreenVid, activeTimeMs);
+      if (!isPlaying && state.activeInspectorTab === 'background' && activeScreenVideoEl) {
+        captureLookThumbnailSource(latestProject.media.screenBlobId, activeScreenVideoEl, activeTimeMs);
       }
       const previewLookId = state.previewLookId;
       const previewRecipe = previewLookId ? findLookRecipe(previewLookId) : undefined;
       const renderTarget = previewRecipe ? applyLookRecipe(latestProject, previewRecipe) : latestProject;
       const guidesOn = useProjectStore.getState().showSafeAreaGuides;
+      lastScreenElRef.current = activeScreenVideoEl;
+      const activeBounds = activeMapping
+        ? getClipTimelineBounds(renderTarget.clips, activeMapping.clipIndex)
+        : null;
+      const transDur = Math.max(120, Math.min(2000, activeMapping?.clip.transitionDurationMs ?? 350));
+      const inCrossfadeWindow =
+        Boolean(activeMapping && activeBounds && activeMapping.clip.transition === 'crossfade') &&
+        activeTimeMs - (activeBounds?.startMs ?? 0) < transDur;
+
+      let outgoingEl: CanvasImageSource | null = null;
+      if (inCrossfadeWindow && activeMapping) {
+        if (outgoingFrameRef.current) {
+          outgoingEl = outgoingFrameRef.current;
+        } else if (!isPlaying && activeMapping.clipIndex > 0) {
+          const prevClip = renderTarget.clips[activeMapping.clipIndex - 1];
+          const prevBlobId = prevClip?.sourceBlobId ?? latestProject.media.screenBlobId;
+          const prevMedia =
+            prevBlobId !== latestProject.media.screenBlobId
+              ? extraVideosRef.current.get(prevBlobId)?.video ?? null
+              : null;
+          if (prevMedia && prevMedia.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            outgoingEl = prevMedia;
+          }
+        }
+      }
 
       renderFrame(
         ctx,
         renderTarget,
         activeTimeMs,
         {
-          screenVideo: activeScreenVid,
+          screenVideo: activeScreenVideoEl,
+          outgoingScreenVideo: outgoingEl,
           webcamVideo: webcamVideoRef.current,
           segmentedWebcam: segmentedWebcamRef.current,
           customBgImage: customBgRef.current,
@@ -894,6 +1055,18 @@ export function PreviewStage({
 
   if (!project) return null;
   const totalDurationMs = getEditedDurationMs(project.clips);
+  const projectFps = project.fps ?? 60;
+  const jumpBoundary = (dir: -1 | 1) => {
+    const boundaries = getEditBoundariesMs(project);
+    const cur = useProjectStore.getState().currentTimeMs;
+    if (dir < 0) {
+      const prev = [...boundaries].reverse().find((b) => b < cur - 40);
+      setCurrentTimeMs(prev ?? 0);
+    } else {
+      const next = boundaries.find((b) => b > cur + 40);
+      setCurrentTimeMs(next ?? totalDurationMs);
+    }
+  };
 
   // Compute crosshair CSS position over the rendered canvas element
   let crosshairStyle: { left: string; top: string } | null = null;
@@ -902,7 +1075,8 @@ export function PreviewStage({
       project.canvasStyle.aspectRatio,
       project.media.width,
       project.media.height,
-      '720p'
+      '720p',
+      project.canvasStyle.customAspectRatio
     );
     const frameRect = computeScreenFrameRect(
       dims.width,
@@ -920,7 +1094,7 @@ export function PreviewStage({
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
+    <div className="preview-surface flex-1 flex flex-col min-h-0 bg-[var(--bg-canvas)] relative overflow-hidden">
       {/* Canvas Stage */}
       <StageViewport canvasRef={canvasRef} viewMode={portraitFocused ? 'fit' : canvasViewMode}>
         {() => (
@@ -990,52 +1164,82 @@ export function PreviewStage({
       </StageViewport>
 
       {/* Integrated Studio Transport Bar */}
-      <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3.5 flex items-center justify-between gap-1 sm:gap-3">
-        <div className="flex items-center shrink-0">
+      <div className="min-h-11 shrink-0 w-full border-t border-[var(--divider-subtle)] bg-[var(--bg-chrome)] px-2 sm:px-3 flex items-center justify-between gap-1 sm:gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
           <div className="font-mono whitespace-nowrap text-xs text-[var(--text-primary)] tabular-nums">
-            <TransportCurrentTime />
-            <span className="text-[var(--text-muted)] mx-1">/</span>
-            <span data-testid="transport-total-time" className="text-[var(--text-secondary)]">
+            <TransportCurrentTime fps={projectFps} />
+            <span className={`${compactTransport ? 'hidden' : 'hidden min-[360px]:inline'} text-[var(--text-muted)] mx-1`}>/</span>
+            <span data-testid="transport-total-time" className={`${compactTransport ? 'hidden' : 'hidden min-[360px]:inline'} text-[var(--text-secondary)]`}>
               {formatTimecode(totalDurationMs)}
             </span>
           </div>
+          {isPlaying && shuttleSpeed !== 1 && (
+            <span
+              data-testid="shuttle-rate-badge"
+              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-selected)] border border-[var(--border-subtle)] text-[10px] font-mono tabular-nums text-[var(--text-accent)]"
+            >
+              {shuttleSpeed > 0 ? `${shuttleSpeed}×` : `${shuttleSpeed}× Rev`}
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <IconButton
             variant="ghost"
             size="sm"
-            className="max-[359px]:hidden"
+            className={compactTransport ? 'hidden' : 'max-[420px]:hidden md:max-lg:hidden'}
             onClick={() => setCurrentTimeMs(0)}
             aria-label="Jump to start"
-            title="Jump to start"
+            title="Jump to start (Home)"
           >
             <SkipBack className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+
+          <IconButton
+            variant="ghost"
+            size="sm"
+            className={compactTransport ? 'hidden' : 'hidden sm:inline-flex'}
+            onClick={() => jumpBoundary(-1)}
+            aria-label="Previous edit boundary"
+            title="Previous edit point ([)"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
 
           <button
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            title="Play / Pause (Space)"
-            className="w-9 h-9 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            title="Play / Pause (Space or K)"
+            className="w-10 h-10 sm:w-8 sm:h-8 shrink-0 rounded-[var(--radius-sm)] bg-[var(--action-primary)] hover:bg-[var(--action-primary-hover)] active:bg-[var(--action-primary-pressed)] text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Play className="w-3.5 h-3.5 ml-0.5" strokeWidth={1.75} />}
+            {isPlaying ? <Pause className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={1.75} /> : <Play className="w-4 h-4 sm:w-3.5 sm:h-3.5 ml-0.5" strokeWidth={1.75} />}
           </button>
 
           <IconButton
             variant="ghost"
             size="sm"
-            className="max-[359px]:hidden"
+            className={compactTransport ? 'hidden' : 'hidden sm:inline-flex'}
+            onClick={() => jumpBoundary(1)}
+            aria-label="Next edit boundary"
+            title="Next edit point (])"
+          >
+            <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+
+          <IconButton
+            variant="ghost"
+            size="sm"
+            className={compactTransport ? 'hidden' : 'max-[420px]:hidden md:max-lg:hidden'}
             onClick={() => setCurrentTimeMs(totalDurationMs)}
             aria-label="Jump to end"
-            title="Jump to end"
+            title="Jump to end (End)"
           >
             <SkipForward className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             data-testid="safe-area-guides-toggle"
@@ -1043,14 +1247,14 @@ export function PreviewStage({
             onClick={() => setShowSafeAreaGuides(!showSafeAreaGuides)}
             title="Toggle preview safe-area guides (never exported)"
             aria-label="Guides"
-            className={`inline-flex items-center justify-center gap-1 h-9 w-8 md:w-auto md:h-7 md:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+            className={`${compactTransport ? 'hidden' : 'inline-flex'} items-center justify-center gap-1 h-9 w-9 md:w-7 md:h-7 xl:w-auto xl:px-2 rounded-[var(--radius-xs)] border text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
               showSafeAreaGuides
                 ? 'bg-[var(--bg-selected)] border-[var(--brand-periwinkle)] text-[var(--text-primary)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <Scan className="w-3 h-3" strokeWidth={1.75} />
-            <span className="hidden lg:inline">Guides</span>
+            <Scan className="w-3.5 h-3.5 xl:w-3 xl:h-3" strokeWidth={1.75} />
+            <span className="hidden xl:inline">Guides</span>
           </button>
 
           {!portraitFocused && <button
@@ -1063,7 +1267,7 @@ export function PreviewStage({
             }
             title="Live preview canvas resolution (does not affect exported video quality)"
             aria-label={`Live preview quality: ${previewQuality}. Click to cycle`}
-            className="hidden md:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+            className="hidden md:inline-flex items-center gap-1 h-7 px-1.5 lg:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-mono tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
           >
             <span>
               {previewQuality === 'auto' ? 'Auto' : previewQuality === '720p' ? '720p' : '480p'}
@@ -1076,15 +1280,28 @@ export function PreviewStage({
             aria-pressed={canvasViewMode === 'actual'}
             aria-label={canvasViewMode === 'fit' ? 'Fit' : '100%'}
             title={canvasViewMode === 'fit' ? 'Switch to 100% actual canvas pixels' : 'Fit canvas to workspace'}
-            className="inline-flex items-center justify-center gap-1 h-9 w-8 sm:w-auto sm:h-7 sm:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors"
+            className={`${compactTransport ? 'hidden' : 'inline-flex'} items-center justify-center gap-1 h-9 w-9 md:w-7 md:h-7 xl:w-auto xl:px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] transition-colors`}
           >
             {canvasViewMode === 'fit' ? (
-              <Maximize2 className="w-3 h-3" strokeWidth={1.75} />
+              <Maximize2 className="w-3.5 h-3.5 xl:w-3 xl:h-3" strokeWidth={1.75} />
             ) : (
-              <Minimize2 className="w-3 h-3" strokeWidth={1.75} />
+              <Minimize2 className="w-3.5 h-3.5 xl:w-3 xl:h-3" strokeWidth={1.75} />
             )}
-            <span className="hidden sm:inline">{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
+            <span className="hidden xl:inline">{canvasViewMode === 'fit' ? 'Fit' : '100%'}</span>
           </button>}
+
+          {!portraitFocused && onCycleMobilePane && (
+            <button
+              type="button"
+              data-testid="mobile-pane-toggle"
+              onClick={onCycleMobilePane}
+              aria-label={`Layout view: ${mobilePaneMode ?? 'split'}. Tap to switch between Split, Preview, and Timeline`}
+              title="Switch layout: Split, Preview, or Timeline"
+              className="md:hidden inline-flex items-center justify-center h-9 px-2 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] hover:bg-[var(--bg-elevated)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              {mobilePaneMode === 'preview' ? 'Split' : 'Expand'}
+            </button>
+          )}
 
           {onTogglePortraitFocus && (
             <ToolbarButton

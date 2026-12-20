@@ -1,21 +1,31 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import './studio.css';
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
 import { clearLookThumbnailCache } from '../../engine/compositor/lookThumbnailRenderer';
 import { disposeClickAudioContext } from '../../engine/audio/clickSoundSynthesizer';
 import { disposeTiltGL } from '../../engine/compositor/deviceFrameRenderer';
-import { disposeCameraSegmenter } from '../../engine/vision/cameraSegmenter';
+import { disposeRenderFrameCaches } from '../../engine/compositor/renderFrame';
 import { hasPendingProjectSave, useProjectStore } from '../../store/useProjectStore';
 import { PreviewStage } from './PreviewStage';
 import { InspectorSidebar } from './InspectorSidebar';
-import { QuickTourModal } from './QuickTourModal';
 import { ToolRail } from './ToolRail';
 import { Button } from '../ui';
 import type { InspectorTab } from '../../types/project';
-import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
-import { projectHasPrivacyOverlays } from '../../engine/storage/projectArchive';
+import { projectHasPrivacyOverlays } from '../../engine/storage/privacyArchiveHelpers';
 import { EditorToolbar } from './EditorToolbar';
+
+const QuickTourModal = lazy(() =>
+  import('./QuickTourModal').then((m) => ({ default: m.QuickTourModal }))
+);
+const ArchiveDisclosureDialog = lazy(() =>
+  import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
+);
+const LocalAiModal = lazy(() =>
+  import('../common/LocalAiModal').then((m) => ({ default: m.LocalAiModal }))
+);
 
 export function EditorWorkspace({
   timelineSlot,
@@ -26,6 +36,7 @@ export function EditorWorkspace({
   exportModalSlot?: ReactNode;
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
 }) {
+  const { theme } = useFramelyTheme();
   const project = useProjectStore((s) => s.project);
   const setView = useProjectStore((s) => s.setView);
   const replaceProjectAtomic = useProjectStore((s) => s.replaceProjectAtomic);
@@ -41,6 +52,9 @@ export function EditorWorkspace({
   const discardRemoteDeletedProject = useProjectStore((s) => s.discardRemoteDeletedProject);
   const keepDemo = useProjectStore((s) => s.keepDemo);
   const applyLook = useProjectStore((s) => s.applyLook);
+  const isWalkthroughOpen = useProjectStore((s) => s.isWalkthroughOpen);
+  const isAiModelsModalOpen = useProjectStore((s) => s.isAiModelsModalOpen);
+  const setAiModelsModalOpen = useProjectStore((s) => s.setAiModelsModalOpen);
   const setActiveInspectorTab = useProjectStore((s) => s.setActiveInspectorTab);
   const selectedClipId = useProjectStore((s) => s.selectedClipId);
   const selectedZoomId = useProjectStore((s) => s.activeInspectorTab === 'zoom' ? s.selectedZoomId : null);
@@ -66,17 +80,30 @@ export function EditorWorkspace({
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 960 && window.innerHeight <= 520 : false
+  );
+  const [mobilePaneMode, setMobilePaneMode] = useState<'split' | 'preview' | 'timeline'>('split');
   const [inspectorWidthPx, setInspectorWidthPx] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 1340 ? 284 : 304
+    typeof window !== 'undefined' && window.innerWidth < 1340
+      ? window.innerWidth < 1024
+        ? 256
+        : 284
+      : 304
   );
   const [timelineHeightPx, setTimelineHeightPx] = useState(() => {
     if (typeof window === 'undefined') return 244;
     if (window.innerWidth < 768) {
-      return Math.min(180, Math.max(132, Math.round(window.innerHeight * 0.28)));
+      return Math.min(330, Math.max(200, Math.round(window.innerHeight * 0.36)));
     }
+    if (window.innerWidth >= 960 && window.innerHeight <= 700) return 200;
     if (window.innerHeight <= 740) return 224;
     return 244;
   });
+
+  const cycleMobilePaneMode = useCallback(() => {
+    setMobilePaneMode((m) => (m === 'split' ? 'preview' : m === 'preview' ? 'timeline' : 'split'));
+  }, []);
 
   const leavePortraitFocus = useCallback(() => {
     if (focusStartMs === null) return;
@@ -140,25 +167,34 @@ export function EditorWorkspace({
   useEffect(() => {
     const mobileQuery = window.matchMedia('(max-width: 767px)');
     let wasMobile = mobileQuery.matches;
+    const shortDesktop = window.matchMedia('(min-width: 960px) and (max-height: 700px)');
+    let wasShort = shortDesktop.matches;
     const syncViewportLayout = () => {
       const mobile = mobileQuery.matches;
+      const landscape = window.innerWidth < 960 && window.innerHeight <= 520;
       setIsMobileViewport(mobile);
+      setIsCompactLandscape(landscape);
       if (mobile && !wasMobile) {
         // When narrowing from desktop to mobile, dismiss desktop sidebar so mobile preview isn't occluded
         setInspectorOpen(false);
       }
+      if (!mobile && !landscape) {
+        setMobilePaneMode('split');
+      }
       wasMobile = mobile;
-      const minH = mobile ? 132 : 200;
+      const minH = mobile ? 140 : 200;
       const maxH = mobile
-        ? Math.max(132, Math.min(260, window.innerHeight - 270))
+        ? Math.max(160, Math.min(360, window.innerHeight - 250))
         : window.innerHeight <= 740
         ? 226
         : window.innerHeight <= 820
         ? 256
         : Math.min(460, Math.max(200, window.innerHeight - 350));
-      setTimelineHeightPx((h) => Math.max(minH, Math.min(h, maxH)));
+      const enteringShort = !wasShort && shortDesktop.matches;
+      setTimelineHeightPx((h) => enteringShort ? minH : Math.max(minH, Math.min(h, maxH)));
+      wasShort = shortDesktop.matches;
       if (!mobile && window.innerWidth < 1024) {
-        setInspectorWidthPx((w) => Math.min(w, 272));
+        setInspectorWidthPx((w) => Math.min(w, 256));
       }
     };
     syncViewportLayout();
@@ -257,7 +293,10 @@ export function EditorWorkspace({
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', flushNow);
       window.removeEventListener('beforeunload', onBeforeUnload);
-      disposeCameraSegmenter();
+      void import('../../engine/vision/cameraSegmenter')
+        .then((m) => m.disposeCameraSegmenter())
+        .catch(() => {});
+      disposeRenderFrameCaches();
       disposeTiltGL();
       disposeClickAudioContext();
       clearFilmstripCache();
@@ -308,10 +347,17 @@ export function EditorWorkspace({
     await executeSaveArchive();
   };
 
-  const output = getCanvasDimensions(project.canvasStyle.aspectRatio, project.media.width, project.media.height, '1080p');
+  const output = getCanvasDimensions(
+    project.canvasStyle.aspectRatio,
+    project.media.width,
+    project.media.height,
+    '1080p',
+    project.canvasStyle.customAspectRatio
+  );
 
   return (
-    <div ref={workspaceRef} data-portrait-focused={portraitFocused} className="min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+    <>
+    <div data-theme={theme} ref={workspaceRef} data-portrait-focused={portraitFocused} className="studio-shell framely-surface min-h-0 flex-1 bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col overflow-hidden">
       <div hidden={portraitFocused} className="shrink-0">
         <EditorToolbar
           inspectorOpen={inspectorOpen}
@@ -326,10 +372,10 @@ export function EditorWorkspace({
                 return;
               }
               if (ok || isDemo) {
+                useProjectStore.getState().setProject(null);
                 setView('landing');
               } else {
-                setSyncConflictModalOpen(false);
-                setView('landing');
+                addToast('Could not save your latest changes locally (storage may be full). Export a .framely backup or free browser storage before closing.', 'error');
               }
             });
           }}
@@ -342,40 +388,99 @@ export function EditorWorkspace({
         />
       </div>
       {!portraitFocused && isDemo && (
-        <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
-          <p className="flex-1 min-w-36 text-xs text-[var(--text-secondary)]">
+        <div
+          data-testid="sample-project-banner"
+          className="shrink-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 sm:px-4 sm:py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]"
+        >
+          <p className="flex-1 min-w-[110px] text-xs text-[var(--text-secondary)] truncate">
             <strong className="text-[var(--text-primary)]">Sample project</strong>{' '}
-            Try framing the release for a tutorial.
+            <span className="hidden sm:inline">Try framing the release for a tutorial.</span>
           </p>
-          <Button size="sm" variant="primary" onClick={() => {
-            setActiveInspectorTab('background');
-            setInspectorOpen(true);
-            applyLook('tutorial');
-          }}>Try Tutorial</Button>
-          <Button size="sm" variant="secondary" loading={saveStatus === 'saving'}
-            onClick={() => void keepDemo().then((saved) => {
-              if (saved) addToast('Demo saved to Projects.', 'success');
-            })}>Keep a copy</Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setActiveInspectorTab('background');
+                setInspectorOpen(true);
+                applyLook('tutorial');
+              }}
+            >
+              Try Tutorial
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={saveStatus === 'saving'}
+              onClick={() =>
+                void keepDemo().then((saved) => {
+                  if (saved) addToast('Demo saved to Projects.', 'success');
+                })
+              }
+            >
+              Keep a copy
+            </Button>
+          </div>
         </div>
       )}
 
-      {/* Main Editor Body: Contextual Tool Rail + Dominant Preview Stage + Collapsible Resizable Inspector */}
-      <div className="flex-1 flex flex-col md:flex-row min-h-0">
+      {/* Main Editor Body: Contextual Tool Rail + Preview Stage + Inspector (+ Side-by-Side Timeline on Compact Landscape) */}
+      <div className={`flex-1 flex flex-col ${isCompactLandscape ? '' : 'md:flex-row'} min-h-0`}>
         {!portraitFocused && <ToolRail
           inspectorOpen={inspectorOpen}
           onOpenInspector={() => setInspectorOpen(true)}
         />}
-        <PreviewStage
-          onScreenVideoReady={onScreenVideoReady}
-          portraitFocused={portraitFocused}
-          onTogglePortraitFocus={tightViewport && project.canvasStyle.aspectRatio === '9:16' ? togglePortraitFocus : undefined}
-        />
+        <div className={`flex-1 flex ${isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'} min-h-0 min-w-0`}>
+          {!(tightViewport && mobilePaneMode === 'timeline') && (
+            <div className={
+              isCompactLandscape
+                ? mobilePaneMode === 'preview'
+                  ? 'flex-1 flex flex-col min-w-0 min-h-0'
+                  : 'w-[44%] min-w-[240px] max-w-[380px] flex flex-col min-h-0 border-r border-[var(--divider-subtle)]'
+                : 'flex-1 flex flex-col min-h-0 min-w-0'
+            }>
+              <PreviewStage
+                onScreenVideoReady={onScreenVideoReady}
+                portraitFocused={portraitFocused}
+                onTogglePortraitFocus={tightViewport && project.canvasStyle.aspectRatio === '9:16' ? togglePortraitFocus : undefined}
+                mobilePaneMode={tightViewport ? mobilePaneMode : undefined}
+                onCycleMobilePane={tightViewport ? cycleMobilePaneMode : undefined}
+                compactTransport={isCompactLandscape && mobilePaneMode === 'split'}
+              />
+            </div>
+          )}
+          {tightViewport && mobilePaneMode === 'timeline' && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--divider-subtle)] bg-[var(--bg-chrome)] shrink-0">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">Timeline Focus</span>
+              <button
+                type="button"
+                data-testid="mobile-pane-toggle"
+                onClick={cycleMobilePaneMode}
+                className="min-h-8 px-2.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+              >
+                Show Preview
+              </button>
+            </div>
+          )}
+          {isCompactLandscape && timelineSlot && !portraitFocused && mobilePaneMode !== 'preview' && (
+            <div className="flex-1 flex flex-col min-w-0 min-h-0">
+              {timelineSlot((tab) => {
+                setActiveInspectorTab(tab);
+                setInspectorOpen(true);
+              })}
+            </div>
+          )}
+        </div>
         {inspectorOpen && !isMobileViewport && (
           <>
             <div
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize inspector panel"
+              aria-valuemin={252}
+              aria-valuemax={380}
+              aria-valuenow={inspectorWidthPx}
+              aria-valuetext={`${inspectorWidthPx} pixels`}
               tabIndex={0}
               data-testid="inspector-resize-handle"
               onPointerDown={startResizeInspector}
@@ -417,13 +522,17 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {/* Resizable Split Drag Handle */}
-      {!portraitFocused && timelineSlot && (
+      {/* Resizable Split Drag Handle (hidden in compact landscape side-by-side or full preview focus) */}
+      {!portraitFocused && !isCompactLandscape && timelineSlot && !(tightViewport && mobilePaneMode === 'preview') && (
         <div
           onPointerDown={startResizeTimeline}
           role="separator"
           aria-orientation="horizontal"
           aria-label="Resize timeline panel"
+          aria-valuemin={timelineMinHeight()}
+          aria-valuemax={Math.max(timelineHeightPx, timelineHeightLimit())}
+          aria-valuenow={timelineHeightPx}
+          aria-valuetext={`${timelineHeightPx} pixels`}
           data-testid="timeline-resize-handle"
           tabIndex={0}
           onKeyDown={(event) => {
@@ -440,8 +549,20 @@ export function EditorWorkspace({
       )}
 
       {/* Bottom Timeline Dock */}
-      {timelineSlot && (
-        <div hidden={portraitFocused} style={{ height: `${timelineHeightPx}px` }} className="shrink-0 min-h-0">
+      {!isCompactLandscape && timelineSlot && !(tightViewport && mobilePaneMode === 'preview') && (
+        <div
+          hidden={portraitFocused}
+          style={
+            tightViewport && mobilePaneMode === 'timeline'
+              ? undefined
+              : { height: `${timelineHeightPx}px` }
+          }
+          className={
+            tightViewport && mobilePaneMode === 'timeline'
+              ? 'flex-1 min-h-0 flex flex-col'
+              : 'shrink-0 min-h-0'
+          }
+        >
           {timelineSlot((tab) => {
             setActiveInspectorTab(tab);
             setInspectorOpen(true);
@@ -479,8 +600,13 @@ export function EditorWorkspace({
           <span title="1080p output size. Change resolution in Export.">1080p output {output.width} × {output.height}</span>
         </div>
       </footer>}
+    </div>
       {exportModalSlot}
-      <QuickTourModal />
+      {isWalkthroughOpen && (
+        <Suspense fallback={null}>
+          <QuickTourModal />
+        </Suspense>
+      )}
       {syncConflict && isSyncConflictModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -627,13 +753,26 @@ export function EditorWorkspace({
         </div>
       )}
 
-      <ArchiveDisclosureDialog
-        open={confirmUnredactedArchive}
-        projectTitle={project.title}
-        loading={isArchiving}
-        onCancel={() => setConfirmUnredactedArchive(false)}
-        onConfirm={() => void executeSaveArchive()}
-      />
-    </div>
+      {confirmUnredactedArchive && (
+        <Suspense fallback={null}>
+          <ArchiveDisclosureDialog
+            open={confirmUnredactedArchive}
+            projectTitle={project.title}
+            loading={isArchiving}
+            onCancel={() => setConfirmUnredactedArchive(false)}
+            onConfirm={() => void executeSaveArchive()}
+          />
+        </Suspense>
+      )}
+
+      {isAiModelsModalOpen && (
+        <Suspense fallback={null}>
+          <LocalAiModal
+            open={isAiModelsModalOpen}
+            onClose={() => setAiModelsModalOpen(false)}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }

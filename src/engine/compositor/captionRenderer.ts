@@ -1,5 +1,10 @@
 import type { CaptionConfig, CaptionFontFamily, Clip, TranscriptWord } from '../../types/project';
-import { getClipDurationMs } from './timelineMath';
+import {
+  formatSrtTimestamp,
+  formatVttTimestamp,
+  serializeSubtitlesToSrt,
+  serializeSubtitlesToVtt,
+} from '../export/subtitlesExporter';
 
 const CAPTION_FONT_STACKS: Record<CaptionFontFamily, string> = {
   sans: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
@@ -16,28 +21,33 @@ interface CaptionGroup {
 
 function buildCaptionGroups(
   transcript: TranscriptWord[],
-  maxWordsPerLine: number
+  maxWordsPerLine: number,
+  maxTotalChars = 84
 ): CaptionGroup[] {
   const activeWords = transcript.filter((w) => !w.deleted);
   if (activeWords.length === 0) return [];
 
   const groups: CaptionGroup[] = [];
   let current: TranscriptWord[] = [];
+  let charCount = 0;
 
   for (const word of activeWords) {
     if (word.timing === 'phrase') {
       if (current.length) {
         groups.push({ words: current, startMs: current[0].startMs, endMs: current[current.length - 1].endMs });
         current = [];
+        charCount = 0;
       }
       groups.push({ words: [word], startMs: word.startMs, endMs: word.endMs });
       continue;
     }
     const prev = current[current.length - 1];
     const gap = prev ? word.startMs - prev.endMs : 0;
+    const nextChars = charCount + (current.length > 0 ? 1 : 0) + word.word.trim().length;
     if (
       current.length >= maxWordsPerLine ||
-      (current.length > 0 && gap > 900)
+      (current.length > 0 && gap > 900) ||
+      (current.length > 0 && nextChars > maxTotalChars)
     ) {
       groups.push({
         words: current,
@@ -45,8 +55,10 @@ function buildCaptionGroups(
         endMs: current[current.length - 1].endMs,
       });
       current = [];
+      charCount = 0;
     }
     current.push(word);
+    charCount += (current.length > 1 ? 1 : 0) + word.word.trim().length;
   }
 
   if (current.length > 0) {
@@ -60,6 +72,43 @@ function buildCaptionGroups(
   return groups;
 }
 
+export function clampCaptionCenterY({
+  centerY,
+  pillH,
+  canvasWidth,
+  canvasHeight,
+  scaleUnit,
+  config,
+}: {
+  centerY: number;
+  pillH: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  scaleUnit: number;
+  config: Pick<CaptionConfig, 'verticalPosition' | 'safeAreaAware'>;
+}): number {
+  let clamped = Math.max(
+    pillH / 2 + 12 * scaleUnit,
+    Math.min(canvasHeight - pillH / 2 - 12 * scaleUnit, centerY)
+  );
+  const isVertical = canvasHeight > canvasWidth;
+  const useSafePortraitClamp =
+    isVertical &&
+    (config.safeAreaAware === true ||
+      (config.safeAreaAware === undefined && config.verticalPosition === 85));
+  if (useSafePortraitClamp) {
+    const isTallPortrait = canvasHeight / Math.max(1, canvasWidth) >= 1.45;
+    const topSafe = (isTallPortrait ? canvasHeight * 0.13 : canvasHeight * 0.08) + 8 * scaleUnit;
+    const botSafe = (isTallPortrait ? canvasHeight * 0.20 : canvasHeight * 0.10) + 8 * scaleUnit;
+    const minY = topSafe + pillH / 2;
+    const maxY = canvasHeight - botSafe - pillH / 2;
+    if (maxY >= minY) {
+      clamped = Math.max(minY, Math.min(maxY, clamped));
+    }
+  }
+  return clamped;
+}
+
 export function drawCaptions(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   canvasWidth: number,
@@ -71,7 +120,13 @@ export function drawCaptions(
 ): void {
   if (!config || !config.enabled || !transcript || transcript.length === 0) return;
 
-  const groups = buildCaptionGroups(transcript, Math.max(1, config.maxWordsPerLine));
+  const maxLines = config.maxLines === 1 ? 1 : 2;
+  const maxCharsPerLine = Math.max(18, Math.min(80, config.maxCharsPerLine ?? 42));
+  const groups = buildCaptionGroups(
+    transcript,
+    Math.max(1, config.maxWordsPerLine),
+    maxCharsPerLine * maxLines
+  );
   const activeGroup = groups.find(
     (g) => g.words[0].timing === 'phrase'
       ? sourceTimeMs >= g.startMs && sourceTimeMs < g.endMs
@@ -111,7 +166,7 @@ export function drawCaptions(
       return {
         text,
         width,
-        extraPad: config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.05) : 0,
+        extraPad: config.preset === 'creator-pop' && isActive ? Math.ceil(width * 0.06) : 0,
         isActive,
       };
     });
@@ -123,9 +178,9 @@ export function drawCaptions(
 
   const totalTextW = measureLine(wordMetrics);
 
-  // Split into balanced 1-2 lines if exceeding safe width, avoiding 1-word bottom orphans
+  // Split into balanced 1-2 lines if exceeding safe width and maxLines allows 2 lines
   const lines: WordMetric[][] = [];
-  if (totalTextW <= maxContentW || wordMetrics.length <= 2) {
+  if (maxLines === 1 || totalTextW <= maxContentW || wordMetrics.length <= 2) {
     lines.push(wordMetrics);
   } else {
     let bestSplit = Math.ceil(wordMetrics.length / 2);
@@ -180,7 +235,14 @@ export function drawCaptions(
       }
     }
   }
-  centerY = Math.max(pillH / 2 + 12 * scaleUnit, Math.min(canvasHeight - pillH / 2 - 12 * scaleUnit, centerY));
+  centerY = clampCaptionCenterY({
+    centerY,
+    pillH,
+    canvasWidth,
+    canvasHeight,
+    scaleUnit,
+    config,
+  });
 
   // Background pill for Apple Minimal, Subtitle Classic, and Editorial Clean (contrast protection)
   if (
@@ -291,60 +353,15 @@ export function drawCaptions(
   ctx.restore();
 }
 
-function formatSrtTime(ms: number): string {
-  const safe = Math.max(0, Math.round(ms));
-  const h = Math.floor(safe / 3600000);
-  const m = Math.floor((safe % 3600000) / 60000);
-  const s = Math.floor((safe % 60000) / 1000);
-  const rem = safe % 1000;
-  return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s
-    .toString()
-    .padStart(2, '0')},${rem.toString().padStart(3, '0')}`;
-}
-
-function formatVttTime(ms: number): string {
-  return formatSrtTime(ms).replace(',', '.');
-}
-
-function mapSourceWordToTimeline(clips: Clip[], sourceMs: number): number | null {
-  let cursor = 0;
-  for (const clip of clips) {
-    const dur = getClipDurationMs(clip);
-    if (!clip.isFreeze && sourceMs >= clip.sourceStartMs && sourceMs <= clip.sourceEndMs) {
-      return cursor + (sourceMs - clip.sourceStartMs) / clip.speed;
-    }
-    cursor += dur;
-  }
-  return null;
-}
-
 export function exportTranscriptToSrt(words: TranscriptWord[], clips: Clip[]): string {
-  const groups = buildCaptionGroups(words, 6);
-  const lines: string[] = [];
-  let idx = 1;
-  for (const g of groups) {
-    const t0 = mapSourceWordToTimeline(clips, g.startMs) ?? g.startMs;
-    const t1 = mapSourceWordToTimeline(clips, g.endMs) ?? g.endMs;
-    lines.push(`${idx++}`);
-    lines.push(`${formatSrtTime(t0)} --> ${formatSrtTime(Math.max(t0 + 250, t1))}`);
-    lines.push(g.words.map((w) => w.word).join(' '));
-    lines.push('');
-  }
-  return lines.join('\n');
+  return serializeSubtitlesToSrt(words, clips, { maxWordsPerLine: 6 });
 }
 
 export function exportTranscriptToVtt(words: TranscriptWord[], clips: Clip[]): string {
-  const groups = buildCaptionGroups(words, 6);
-  const lines: string[] = ['WEBVTT', ''];
-  for (const g of groups) {
-    const t0 = mapSourceWordToTimeline(clips, g.startMs) ?? g.startMs;
-    const t1 = mapSourceWordToTimeline(clips, g.endMs) ?? g.endMs;
-    lines.push(`${formatVttTime(t0)} --> ${formatVttTime(Math.max(t0 + 250, t1))}`);
-    lines.push(g.words.map((w) => w.word).join(' '));
-    lines.push('');
-  }
-  return lines.join('\n');
+  return serializeSubtitlesToVtt(words, clips, { maxWordsPerLine: 6 });
 }
+
+export { formatSrtTimestamp, formatVttTimestamp };
 
 function parseTimestampToMs(raw: string): number {
   const cleaned = raw.trim().replace(',', '.');

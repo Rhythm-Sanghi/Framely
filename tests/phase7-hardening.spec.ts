@@ -1,9 +1,11 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
 const EVIDENCE_DIR = path.resolve(
-  'C:\\Users\\Test\\.gemini\\antigravity\\brain\\80ab20cb-ec48-43ef-ad38-d68e79241c97\\phase7_evidence'
+  process.env.FRAMELY_EVIDENCE_DIR ||
+    path.join(os.tmpdir(), 'framely-playwright-evidence', 'phase7_evidence')
 );
 
 function attachRuntimeGuards(page: Page) {
@@ -203,6 +205,7 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
         media: {
           screenBlobId: 'scr_imp',
           webcamBlobId: 'victim_private_blob',
+          originalScreenBlobId: 'victim_private_blob',
           width: 320,
           height: 180,
           durationMs: 4000,
@@ -226,6 +229,38 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
       buffer: maliciousZip,
     });
 
+    await expect(page.getByRole('alert')).toContainText(/missing referenced media/i);
+    expect(await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open('ScreenStudioWebDB');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const tx = db.transaction(['projects', 'mediaBlobs']);
+      const counts = await Promise.all(['projects', 'mediaBlobs'].map((name) =>
+        new Promise<number>((resolve, reject) => {
+          const req = tx.objectStore(name).count();
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        })
+      ));
+      db.close();
+      return counts;
+    })).toEqual([1, 1]);
+
+    // Exercise the untrusted title and chapter in a complete archive too.
+    const complete = JSON.parse(maliciousProjectJson);
+    delete complete.project.media.webcamBlobId;
+    delete complete.project.media.originalScreenBlobId;
+    await page.locator('input[type="file"][accept*=".framely"]').setInputFiles({
+      name: 'untrusted-title.framely',
+      mimeType: 'application/octet-stream',
+      buffer: buildStoreZipBytes([
+        { name: 'project.json', bytes: Buffer.from(JSON.stringify(complete)) },
+        { name: 'media-index.json', bytes: Buffer.from('{"scr_imp":"video/mp4"}') },
+        { name: 'media/scr_imp', bytes: fixtureBytes },
+      ]),
+    });
     await expect(page.getByRole('button', { name: 'Export Video' })).toBeVisible({ timeout: 20_000 });
 
     const securityState = await page.evaluate(async () => {
@@ -328,10 +363,12 @@ test.describe('Framely Phase 7: Security, Privacy, Integrity & Accessibility Har
     await expect(cards).toHaveCount(1, { timeout: 10_000 });
     const origId = (await cards.first().getAttribute('data-testid'))!.replace('project-card-', '');
 
-    await page.getByTestId(`duplicate-project-${origId}`).click();
+    await page.getByTestId(`project-card-${origId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
     await expect(cards).toHaveCount(2, { timeout: 10_000 });
 
-    await page.getByTestId(`delete-project-${origId}`).click();
+    await page.getByTestId(`project-card-${origId}`).getByRole('button', { name: /^More actions for / }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
     await page.getByTestId('confirm-delete-project-btn').click();
     await expect(cards).toHaveCount(1, { timeout: 10_000 });
 

@@ -1,8 +1,9 @@
 import { StrictMode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import { App } from './App';
-import { SW_UPDATE_EVENT } from './components/common/PwaUpdateToast';
+import { SW_UPDATE_EVENT } from './engine/storage/swUpdateEvents';
 import { StudioErrorBoundary } from './components/common/StudioErrorBoundary';
 import { installNetworkAudit } from './engine/storage/networkAudit';
 
@@ -14,12 +15,13 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       .register('/sw.js')
       .then((reg) => {
         const notifyWaiting = (sw: ServiceWorker | null) => {
-          if (sw) {
+          // A first install can briefly be waiting before claiming the page.
+          if (sw && reg.active && reg.active !== sw && sw.state === 'installed') {
             window.dispatchEvent(new CustomEvent(SW_UPDATE_EVENT, { detail: sw }));
           }
         };
         if (reg.waiting) notifyWaiting(reg.waiting);
-        reg.addEventListener('updatefound', () => {
+        const observeInstall = () => {
           const installing = reg.installing;
           if (!installing) return;
           installing.addEventListener('statechange', () => {
@@ -27,16 +29,22 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
               notifyWaiting(installing);
             }
           });
-        });
+        };
+        reg.addEventListener('updatefound', observeInstall);
+        observeInstall();
       })
       .catch(() => {});
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <StudioErrorBoundary>
-      <App />
-    </StudioErrorBoundary>
-  </StrictMode>
-);
+// Commit the chosen theme before the render-blocking entry releases first paint.
+const root = createRoot(document.getElementById('root')!);
+flushSync(() => {
+  root.render(
+    <StrictMode>
+      <StudioErrorBoundary>
+        <App />
+      </StudioErrorBoundary>
+    </StrictMode>
+  );
+});

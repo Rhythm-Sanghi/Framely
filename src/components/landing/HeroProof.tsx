@@ -1,364 +1,177 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, VolumeX } from 'lucide-react';
-import { Button } from '../ui';
+import { Pause, Play } from 'lucide-react';
 
-type Version = 'raw' | 'finished';
-const versions = ['finished', 'raw'] as const;
-const mobile = '(max-width: 639px)';
-const media = '/media/showcase/reset';
-const frame = 1 / 30;
-const other = (version: Version): Version => version === 'raw' ? 'finished' : 'raw';
-
-function clampVideoTime(video: HTMLVideoElement, time: number): number {
-  if (!Number.isFinite(time) || time <= 0) return 0;
-  if (Number.isFinite(video.duration) && video.duration > frame) {
-    return Math.min(time, video.duration - frame);
-  }
-  return time;
+interface ShowcaseProps {
+  poster: string;
+  description: string;
+  video: string;
+  hero?: { seconds: number; mobilePoster: string };
 }
 
-function waitForMetadata(video: HTMLVideoElement): Promise<void> {
-  if (video.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(video.duration)) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve, reject) => {
-    const clean = () => {
-      clearTimeout(timer);
-      video.removeEventListener('loadedmetadata', onReady);
-      video.removeEventListener('loadeddata', onReady);
-      video.removeEventListener('error', onFail);
-    };
-    const onReady = () => {
-      if (!Number.isFinite(video.duration)) return;
-      clean();
-      resolve();
-    };
-    const onFail = () => {
-      clean();
-      reject(new Error('Comparison metadata unavailable'));
-    };
-    const timer = window.setTimeout(onFail, 5000);
-    video.addEventListener('loadedmetadata', onReady);
-    video.addEventListener('loadeddata', onReady);
-    video.addEventListener('error', onFail);
-  });
-}
-
-function waitForFrame(video: HTMLVideoElement) {
-  const hasFrame = () => !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
-  if (hasFrame()) return Promise.resolve();
-
-  return new Promise<void>((resolve, reject) => {
-    const events = ['loadeddata', 'canplay', 'seeked', 'timeupdate'];
-    const clean = () => {
-      clearTimeout(timer);
-      for (const event of events) video.removeEventListener(event, ready);
-      video.removeEventListener('error', fail);
-    };
-    const ready = () => {
-      if (!hasFrame()) return;
-      clean();
-      resolve();
-    };
-    const fail = () => {
-      clean();
-      reject(new Error('Comparison frame unavailable'));
-    };
-    const timer = window.setTimeout(fail, 5000);
-    for (const event of events) video.addEventListener(event, ready);
-    video.addEventListener('error', fail);
-  });
-}
-
-async function align(video: HTMLVideoElement, time: number, tolerance = frame / 2): Promise<number> {
-  await waitForMetadata(video);
-  await waitForFrame(video);
-  const destination = clampVideoTime(video, time);
-  if (Math.abs(video.currentTime - destination) > tolerance) {
-    video.currentTime = destination;
-    await waitForFrame(video);
-  }
-  return destination;
-}
-
-export function HeroProof() {
-  const [version, setVersion] = useState<Version>('finished');
-  const [playback, setPlayback] = useState<'ready' | 'playing' | 'paused' | 'ended'>('ready');
-  const [showVideo, setShowVideo] = useState(false);
-  const [position, setPosition] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [switching, setSwitching] = useState(false);
-  const [error, setError] = useState(false);
-  const videos = useRef<Record<Version, HTMLVideoElement | null>>({ finished: null, raw: null });
-  const section = useRef<HTMLElement>(null);
-  const visible = useRef<Version>('finished');
-  const playing = useRef(false);
-  const request = useRef(0);
-  const seeking = useRef(0);
-  const playRequest = useRef(0);
-  const pending = useRef(false);
-  const label = version === 'finished' ? 'finished walkthrough' : 'raw capture';
-  const action = playback === 'playing' ? 'Pause' : playback === 'ended' ? 'Replay' : 'Play';
-
-  function prepare() {
-    const format = window.matchMedia(mobile).matches ? 'phone' : 'wide';
-    for (const item of versions) {
-      const video = videos.current[item];
-      if (!video || video.hasAttribute('src')) continue;
-      video.preload = 'auto';
-      video.src = `${media}/review-queue-${item}-${format}.mp4`;
-      video.load();
-    }
-  }
+export function ProductFrame({ poster, description, video, hero }: ShowcaseProps) {
+  const player = useRef<HTMLVideoElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  const previewUrl = useRef<string | null>(null);
+  const lastPlayingTime = useRef(0);
+  const resumeLoop = useRef(false);
+  const queuedSeek = useRef<number | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [started, setStarted] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(hero?.seconds ?? 0);
+  // WebKit can start the fallback request before React attaches the img to
+  // its picture. Match the initial viewport, then let the sources handle resize.
+  const [fallbackPoster] = useState(() =>
+    hero && matchMedia('(max-width: 620px)').matches ? hero.mobilePoster : poster);
 
   useEffect(() => {
-    const figure = section.current;
-    const pair = videos.current;
-    const stop = () => {
-      playing.current = false;
-      playRequest.current++;
-      for (const video of Object.values(pair)) video?.pause();
-      setPlayback((state) => state === 'playing' ? 'paused' : state);
-    };
-    const observer = typeof IntersectionObserver === 'undefined' || !figure ? null : new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) stop();
-    });
-    if (observer && figure) observer.observe(figure);
-
-    const breakpoint = window.matchMedia(mobile);
-    const onResize = () => {
-      stop();
-      request.current++;
-      seeking.current++;
-      pending.current = false;
-      for (const video of Object.values(pair)) {
-        if (!video?.hasAttribute('src')) continue;
-        video.removeAttribute('src');
-        video.load();
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const pause = () => {
+      if (motion.matches) {
+        lastPlayingTime.current = 0;
+        resumeLoop.current = false;
+        player.current?.pause();
       }
-      setPlayback('ready');
-      setPosition(0);
-      setDuration(0);
-      setShowVideo(false);
-      setSwitching(false);
-      setError(false);
     };
-    breakpoint.addEventListener('change', onResize);
+    motion.addEventListener('change', pause);
     return () => {
-      observer?.disconnect();
-      request.current++;
-      seeking.current++;
-      playRequest.current++;
-      for (const video of Object.values(pair)) video?.pause();
-      breakpoint.removeEventListener('change', onResize);
+      motion.removeEventListener('change', pause);
+      pending.current?.abort();
+      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
     };
   }, []);
 
-  function syncSharedDuration() {
-    const durations = versions
-      .map((v) => videos.current[v]?.duration ?? NaN)
-      .filter((d) => Number.isFinite(d) && d > 0);
-    if (durations.length > 0) {
-      setDuration(Math.min(...durations));
-    }
-  }
-
-  async function selectVersion(next: Version) {
-    if (next === visible.current && !pending.current) return;
-    const serial = ++request.current;
-    setError(false);
-    if (!showVideo || next === visible.current) {
-      pending.current = false;
-      setSwitching(false);
-      visible.current = next;
-      setVersion(next);
-      return;
-    }
-    const source = videos.current[visible.current];
-    const target = videos.current[next];
-    if (!source || !target) return;
-    pending.current = true;
-    setSwitching(true);
-    try {
-      await Promise.all([waitForMetadata(source), waitForMetadata(target)]);
-      if (serial !== request.current) return;
-      await waitForFrame(source);
-      if (serial !== request.current) return;
-      const shouldResumePlay = playing.current && !source.ended;
-      const tolerance = shouldResumePlay ? frame * 1.5 : frame / 2;
-
-      // Keep the visible stream running while seeking the shadow stream to the valid matching timestamp.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const requestedTime = source.currentTime;
-        const targetDestination = await align(target, requestedTime, tolerance);
-        if (serial !== request.current) return;
-
-        if (!shouldResumePlay && !source.paused) {
-          source.pause();
-        }
-        if (!shouldResumePlay && Math.abs(source.currentTime - targetDestination) > tolerance) {
-          await align(source, targetDestination, tolerance);
-          if (serial !== request.current) return;
-        }
-
-        const expectedNow = clampVideoTime(target, source.currentTime);
-        const matchWindow = shouldResumePlay ? frame * 1.5 : frame;
-        if (!source.seeking && Math.abs(target.currentTime - expectedNow) <= matchWindow) {
-          const activePlay = playing.current && !source.ended;
-          if (activePlay && target.paused && !target.ended) {
-            await target.play().catch(() => undefined);
-          }
-          if (serial !== request.current) return;
-          visible.current = next;
-          setVersion(next);
-          setPosition(target.currentTime);
-          if (!activePlay) {
-            setPlayback(source.ended || target.ended ? 'ended' : 'paused');
-          }
-          return;
-        }
-      }
-      setError(true);
-    } catch {
-      if (serial === request.current) setError(true);
-    } finally {
-      if (serial === request.current) {
-        pending.current = false;
-        setSwitching(false);
-      }
-    }
-  }
-
   async function togglePlayback() {
-    if (playing.current) {
-      playing.current = false;
-      playRequest.current++;
-      for (const video of Object.values(videos.current)) video?.pause();
-      setPlayback('paused');
+    const media = player.current;
+    if (!media || pending.current) return;
+    resumeLoop.current = false;
+    lastPlayingTime.current = 0;
+    if (!media.paused) {
+      media.pause();
       return;
     }
-    setError(false);
-    prepare();
-    const active = videos.current[visible.current];
-    const alternate = videos.current[other(visible.current)];
-    if (!active || !alternate) return;
-    if (active.ended || playback === 'ended') {
-      active.currentTime = 0;
-      alternate.currentTime = 0;
-    }
-    const serial = ++playRequest.current;
-    playing.current = true;
     try {
-      // Start both muted streams in the same user gesture. Only one is visible.
-      const primary = active.play();
-      void alternate.play().catch(() => undefined);
-      await primary;
-      const selected = videos.current[visible.current];
-      if (selected && selected !== active) await align(selected, active.currentTime);
-      if (serial !== playRequest.current) return;
-      setShowVideo(true);
-      setPlayback('playing');
-    } catch {
-      if (serial !== playRequest.current) return;
-      playing.current = false;
-      alternate.pause();
-      setPlayback(showVideo ? 'paused' : 'ready');
-      setError(true);
+      // Workers can return the full MP4 for Range requests. A local URL makes
+      // the small, user-requested showcase seekable even on those responses.
+      if (hero && !media.hasAttribute('src')) {
+        const request = new AbortController();
+        pending.current = request;
+        setLoading(true);
+        const response = await fetch(video, { signal: request.signal });
+        if (!response.ok) throw new Error('Preview unavailable');
+        const clip = await response.blob();
+        if (request.signal.aborted) return;
+        previewUrl.current = URL.createObjectURL(clip);
+        media.src = previewUrl.current;
+      }
+      try {
+        await media.play();
+      } catch (error) {
+        // Some WebKit builds can decode this MP4 over HTTP but reject blob URLs.
+        // Retry the public asset once and keep that source on subsequent plays.
+        if (!previewUrl.current || player.current !== media ||
+            !(error instanceof DOMException && error.name === 'NotSupportedError')) throw error;
+        URL.revokeObjectURL(previewUrl.current);
+        previewUrl.current = null;
+        media.src = video;
+        await media.play();
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setFailed(true);
+    } finally {
+      pending.current = null;
+      setLoading(false);
     }
   }
 
-  async function seek(time: number) {
-    const serial = ++seeking.current;
-    const current = videos.current[visible.current];
-    const shadow = videos.current[other(visible.current)];
-    if (!current || !shadow) return;
-    setPosition(time);
-    setError(false);
-    try {
-      await Promise.all([align(current, time), align(shadow, time)]);
-      if (serial !== seeking.current) return;
-      setPosition(current.currentTime);
-      if (!playing.current) setPlayback(current.ended ? 'ended' : 'paused');
-    } catch {
-      if (serial !== seeking.current) return;
-      setPosition(current.currentTime);
-      setError(true);
-    }
-  }
-
-  function updatePosition(item: Version, video: HTMLVideoElement) {
-    if (item !== visible.current || video.seeking) return;
-    setPosition(video.currentTime);
-    const alternate = videos.current[other(item)];
-    if (playing.current && !pending.current && alternate && !alternate.seeking
-      && alternate.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-      && Math.abs(alternate.currentTime - video.currentTime) > frame * 2) {
-      alternate.currentTime = video.currentTime;
-    }
-  }
-
+  const lengthLabel = Math.round(duration) + 's preview';
+  const action = playing ? 'Pause' : loading ? 'Loading…' : hero ? 'Watch the edit' : 'Play';
   return (
-    <figure ref={section} className="relative min-w-0 overflow-hidden rounded-[var(--radius-media)] border border-[var(--border-subtle)] bg-[var(--bg-panel)] shadow-[0_28px_72px_-48px_rgba(122,137,215,0.55)]">
-      <div role="group" aria-label="Compare the recording and export" aria-busy={switching}
-        className="grid grid-cols-2 gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-chrome)] p-1.5 sm:flex">
-        {versions.map((item) => (
-          <Button key={item} variant={item === version ? 'secondary' : 'ghost'} selected={item === version}
-            aria-pressed={item === version} className="min-h-10" onClick={() => void selectVersion(item)}>
-            {item === 'finished' ? 'Finished walkthrough' : 'Raw capture'}
-          </Button>
-        ))}
+    <figure className={hero ? 'product-frame flagship' : 'product-frame'}>
+      <div>
+        <picture>
+          {hero && <source media="(max-width: 620px)" srcSet={hero.mobilePoster} />}
+          {hero && <source srcSet={poster} />}
+          <img alt={description} src={hero ? fallbackPoster : poster} loading={hero ? 'eager' : 'lazy'}
+            fetchPriority={hero ? 'high' : 'auto'} />
+        </picture>
+        {!failed && <video ref={player} muted playsInline loop preload="none" aria-label={description}
+          hidden={!started} src={hero ? undefined : video}
+          onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
+          onTimeUpdate={event => {
+            const media = event.currentTarget;
+            if (!media.paused) lastPlayingTime.current = media.currentTime;
+            if (hero) setTime(media.currentTime);
+          }}
+          onPlaying={event => {
+            lastPlayingTime.current = event.currentTarget.currentTime;
+            setPlaying(true);
+            setStarted(true);
+          }}
+          onPause={event => {
+            const media = event.currentTarget;
+            // Windows WebKit pauses at zero during the native loop seek.
+            // Never resume an explicit pause, a user seek or a hidden page.
+            resumeLoop.current = media.loop && media.currentTime < 0.1 &&
+              lastPlayingTime.current > media.duration - 0.6 && !document.hidden;
+            lastPlayingTime.current = 0;
+            setPlaying(false);
+          }}
+          onSeeked={event => {
+            const media = event.currentTarget;
+            if (queuedSeek.current !== null) {
+              const next = queuedSeek.current;
+              queuedSeek.current = null;
+              media.currentTime = next;
+              return;
+            }
+            const retry = resumeLoop.current;
+            resumeLoop.current = false;
+            if (retry && media.paused && media.currentTime < 0.1 && !document.hidden) {
+              void media.play().catch(() => setPlaying(false));
+            }
+          }}
+          onError={() => {
+            // While starting the hero, play() handles rejection and the HTTP retry.
+            if (!pending.current) setFailed(true);
+          }} />}
       </div>
-      <div data-testid="hero-media-stage" className="relative aspect-[9/16] bg-[var(--bg-stage)] sm:aspect-video">
-        {versions.map((item) => (
-          <div key={item} aria-hidden={item !== version}
-            className={`absolute inset-0 ${item === 'raw'
-              ? `z-[1] ${version === 'raw' ? 'opacity-100' : 'opacity-0'}`
-              : ''}`}>
-            <picture>
-              <source media={mobile} srcSet={`${media}/review-queue-${item}-phone.webp`} width={540} height={960} />
-              <img src={`${media}/review-queue-${item}-wide.webp`} width={1280} height={720}
-                alt={item === 'finished' ? 'The review filter and the two remaining checks in the finished tutorial' : 'The same moment in the full review workspace recording'}
-                loading={item === 'raw' ? 'lazy' : undefined}
-                decoding="async"
-                fetchPriority={item === 'finished' ? 'high' : 'low'}
-                className={`absolute inset-0 h-full w-full object-contain ${showVideo ? 'invisible' : ''}`} />
-            </picture>
-            <video ref={(element) => { videos.current[item] = element; }} data-version={item}
-              muted playsInline preload="none"
-              aria-label={item === 'finished' ? 'Finished walkthrough' : 'Raw capture'}
-              onLoadedMetadata={() => syncSharedDuration()}
-              onTimeUpdate={(event) => updatePosition(item, event.currentTarget)}
-              onEnded={() => {
-                if (item !== visible.current) return;
-                playing.current = false;
-                videos.current[other(item)]?.pause();
-                setPlayback('ended');
-              }}
-              className={`absolute inset-0 h-full w-full object-contain ${showVideo ? '' : 'invisible'}`} />
-          </div>
-        ))}
-      </div>
-      <figcaption className="border-t border-[var(--border-subtle)] px-3.5 py-2 sm:px-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-sm font-medium">See which checks still need review.</p>
-            <span className="mt-1 inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-              <VolumeX className="size-3.5" aria-hidden="true" /> Silent walkthrough
-            </span>
-          </div>
-          <Button variant="secondary" size="lg" className="absolute right-3 top-16 z-10 min-h-11 shrink-0 sm:static"
-            onClick={() => void togglePlayback()} aria-label={`${action} ${label}`}
-            iconLeft={action === 'Pause' ? <Pause className="size-4" /> : action === 'Replay' ? <RotateCcw className="size-4" /> : <Play className="size-4" />}>
-            {action}
-          </Button>
-        </div>
-        {showVideo && Number.isFinite(duration) && duration > 0 && (
-          <input type="range" aria-label="Walkthrough position" aria-valuetext={`${position.toFixed(1)} of ${duration.toFixed(1)} seconds`}
-            min={0} max={Math.max(0, duration - frame)} step={frame} value={position} onChange={(event) => void seek(event.currentTarget.valueAsNumber)}
-            className="mt-2 block h-7 w-full cursor-pointer accent-[var(--brand-periwinkle)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-focus)]" />
-        )}
-        {error && <p role="status" className="text-xs text-[var(--status-error-text)]">The matching frame could not load. Try again.</p>}
-      </figcaption>
+      {failed ? <span className="frame-error" role="status">Video unavailable</span> :
+        <button className="frame-toggle"
+          aria-label={hero ? undefined : action + ' ' + description}
+          aria-busy={loading}
+          onClick={() => void togglePlayback()}>
+          {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+          {hero && <>{action} <span>{lengthLabel}</span><span className="sr-only"> {description}</span></>}
+        </button>}
+      {hero && started && !failed && <input type="range" aria-label="Seek preview"
+        min={0} max={duration - 0.05} step={0.1} value={time}
+        aria-valuetext={time.toFixed(1) + ' seconds'}
+        onChange={event => {
+          // Seeking to the exact end of a looping video rewinds it.
+          resumeLoop.current = false;
+          lastPlayingTime.current = 0;
+          const next = event.target.valueAsNumber;
+          setTime(next);
+          // WebKit may drop a second seek while decoding the preceding one.
+          const media = player.current;
+          if (media?.seeking) queuedSeek.current = next;
+          else if (media) media.currentTime = next;
+        }} />}
+      {hero && started && !failed && (
+        <a className="preview-link" href={video} target="_blank" rel="noopener noreferrer">
+          Open video<span className="sr-only"> in a new tab</span>
+        </a>
+      )}
     </figure>
   );
+}
+
+export function HeroProof() {
+  return <ProductFrame hero={{ seconds: 15, mobilePoster: "/media/showcase/campaign/feature-review-mobile.webp" }}
+    poster="/media/showcase/campaign/studio-edit.webp"
+    description="Zooming in on a release checklist, comparing Studio Looks and playing the finished video"
+    video="/media/showcase/campaign/studio-edit.mp4" />;
 }

@@ -1,5 +1,5 @@
 import { AlertTriangle, Archive } from 'lucide-react';
-import { UNREDACTED_ARCHIVE_WARNING } from '../../engine/storage/projectArchive';
+import { UNREDACTED_ARCHIVE_WARNING } from '../../engine/storage/privacyArchiveHelpers';
 import { Button, Dialog } from '../ui';
 
 export function ArchiveDisclosureDialog({

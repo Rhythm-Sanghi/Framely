@@ -160,6 +160,7 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(f
       disabled={isDisabled}
       aria-pressed={active || undefined}
       aria-busy={loading || undefined}
+      aria-keyshortcuts={shortcut}
       className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-sm)] border text-xs font-medium whitespace-nowrap select-none transition-colors duration-[var(--dur-hover)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${toneClass} ${className}`}
       {...rest}
     >

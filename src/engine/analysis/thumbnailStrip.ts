@@ -83,7 +83,7 @@ export async function extractClipFilmstrip(
 
   const task = (async (): Promise<FilmstripFrame[]> => {
     const rec = await loadMediaBlob(blobId);
-    if (!rec || rec.blob.size === 0 || signal?.aborted) {
+    if (!rec || rec.blob.size === 0 || rec.mimeType.startsWith('audio/') || signal?.aborted) {
       onProgress?.([], 'unavailable');
       return [];
     }

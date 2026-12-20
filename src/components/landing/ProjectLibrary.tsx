@@ -1,10 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
-  Clock,
+  ArrowUpRight,
+  AudioLines,
+  Check,
+  ChevronDown,
+  CircleDot,
+  Ellipsis,
   Copy,
   Film,
-  FolderOpen,
+  ListFilter,
+  LockKeyhole,
+  Play,
   HardDrive,
   Pencil,
   Pin,
@@ -12,22 +19,35 @@ import {
   Search,
   Trash2,
   Upload,
-  Video,
+  PinOff,
   X,
 } from 'lucide-react';
 import {
   countSharedMediaReferences,
+  OPFS_EXPORT_NAME,
   loadMediaBlob,
   type OrphanedRecordingSession,
   type StorageBreakdownReport,
 } from '../../db/database';
-import { getEditedDurationMs } from '../../store/useProjectStore';
+import { getEditedDurationMs } from '../../store/useProjectStoreBase';
 import type { Project } from '../../types/project';
 import {
   projectHasPrivacyOverlays,
   UNREDACTED_ARCHIVE_WARNING,
-} from '../../engine/storage/projectArchive';
-import { Button, Dialog, EmptyState, ErrorState, IconButton, Skeleton } from '../ui';
+} from '../../engine/storage/privacyArchiveHelpers';
+import {
+  clearAiModelCache,
+  getAiModelCacheSummary,
+  type AiModelCacheSummary,
+} from '../../engine/storage/aiModelCache';
+import {
+  describeStoragePersistence,
+  getStoragePersistenceStatus,
+  requestPersistentStorageOnce,
+  type StoragePersistenceStatus,
+} from '../../engine/storage/storagePersistence';
+import { Button, Dialog, EmptyState, ErrorState, DropdownMenu, Skeleton } from '../ui';
+import './projectLibrary.css';
 
 const thumbnailCache = new Map<string, string>();
 
@@ -105,8 +125,8 @@ function ProjectThumbnail({
         if (cancelled || video.videoWidth <= 0 || video.videoHeight <= 0) return;
 
         const canvas = document.createElement('canvas');
-        canvas.width = 320;
-        canvas.height = 180;
+        canvas.width = 640;
+        canvas.height = 360;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
@@ -160,6 +180,20 @@ function ProjectThumbnail({
 
 export type ProjectSortMode = 'updated' | 'created' | 'opened' | 'name';
 
+export interface LibraryReturn {
+  id: string;
+  search?: string;
+  sort?: ProjectSortMode;
+}
+
+function editedDate(timestamp: number) {
+  const date = new Date(timestamp);
+  if (date.toDateString() === new Date().toDateString()) {
+    return 'today at ' + date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 export interface ProjectLibraryProps {
   projects: Project[];
   isLoading: boolean;
@@ -168,16 +202,19 @@ export interface ProjectLibraryProps {
   isRecovering: boolean;
   storageInfo: { usageBytes: number; quotaBytes: number | null } | null;
   storageBreakdown: StorageBreakdownReport | null;
-  supportsDisplayCapture: boolean;
+  returnTo: LibraryReturn | null;
+  recordLabel: string | null;
+  isImporting: boolean;
+  isGeneratingDemo: boolean;
   onRetryLoad: () => void;
   onStartRecording: () => void;
   onImportClick: () => void;
   onLaunchDemo: () => void;
-  onOpenProject: (project: Project) => void;
+  onOpenProject: (project: Project, filters: Pick<LibraryReturn, 'search' | 'sort'>) => void;
   onRenameProject: (project: Project, nextTitle: string) => Promise<void>;
-  onDuplicateProject: (e: React.MouseEvent, project: Project) => Promise<void>;
-  onTogglePinProject: (e: React.MouseEvent, project: Project) => Promise<void>;
-  onExportArchive: (e: React.MouseEvent, project: Project) => void;
+  onDuplicateProject: (project: Project) => Promise<void>;
+  onTogglePinProject: (project: Project) => Promise<void>;
+  onExportArchive: (project: Project) => void;
   onDeleteProject: (project: Project) => Promise<void>;
   onRecoverSession: (sessionId: string) => void;
   onDiscardSession: (sessionId: string) => void;
@@ -192,7 +229,10 @@ export function ProjectLibrary({
   isRecovering,
   storageInfo,
   storageBreakdown,
-  supportsDisplayCapture,
+  returnTo,
+  recordLabel,
+  isImporting,
+  isGeneratingDemo,
   onRetryLoad,
   onStartRecording,
   onImportClick,
@@ -210,9 +250,37 @@ export function ProjectLibrary({
   const [showStorageTools, setShowStorageTools] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<ProjectSortMode>('updated');
+  const [searchQuery, setSearchQuery] = useState(() => {
+    const title = projects.find(project => project.id === returnTo?.id)?.title;
+    const search = returnTo?.search ?? '';
+    return title?.toLowerCase().includes(search.trim().toLowerCase()) ? search : '';
+  });
+  const [sortBy, setSortBy] = useState<ProjectSortMode>(returnTo?.sort ?? 'updated');
+  const [discard, setDiscard] = useState<OrphanedRecordingSession | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const returnButton = useRef<HTMLButtonElement>(null);
+  const renameTrigger = useRef<HTMLElement | null>(null);
+  const [recoveringId, setRecoveringId] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (!returnTo && location.hash !== '#local-projects') return;
+    const target = returnButton.current ?? heading.current;
+    target?.focus({ preventScroll: true });
+    heading.current?.closest('section')?.scrollIntoView();
+    returnButton.current?.closest('article')?.scrollIntoView({ block: 'nearest' });
+  }, [returnTo]);
+
+  const clearSearch = () => {
+    setSearchQuery('');
+    searchInput.current?.focus();
+  };
+
   const [opfsSummary, setOpfsSummary] = useState<{ count: number; bytes: number } | null>(null);
+  const [persistenceStatus, setPersistenceStatus] = useState<StoragePersistenceStatus | null>(null);
+  const [isRequestingPersist, setIsRequestingPersist] = useState(false);
+  const [aiCacheSummary, setAiCacheSummary] = useState<AiModelCacheSummary | null>(null);
+  const [isClearingAiCache, setIsClearingAiCache] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<{
     project: Project;
     exclusiveBlobCount: number;
@@ -224,7 +292,13 @@ export function ProjectLibrary({
   useEffect(() => {
     if (!showStorageTools) return;
     let cancelled = false;
-    const inspectOpfs = async () => {
+    const inspectStorageDetails = async () => {
+      void getStoragePersistenceStatus().then((status) => {
+        if (!cancelled) setPersistenceStatus(status);
+      });
+      void getAiModelCacheSummary().then((summary) => {
+        if (!cancelled) setAiCacheSummary(summary);
+      });
       try {
         if (!navigator.storage?.getDirectory) return;
         const root = await navigator.storage.getDirectory();
@@ -235,7 +309,7 @@ export function ProjectLibrary({
         let count = 0;
         let bytes = 0;
         for await (const [name, handle] of entries.call(root)) {
-          if (!/^framely_stream_/i.test(name)) continue;
+          if (!OPFS_EXPORT_NAME.test(name)) continue;
           if (handle.kind === 'file') {
             const file = await (handle as FileSystemFileHandle).getFile().catch(() => null);
             count += 1;
@@ -247,11 +321,11 @@ export function ProjectLibrary({
         if (!cancelled) setOpfsSummary(null);
       }
     };
-    void inspectOpfs();
+    void inspectStorageDetails();
     return () => {
       cancelled = true;
     };
-  }, [showStorageTools, projects.length]);
+  }, [showStorageTools, projects.length, storageInfo?.usageBytes]);
 
   const projectSizeMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -288,11 +362,11 @@ export function ProjectLibrary({
     setEditingId(null);
     if (trimmed && trimmed !== proj.title) {
       await onRenameProject(proj, trimmed);
+      if (!trimmed.toLowerCase().includes(searchQuery.trim().toLowerCase())) clearSearch();
     }
   };
 
-  const requestDeleteConfirm = async (e: React.MouseEvent, proj: Project) => {
-    e.stopPropagation();
+  const requestDeleteConfirm = async (proj: Project) => {
     const refs = await countSharedMediaReferences(proj).catch(() => ({
       exclusiveBlobCount: 1,
       sharedBlobCount: 0,
@@ -306,147 +380,85 @@ export function ProjectLibrary({
     setIsDeleting(true);
     try {
       await onDeleteProject(deleteCandidate.project);
+      if (filteredProjects.length === 1) setSearchQuery('');
       setDeleteCandidate(null);
+      requestAnimationFrame(() => (searchInput.current ?? heading.current)?.focus());
     } finally {
       setIsDeleting(false);
     }
   };
 
-  return (
-    <section
-      id="local-projects"
-      aria-labelledby="recent-projects-heading"
-      className="scroll-mt-24 max-w-[1280px] mx-auto px-5 sm:px-8 lg:px-14 py-12 sm:py-20 border-t border-[var(--border-subtle)] space-y-6"
-    >
-      {/* Library Toolbar Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h2
-            id="recent-projects-heading"
-            className="text-[22px] sm:text-[26px] tracking-[-0.02em] font-medium text-[var(--text-primary)] flex items-center gap-2.5"
-          >
-            <FolderOpen className="w-5 h-5 text-[var(--text-accent)] shrink-0" strokeWidth={1.75} />
-            <span>Recent Local Projects</span>
-          </h2>
-          <p className="text-[13px] text-[var(--text-secondary)]">
-            Stored privately in IndexedDB on this browser. Open to continue editing or export a portable <code className="text-[var(--text-primary)]">.framely</code> archive.
-          </p>
-        </div>
+  const showEmptyState = !projects.length && !orphanedSessions.length && !loadError;
+  const importButton = (
+    <button type="button" className={recordLabel ? 'library-import' : 'record-action'}
+      disabled={isImporting} onClick={onImportClick} title="Import video or .framely archive">
+      <Upload size={17} aria-hidden="true" />
+      {isImporting ? 'Importing…' : 'Import'}
+    </button>
+  );
 
-        <div className="flex flex-wrap items-center gap-2">
-          {supportsDisplayCapture && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onStartRecording}
-              iconLeft={<Video className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            >
-              New recording
-            </Button>
-          )}
-          <Button
-            variant="subtle"
-            size="sm"
-            onClick={onImportClick}
-            iconLeft={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
-          >
-            Import video / .framely
-          </Button>
-          <button
-            type="button"
-            onClick={() => setShowStorageTools((v) => !v)}
-            className="h-7 px-2.5 rounded-[var(--radius-sm)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-panel)] transition-colors cursor-pointer"
-          >
-            {showStorageTools ? 'Hide storage details' : 'Manage local cache'}
-          </button>
+  return (
+    <section id="local-projects" aria-labelledby="recent-projects-heading"
+      tabIndex={-1} className="project-library home-width">
+      <div className="library-header">
+        <div>
+          <h2 id="recent-projects-heading" tabIndex={-1} ref={heading}>
+            Project library
+            {projects.length > 0 && <span>{projects.length}</span>}
+          </h2>
+          <div className="library-privacy">
+            <LockKeyhole size={15} aria-hidden="true" />
+            Saved only in this browser
+            <button type="button" onClick={() => setShowStorageTools(!showStorageTools)}
+              aria-expanded={showStorageTools} aria-label={showStorageTools ? 'Hide storage details' : 'Manage storage and manage local cache'}>
+              {showStorageTools ? 'Hide storage' : 'Manage storage'}
+            </button>
+          </div>
         </div>
+        {!showEmptyState && importButton}
       </div>
 
-      {/* Library Search & Sort Controls (visible when projects exist) */}
-      {projects.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="relative flex-1 min-w-[200px] max-w-xs">
-            <Search
-              className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              strokeWidth={1.75}
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search projects..."
-              aria-label="Search local projects"
-              data-testid="project-library-search"
-              className="w-full h-9 pl-8 pr-8 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-focus)]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                aria-label="Clear project search"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2 text-xs">
-            <label htmlFor="project-library-sort" className="text-[var(--text-muted)]">
-              Sort
-            </label>
-            <select
-              id="project-library-sort"
-              aria-label="Sort local projects"
-              data-testid="project-library-sort"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as ProjectSortMode)}
-              className="h-9 px-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
-            >
-              <option value="updated">Last edited</option>
-              <option value="opened">Recently opened</option>
-              <option value="created">Newest created</option>
-              <option value="name">Name (A–Z)</option>
-            </select>
-          </div>
+      {orphanedSessions.length > 0 && (
+        <div data-testid="project-library-recovery" className="library-recovery" aria-label="Recording recovery" role="region">
+          {orphanedSessions.map(session => (
+            <div className="library-session" key={session.sessionId}>
+              <RotateCcw size={21} aria-hidden="true" />
+              <div>
+                <h3>{session.hasAudioOnly ? 'Recover unsaved voice recording' : 'Recover unsaved recording'}</h3>
+                <p>{new Date(session.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} · {formatStorageSize(session.totalBytes)}</p>
+                <p>Recovery depends on the saved parts. If it fails, they stay here until you discard them.</p>
+              </div>
+              <div className="library-session-actions">
+                <Button variant="primary" loading={isRecovering && recoveringId === session.sessionId}
+                  disabled={isRecovering} onClick={() => {
+                    setRecoveringId(session.sessionId);
+                    onRecoverSession(session.sessionId);
+                  }}>
+                  {isRecovering && recoveringId === session.sessionId ? 'Recovering…' : 'Recover project'}
+                </Button>
+                <Button variant="ghost" disabled={isRecovering} onClick={(event) => {
+                  event.currentTarget.focus();
+                  setDiscard(session);
+                }}>Discard</Button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
-      {/* Recovery Banner */}
-      {orphanedSessions.length > 0 && (
-        <div
-          data-testid="project-library-recovery"
-          className="rounded-[var(--radius-md)] border border-[var(--brand-periwinkle)]/45 bg-[var(--bg-panel)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]"
-        >
-          <div className="flex items-center gap-2.5">
-            <RotateCcw className="w-4 h-4 text-[var(--text-accent)] shrink-0" />
-            <div>
-              <p className="font-medium text-[var(--text-primary)]">Recover unsaved recording</p>
-              <p className="text-xs text-[var(--text-secondary)] tabular-nums">
-                Found {orphanedSessions[0].chunkCount} interrupted chunks (
-                {formatStorageSize(orphanedSessions[0].totalBytes)}).
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              loading={isRecovering}
-              onClick={() => onRecoverSession(orphanedSessions[0].sessionId)}
-            >
-              {isRecovering ? 'Recovering...' : 'Recover Project'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={isRecovering}
-              onClick={() => onDiscardSession(orphanedSessions[0].sessionId)}
-            >
-              Discard
-            </Button>
-          </div>
+      <Dialog open={Boolean(discard)} onClose={() => setDiscard(null)} title="Discard this recording?"
+        description={discard ? new Date(discard.timestamp).toLocaleString() + ' · ' + formatStorageSize(discard.totalBytes) : ''}
+        maxWidthClass="max-w-sm">
+        <p className="text-sm">This permanently removes the unsaved recording from this browser.</p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <Button data-autofocus onClick={() => setDiscard(null)}>Cancel</Button>
+          <Button variant="danger" onClick={() => {
+            if (discard) onDiscardSession(discard.sessionId);
+            setDiscard(null);
+            requestAnimationFrame(() => heading.current?.focus());
+          }}>Discard recording</Button>
         </div>
-      )}
+      </Dialog>
 
       {/* Storage Breakdown Disclosure */}
       {showStorageTools && storageBreakdown && (
@@ -455,11 +467,23 @@ export function ProjectLibrary({
           className="rounded-[var(--radius-md)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] p-4 space-y-3 text-xs"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-medium text-[var(--text-primary)] inline-flex items-center gap-2">
+            <div className="font-medium text-[var(--text-primary)] inline-flex flex-wrap items-center gap-2">
               <HardDrive className="w-3.5 h-3.5 text-[var(--text-accent)]" />
-              <span>Local IndexedDB Storage Breakdown</span>
+              <span>Local Storage Breakdown</span>
+              {persistenceStatus && (
+                <span
+                  data-testid="storage-persistence-status"
+                  className="font-mono text-[11px] font-normal whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
+                >
+                  {persistenceStatus === 'persistent'
+                    ? 'Persistent'
+                    : persistenceStatus === 'best-effort'
+                    ? 'Best-effort'
+                    : 'Browser-managed'}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-3 font-mono text-[var(--text-secondary)] tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[var(--text-secondary)] tabular-nums">
               <span>
                 {storageInfo ? formatStorageSize(storageInfo.usageBytes) : '0 KB'} used
                 {storageInfo?.quotaBytes
@@ -469,6 +493,38 @@ export function ProjectLibrary({
                   ? ` · ${storageBreakdown.orphanedCount} orphaned (${formatStorageSize(storageBreakdown.orphanedBytes)})`
                   : ''}
               </span>
+              {persistenceStatus === 'best-effort' && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={isRequestingPersist}
+                  data-testid="request-persistent-storage-btn"
+                  onClick={() => {
+                    setIsRequestingPersist(true);
+                    void requestPersistentStorageOnce({ force: true })
+                      .then((res) => setPersistenceStatus(res.status))
+                      .finally(() => setIsRequestingPersist(false));
+                  }}
+                >
+                  Request Persistence
+                </Button>
+              )}
+              {aiCacheSummary && aiCacheSummary.entryCount > 0 && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  loading={isClearingAiCache}
+                  onClick={() => {
+                    setIsClearingAiCache(true);
+                    void clearAiModelCache()
+                      .then(() => getAiModelCacheSummary())
+                      .then((next) => setAiCacheSummary(next))
+                      .finally(() => setIsClearingAiCache(false));
+                  }}
+                >
+                  Clear AI Models
+                </Button>
+              )}
               <Button variant="subtle" size="sm" onClick={onCleanupOrphans}>
                 Clean Cache
               </Button>
@@ -492,19 +548,48 @@ export function ProjectLibrary({
           )}
 
           <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+            {persistenceStatus ? `${describeStoragePersistence(persistenceStatus)} ` : ''}
             Origin quota above is a browser-wide estimate; per-project numbers reflect exact IndexedDB media blob sizes.
             {storageBreakdown.chunkBytes > 0
-              ? ` Active recovery chunks: ${formatStorageSize(storageBreakdown.chunkBytes)} (protected).`
+              ? ` Recoverable capture chunks: ${formatStorageSize(storageBreakdown.chunkBytes)} (protected).`
               : ''}
             {opfsSummary && opfsSummary.count > 0
               ? ` Temporary OPFS export files: ${opfsSummary.count} (${formatStorageSize(opfsSummary.bytes)}).`
+              : ''}
+            {aiCacheSummary && aiCacheSummary.entryCount > 0
+              ? ` Optional AI models cached: ${aiCacheSummary.entryCount} file(s)${aiCacheSummary.cachedBytes > 0 ? ` (${formatStorageSize(aiCacheSummary.cachedBytes)})` : ''}.`
               : ''}{' '}
-            Export <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
+            Projects are stored privately in IndexedDB in this browser. Export portable <code className="text-[var(--text-secondary)]">.framely</code> archives for long-term backups.
           </p>
         </div>
       )}
 
-      {/* States: Loading / Error / Empty / Document Grid */}
+      {projects.length > 0 && (
+        <div className="library-filters">
+          <div className="library-search">
+            <Search size={17} aria-hidden="true" />
+            <input type="search" value={searchQuery} ref={searchInput}
+              onChange={event => setSearchQuery(event.target.value)} placeholder="Search projects"
+              aria-label="Search local projects" data-testid="project-library-search" />
+            {searchQuery && (
+              <button type="button" aria-label="Clear project search" onClick={clearSearch}>
+                <X size={17} />
+              </button>
+            )}
+          </div>
+          <label className="library-sort">
+            <ListFilter size={17} aria-hidden="true" />
+            <select aria-label="Sort local projects" data-testid="project-library-sort"
+              value={sortBy} onChange={event => setSortBy(event.target.value as ProjectSortMode)}>
+              <option value="updated">Last edited</option>
+              <option value="opened">Recently opened</option>
+              <option value="created">Newest created</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
+            <ChevronDown size={15} aria-hidden="true" />
+          </label>
+        </div>
+      )}
       {isLoading ? (
         <div
           data-testid="project-library-loading"
@@ -529,169 +614,114 @@ export function ProjectLibrary({
           description={loadError}
           onRetry={onRetryLoad}
         />
-      ) : projects.length === 0 ? (
-        <div data-testid="project-library-empty">
-          <EmptyState
-            icon={<FolderOpen className="w-5 h-5" strokeWidth={1.75} />}
-            title="No local recordings yet"
-            description="Capture a new screen session, drop an MP4/WebM/MOV or .framely archive, or launch the interactive studio demo."
-            actionLabel={supportsDisplayCapture ? 'Start first recording' : 'Explore interactive demo'}
-            onAction={supportsDisplayCapture ? onStartRecording : onLaunchDemo}
-          />
+      ) : showEmptyState ? (
+        <div data-testid="project-library-empty" className="library-empty">
+          <div className="library-film" aria-hidden="true"><Play size={24} fill="currentColor" /></div>
+          <h3>Start your first project</h3>
+          <p>{recordLabel ? 'Record something new or import' : 'Import'} a video or a .framely archive.
+            {' '}Your projects will appear here.</p>
+          <div className="library-start">
+            {recordLabel && (
+              <button className="record-action" onClick={onStartRecording}>
+                <CircleDot size={17} aria-hidden="true" />{recordLabel}
+              </button>
+            )}
+            {importButton}
+          </div>
+          <button className="library-demo" disabled={isGeneratingDemo || isImporting || isRecovering}
+            onClick={onLaunchDemo}>{isGeneratingDemo ? 'Preparing demo…' : 'Try the demo'}</button>
         </div>
-      ) : filteredProjects.length === 0 ? (
+      ) : projects.length === 0 ? null : filteredProjects.length === 0 ? (
         <div data-testid="project-library-no-match">
           <EmptyState
             icon={<Search className="w-5 h-5" strokeWidth={1.75} />}
             title="No matching projects"
             description={`No saved projects match "${searchQuery.trim()}".`}
             actionLabel="Clear search"
-            onAction={() => setSearchQuery('')}
+            onAction={clearSearch}
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredProjects.map((proj) => {
-            const editedMs = getEditedDurationMs(proj.clips);
-            const isEditing = editingId === proj.id;
+        <div className="library-grid" data-single={projects.length === 1}>
+          {filteredProjects.map(proj => {
+            const name = proj.title || 'Untitled Project';
+            const audio = proj.media.captureSource === 'audio';
             const mediaBytes = projectSizeMap.get(proj.id);
+            const details = [
+              audio ? 'Voice recording' : proj.media.width + '×' + proj.media.height,
+              !audio && proj.canvasStyle.aspectRatio !== 'auto' && proj.canvasStyle.aspectRatio,
+              proj.media.webcamBlobId && 'Camera',
+              proj.zoomSegments.length > 0 && proj.zoomSegments.length + (proj.zoomSegments.length === 1 ? ' zoom' : ' zooms'),
+              mediaBytes && formatStorageSize(mediaBytes),
+            ].filter(Boolean).join(' · ');
 
             return (
-              <article
-                key={proj.id}
-                data-testid={`project-card-${proj.id}`}
-                tabIndex={0}
-                aria-label={`Open project ${proj.title}`}
-                onClick={() => {
-                  if (!isEditing) onOpenProject(proj);
-                }}
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget || isEditing) return;
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenProject(proj);
-                  }
-                }}
-                className="group rounded-[var(--radius-md)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] hover:border-[var(--brand-periwinkle)]/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] overflow-hidden transition-colors duration-[var(--dur-hover)] cursor-pointer flex flex-col justify-between"
-              >
-                {/* Meaningful Thumbnail Stage */}
-                <div className="relative aspect-video w-full border-b border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-stage)]">
-                  <ProjectThumbnail
-                    blobId={proj.media.screenBlobId}
-                    title={proj.title}
-                  />
-                  <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] font-mono text-[11px] tabular-nums text-[var(--text-primary)] inline-flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-[var(--text-muted)]" />
-                    {formatDuration(editedMs)}
-                  </span>
-                  <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 border border-[var(--border-subtle)] font-mono text-[11px] tabular-nums text-[var(--text-secondary)] uppercase">
-                    {proj.canvasStyle.aspectRatio}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid={`pin-project-${proj.id}`}
-                    aria-label={proj.pinned ? `Unpin ${proj.title}` : `Pin ${proj.title}`}
-                    aria-pressed={Boolean(proj.pinned)}
-                    title={proj.pinned ? 'Pinned project' : 'Pin project'}
-                    onClick={(e) => void onTogglePinProject(e, proj)}
-                    className={`absolute top-2 right-2 size-7 inline-grid place-items-center rounded-[var(--radius-xs)] border transition-colors cursor-pointer ${
-                      proj.pinned
-                        ? 'bg-[var(--action-primary)] border-[var(--action-primary)] text-white'
-                        : 'bg-[var(--bg-canvas)]/85 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] opacity-85 group-hover:opacity-100'
-                    }`}
-                  >
-                    <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
-                </div>
-
-                {/* Metadata + Document Actions */}
-                <div className="p-3.5 space-y-3 flex-1 flex flex-col justify-between">
-                  <div className="space-y-1">
-                    {isEditing ? (
-                      <input
-                        autoFocus
-                        aria-label="Rename project"
-                        value={titleDraft}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setTitleDraft(e.target.value)}
-                        onBlur={() => void commitRename(proj)}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === 'Enter') void commitRename(proj);
-                          if (e.key === 'Escape') setEditingId(null);
-                        }}
-                        className="w-full h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-focus)] text-sm font-medium text-[var(--text-primary)] focus:outline-none"
-                      />
-                    ) : (
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-medium text-[var(--text-primary)] truncate group-hover:text-[var(--text-accent)] transition-colors">
-                          {proj.title}
-                        </h3>
-                        <IconButton
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Rename ${proj.title}`}
-                          title="Rename project"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setTitleDraft(proj.title);
-                            setEditingId(proj.id);
-                          }}
-                          className="opacity-75 group-hover:opacity-100 shrink-0"
-                        >
-                          <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                        </IconButton>
-                      </div>
-                    )}
-                    <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                      {proj.media.width}×{proj.media.height} · {proj.zoomSegments.length} zoom
-                      {proj.zoomSegments.length === 1 ? '' : 's'}
-                      {proj.media.webcamBlobId ? ' · Camera' : ''}
-                      {typeof mediaBytes === 'number' && mediaBytes > 0
-                        ? ` · ${formatStorageSize(mediaBytes)}`
-                        : ''}
-                    </p>
+              <article key={proj.id} data-testid={'project-card-' + proj.id}
+                aria-label={'Open project ' + name} className="library-card">
+                <div className="library-preview">
+                  {audio ? (
+                    <span className="library-audio"><AudioLines size={56} strokeWidth={1.5} />Voice recording</span>
+                  ) : <ProjectThumbnail blobId={proj.media.screenBlobId} title={name} />}
+                  <span className="library-duration">{formatDuration(getEditedDurationMs(proj.clips))}</span>
+                  <div className="library-badges">
+                    {proj.pinned && <span><Pin size={13} fill="currentColor" />Pinned</span>}
+                    {/* Recovery creates proj_rec_ IDs. Titles can change independently. */}
+                    {proj.id.startsWith('proj_rec_') && <span className="library-recovered"><RotateCcw size={14} />Recovered</span>}
                   </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--divider-subtle)] text-xs text-[var(--text-secondary)]">
-                    <span className="tabular-nums text-[var(--text-muted)]">
-                      {new Date(proj.updatedAt).toLocaleDateString()}
-                    </span>
-
-                    <div className="flex items-center gap-0.5 flex-wrap justify-end">
-                      <button
-                        type="button"
-                        data-testid={`duplicate-project-${proj.id}`}
-                        aria-label={`Duplicate ${proj.title}`}
-                        onClick={(e) => void onDuplicateProject(e, proj)}
-                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-                        title="Duplicate project without copying source video bytes"
-                      >
-                        <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        <span>Duplicate</span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Export archive for ${proj.title}`}
-                        onClick={(e) => onExportArchive(e, proj)}
-                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
-                        title="Export .framely portable archive"
-                      >
-                        <Archive className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        <span>Archive</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`delete-project-${proj.id}`}
-                        aria-label={`Delete ${proj.title}`}
-                        onClick={(e) => void requestDeleteConfirm(e, proj)}
-                        className="inline-flex items-center gap-1 min-h-9 sm:min-h-7 px-2 py-1 rounded-[var(--radius-xs)] text-xs text-[var(--text-secondary)] hover:text-[var(--status-error-text)] hover:bg-[var(--status-error)]/10 transition-colors cursor-pointer"
-                        title="Delete project"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        <span>Delete</span>
-                      </button>
-                    </div>
+                </div>
+                <div className="library-info">
+                  <div className="library-title">
+                    {editingId === proj.id ? (
+                      <div className="library-rename">
+                        <input autoFocus aria-label="Rename project" value={titleDraft}
+                          onFocus={event => event.target.select()}
+                          onChange={event => setTitleDraft(event.target.value)}
+                          onBlur={() => void commitRename(proj)}
+                          onKeyDown={event => {
+                            if (event.nativeEvent.isComposing) return;
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              renameTrigger.current?.focus();
+                            }
+                            if (event.key === 'Escape') {
+                              setEditingId(null);
+                              requestAnimationFrame(() => renameTrigger.current?.focus());
+                            }
+                          }} />
+                        <button aria-label="Save project name" onMouseDown={event => event.preventDefault()}
+                          onClick={() => renameTrigger.current?.focus()}><Check size={18} /></button>
+                      </div>
+                    ) : (
+                      <h3 title={name}>{name}</h3>
+                    )}
+                    <DropdownMenu label={'Actions for ' + name} surfaceClassName="framely-surface library-menu"
+                      trigger={({ open, toggle }) => (
+                        <button type="button" aria-label={'More actions for ' + name}
+                          aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+                          <Ellipsis size={21} />
+                        </button>
+                      )}
+                      items={[
+                        { id: 'rename', label: 'Rename', icon: <Pencil size={16} />, onSelect: () => {
+                          renameTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                          setTitleDraft(name);
+                          setEditingId(proj.id);
+                        } },
+                        { id: 'pin', label: proj.pinned ? 'Unpin' : 'Pin', icon: proj.pinned ? <PinOff size={16} /> : <Pin size={16} />,
+                          onSelect: () => void onTogglePinProject(proj) },
+                        { id: 'duplicate', label: 'Duplicate', icon: <Copy size={16} />, onSelect: () => void onDuplicateProject(proj) },
+                        { id: 'archive', label: 'Export .framely', icon: <Archive size={16} />, onSelect: () => onExportArchive(proj) },
+                        { id: 'delete', label: 'Delete', icon: <Trash2 size={16} />, danger: true, onSelect: () => void requestDeleteConfirm(proj) },
+                      ]} />
+                  </div>
+                  <div className="library-details">{details}</div>
+                  <div className="library-meta">
+                    <span title={details}>Edited {editedDate(proj.updatedAt)}</span>
+                    <button type="button" className="library-open" title={name + ' · ' + details} aria-label={'Open project ' + name}
+                      ref={returnTo?.id === proj.id ? returnButton : undefined}
+                      onClick={() => onOpenProject(proj, { search: searchQuery, sort: sortBy })}>
+                      Open<span> project</span><ArrowUpRight size={17} />
+                    </button>
                   </div>
                 </div>
               </article>
@@ -741,7 +771,7 @@ export function ProjectLibrary({
                 variant="subtle"
                 size="sm"
                 iconLeft={<Archive className="w-3.5 h-3.5" />}
-                onClick={(e) => onExportArchive(e, deleteCandidate.project)}
+                onClick={() => onExportArchive(deleteCandidate.project)}
               >
                 Backup .framely first
               </Button>
