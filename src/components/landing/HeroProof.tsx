@@ -12,6 +12,9 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
   const player = useRef<HTMLVideoElement>(null);
   const pending = useRef<AbortController | null>(null);
   const previewUrl = useRef<string | null>(null);
+  const lastPlayingTime = useRef(0);
+  const resumeLoop = useRef(false);
+  const queuedSeek = useRef<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [started, setStarted] = useState(false);
@@ -26,7 +29,11 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
   useEffect(() => {
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const pause = () => {
-      if (motion.matches) player.current?.pause();
+      if (motion.matches) {
+        lastPlayingTime.current = 0;
+        resumeLoop.current = false;
+        player.current?.pause();
+      }
     };
     motion.addEventListener('change', pause);
     return () => {
@@ -39,6 +46,8 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
   async function togglePlayback() {
     const media = player.current;
     if (!media || pending.current) return;
+    resumeLoop.current = false;
+    lastPlayingTime.current = 0;
     if (!media.paused) {
       media.pause();
       return;
@@ -91,9 +100,39 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
         {!failed && <video ref={player} muted playsInline loop preload="none" aria-label={description}
           hidden={!started} src={hero ? undefined : video}
           onLoadedMetadata={event => setDuration(event.currentTarget.duration)}
-          onTimeUpdate={hero ? event => setTime(event.currentTarget.currentTime) : undefined}
-          onPlaying={() => { setPlaying(true); setStarted(true); }}
-          onPause={() => setPlaying(false)}
+          onTimeUpdate={event => {
+            const media = event.currentTarget;
+            if (!media.paused) lastPlayingTime.current = media.currentTime;
+            if (hero) setTime(media.currentTime);
+          }}
+          onPlaying={event => {
+            lastPlayingTime.current = event.currentTarget.currentTime;
+            setPlaying(true);
+            setStarted(true);
+          }}
+          onPause={event => {
+            const media = event.currentTarget;
+            // Windows WebKit pauses at zero during the native loop seek.
+            // Never resume an explicit pause, a user seek or a hidden page.
+            resumeLoop.current = media.loop && media.currentTime < 0.1 &&
+              lastPlayingTime.current > media.duration - 0.6 && !document.hidden;
+            lastPlayingTime.current = 0;
+            setPlaying(false);
+          }}
+          onSeeked={event => {
+            const media = event.currentTarget;
+            if (queuedSeek.current !== null) {
+              const next = queuedSeek.current;
+              queuedSeek.current = null;
+              media.currentTime = next;
+              return;
+            }
+            const retry = resumeLoop.current;
+            resumeLoop.current = false;
+            if (retry && media.paused && media.currentTime < 0.1 && !document.hidden) {
+              void media.play().catch(() => setPlaying(false));
+            }
+          }}
           onError={() => {
             // While starting the hero, play() handles rejection and the HTTP retry.
             if (!pending.current) setFailed(true);
@@ -112,9 +151,14 @@ export function ProductFrame({ poster, description, video, hero }: ShowcaseProps
         aria-valuetext={time.toFixed(1) + ' seconds'}
         onChange={event => {
           // Seeking to the exact end of a looping video rewinds it.
+          resumeLoop.current = false;
+          lastPlayingTime.current = 0;
           const next = event.target.valueAsNumber;
           setTime(next);
-          if (player.current) player.current.currentTime = next;
+          // WebKit may drop a second seek while decoding the preceding one.
+          const media = player.current;
+          if (media?.seeking) queuedSeek.current = next;
+          else if (media) media.currentTime = next;
         }} />}
       {hero && started && !failed && (
         <a className="preview-link" href={video} target="_blank" rel="noopener noreferrer">

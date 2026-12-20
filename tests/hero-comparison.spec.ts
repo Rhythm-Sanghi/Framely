@@ -183,3 +183,26 @@ test('the hero retries over HTTP if a browser cannot decode local MP4 URLs', asy
   await expect(button).toHaveAccessibleName(/^Pause /);
   await expect(clip).toHaveAttribute('src', '/media/showcase/campaign/studio-edit.mp4');
 });
+
+test('the showcase continues across the loop boundary and respects a paused rewind', async ({ page }) => {
+  await page.goto('/');
+  const hero = page.locator('.flagship');
+  const button = hero.getByRole('button');
+  const clip = hero.locator('video');
+  const seek = hero.getByRole('slider');
+  await button.press('Enter');
+  await expect(button).toHaveAccessibleName(/^Pause /);
+  await button.press('Space');
+  await seek.fill('14.1');
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(14);
+  await button.press('Enter');
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) =>
+    !v.paused && v.currentTime > 0.25 && v.currentTime < 5), { timeout: 7000 }).toBe(true);
+  await button.press('Space');
+  await seek.press('End');
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(14);
+  await seek.press('Home');
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime < 0.1)).toBe(true);
+  await expect(clip).toHaveJSProperty('paused', true);
+  await expect(button).toHaveAccessibleName(/^Watch the edit /);
+});
