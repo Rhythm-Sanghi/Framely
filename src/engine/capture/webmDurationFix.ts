@@ -26,6 +26,7 @@ export interface WebmInspection {
     sizeUnknown: boolean;
     declaredSize: number | null;
     headerLen: number;
+    seekable: boolean;
   }[];
 }
 
@@ -133,10 +134,30 @@ function minimalUintBytes(val: number): Uint8Array {
   return new Uint8Array(bytes);
 }
 
-/**
- * Inspects a WebM Blob's EBML header, Segment Info, Tracks, Cues, and Cluster timecodes
- * using bounded slices (zero full-file memory load).
- */
+// MediaRecorder can start a Cluster with audio followed by a dependent video
+// frame. Only advertise a video seek point when its first video block is a key.
+// If the prefix is inconclusive, the decoder can use the previous cue.
+function startsWithVideoKeyframe(prefix: Uint8Array, pos: number, videoTrack: number): boolean {
+  while (pos < prefix.length) {
+    const id = readEbmlId(prefix, pos);
+    if (!id || id.id === 0xa0 || id.id === 0x1f43b675) return false;
+    const size = readEbmlVintSize(prefix, pos + id.len);
+    if (!size || size.unknown) return false;
+    const payload = pos + id.len + size.len;
+    if (id.id === 0xa3) {
+      const track = readEbmlVintSize(prefix, payload);
+      if (!track || size.size < track.len + 3) return false;
+      if (track.size === videoTrack) {
+        const flags = payload + track.len + 2;
+        return flags < prefix.length && (prefix[flags] & 0x80) !== 0;
+      }
+    }
+    pos = payload + size.size;
+  }
+  return false;
+}
+
+/** Inspect metadata and seek points in bounded slices without loading the whole file. */
 export async function inspectWebmMetadata(blob: Blob): Promise<WebmInspection> {
   const emptyResult: WebmInspection = {
     isWebm: false,
@@ -293,14 +314,8 @@ export async function inspectWebmMetadata(blob: Blob): Promise<WebmInspection> {
     videoTrackNumber = firstAudioTrackNumber;
   }
 
-  // Walk Clusters sequentially via tiny 32-byte header slices
-  const clusters: {
-    fileOffset: number;
-    timecodeTicks: number;
-    sizeUnknown: boolean;
-    declaredSize: number | null;
-    headerLen: number;
-  }[] = [];
+  // Bound memory even for large files and skip over compressed frame data.
+  const clusters: WebmInspection['clusters'] = [];
   let clustersEndOffset = segmentEnd;
   if (firstClusterOffset > 0) {
     let cPos = firstClusterOffset;
@@ -308,7 +323,7 @@ export async function inspectWebmMetadata(blob: Blob): Promise<WebmInspection> {
     while (cPos + 8 < segmentEnd && guard < 100_000) {
       guard++;
       const hdr = new Uint8Array(
-        await blob.slice(cPos, Math.min(segmentEnd, cPos + 32)).arrayBuffer()
+        await blob.slice(cPos, Math.min(segmentEnd, cPos + (hasVideoTrackEntry ? 4096 : 32))).arrayBuffer()
       );
       const cid = readEbmlId(hdr, 0);
       if (!cid) break;
@@ -342,6 +357,12 @@ export async function inspectWebmMetadata(blob: Blob): Promise<WebmInspection> {
         sizeUnknown: csize.unknown,
         declaredSize: csize.unknown ? null : csize.size,
         headerLen: payloadRel,
+        seekable: clusters.length === 0 || !hasVideoTrackEntry ||
+          startsWithVideoKeyframe(
+            csize.unknown ? hdr : hdr.subarray(0, payloadRel + csize.size),
+            payloadRel,
+            videoTrackNumber
+          ),
       });
 
       if (csize.unknown) {
@@ -566,7 +587,9 @@ export async function ensureSeekableWebm(
         i + 1 < inspection.clusters.length
           ? inspection.clusters[i + 1].fileOffset
           : inspection.clustersEndOffset;
-      clusterNewOffsets.push({ timecodeTicks: cl.timecodeTicks, relOffset: relCursor });
+      if (cl.seekable) {
+        clusterNewOffsets.push({ timecodeTicks: cl.timecodeTicks, relOffset: relCursor });
+      }
 
       const payloadLen = Math.max(0, nextBoundary - (cl.fileOffset + cl.headerLen));
       const isTruncatedFinite =

@@ -245,8 +245,6 @@ export async function isWebCodecsSupported(
   return codec !== null;
 }
 
-const consecutiveSeekTimeouts = new WeakMap<HTMLVideoElement, number>();
-
 async function seekVideoTo(
   video: HTMLVideoElement,
   targetSec: number,
@@ -281,24 +279,21 @@ async function seekVideoTo(
     return clamped;
   }
 
-  const prevTimeouts = consecutiveSeekTimeouts.get(video) ?? 0;
-  const timeoutMs = prevTimeouts >= 2 ? 75 : 300;
-
-  await new Promise<void>((resolve) => {
+  // Drawing through an unresolved seek can repeat a stale frame for the rest
+  // of the export. Allow slow decoders time to catch up, then fail explicitly.
+  await new Promise<void>((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        consecutiveSeekTimeouts.set(video, prevTimeouts + 1);
         video.removeEventListener('seeked', finish);
-        resolve();
+        reject(new Error(`Could not seek the source video to ${clamped.toFixed(2)}s. Check playback there and retry export.`));
       }
-    }, timeoutMs);
+    }, 5000);
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      consecutiveSeekTimeouts.set(video, 0);
       video.removeEventListener('seeked', finish);
       resolve();
     };

@@ -1,10 +1,10 @@
 import { chromium, expect, test, type Page } from '@playwright/test';
 
-const voiceTest = test.extend({
+const recordingTest = test.extend({
   page: async ({ baseURL }, use) => {
     const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
     try {
-      await use(await browser.newPage({ baseURL, permissions: ['microphone'] }));
+      await use(await browser.newPage({ baseURL, permissions: ['microphone', 'camera'] }));
     } finally {
       await browser.close();
     }
@@ -42,7 +42,58 @@ async function recordNote(page: Page) {
   await expect(page.getByTestId('recorded-audio-note-card')).toBeVisible();
 }
 
-voiceTest('a stopped voice note survives reload until a project owns its audio', async ({ page }) => {
+recordingTest('both recorded tracks decode changing frames after a cross-cluster seek', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-screen-cam').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect(page.getByTestId('recording-control-bar')).toBeVisible();
+  await expect.poll(async () => (await counts(page)).chunks, { timeout: 15000 }).toBeGreaterThanOrEqual(12);
+  await page.getByTestId('recording-stop-btn').click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  const tracks = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('ScreenStudioWebDB');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const media = await new Promise<{ blob: Blob }[]>((resolve, reject) => {
+      const req = db.transaction('mediaBlobs').objectStore('mediaBlobs').getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return Promise.all(media.map(async ({ blob }) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.src = URL.createObjectURL(blob);
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const frame = async (time: number) => {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`Seek stalled at ${time}s`)), 5000);
+          video.onseeked = () => { clearTimeout(timer); resolve(); };
+          video.currentTime = time;
+        });
+        canvas.getContext('2d')!.drawImage(video, 0, 0, 320, 180);
+        return canvas.toDataURL();
+      };
+      try {
+        await video.play();
+        video.pause();
+        const first = await frame(0.25);
+        return first !== await frame(1.75);
+      } finally {
+        URL.revokeObjectURL(video.src);
+      }
+    }));
+  });
+  expect(tracks).toEqual([true, true]);
+});
+
+recordingTest('a stopped voice note survives reload until a project owns its audio', async ({ page }) => {
   await recordNote(page);
   await page.reload();
   const recovery = page.getByTestId('project-library-recovery');
@@ -78,7 +129,7 @@ test('unreadable recovery data survives until explicit discard', async ({ page }
   await expect.poll(() => counts(page)).toEqual({ chunks: 0, media: 0, projects: 0 });
 });
 
-voiceTest('failed chunk cleanup cannot leave a saved project pointing at deleted media', async ({ page }) => {
+recordingTest('failed chunk cleanup cannot leave a saved project pointing at deleted media', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Start recording' }).click();
   await page.getByTestId('capture-mode-audio').click();
@@ -106,7 +157,7 @@ voiceTest('failed chunk cleanup cannot leave a saved project pointing at deleted
   expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
 });
 
-voiceTest('microphone disconnection finalizes a recoverable voice note without a second stop', async ({ page }) => {
+recordingTest('microphone disconnection finalizes a recoverable voice note without a second stop', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => {
     const devices = navigator.mediaDevices;
@@ -133,7 +184,7 @@ voiceTest('microphone disconnection finalizes a recoverable voice note without a
   expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
 });
 
-voiceTest('a mid-recording quota failure stops the mic and keeps the written prefix', async ({ page }) => {
+recordingTest('a mid-recording quota failure stops the mic and keeps the written prefix', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Start recording' }).click();
   await page.getByTestId('capture-mode-audio').click();
@@ -157,7 +208,7 @@ voiceTest('a mid-recording quota failure stops the mic and keeps the written pre
   expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
 });
 
-voiceTest('attaching a voice note cannot overwrite a newer project revision', async ({ page }) => {
+recordingTest('attaching a voice note cannot overwrite a newer project revision', async ({ page }) => {
   await page.goto('/');
   await page.locator('input[type=file][accept*=".framely"]').setInputFiles('tests/fixtures/export-with-audio.mp4');
   await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();

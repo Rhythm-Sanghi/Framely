@@ -355,7 +355,10 @@ function startChunkRecorder(
   for (const mimeType of candidates) {
     if (!MediaRecorder.isTypeSupported(mimeType)) continue;
     try {
-      const recorder = new MediaRecorder(stream, { ...options, mimeType });
+      // Keep random access practical during frame-by-frame export. Browsers
+      // without this hint still use their native keyframe cadence.
+      const settings = { ...options, mimeType, videoKeyFrameIntervalDuration: 1000 };
+      const recorder = new MediaRecorder(stream, settings);
       recorder.ondataavailable = ({ data }) => {
         if (data.size > 0) onChunk(data);
       };

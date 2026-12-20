@@ -87,6 +87,26 @@ test('BUG-07 WebM EBML inspection & non-destructive Duration/Cues repair', async
   assert.equal(secondPass.repaired, false);
 });
 
+test('WebM repair indexes video keyframes and skips audio-led delta clusters', async () => {
+  const base = buildMinimalWebmWithoutDurationOrCues();
+  const header = base.slice(0, (await inspectWebmMetadata(base)).firstClusterOffset);
+  const cluster = (tick: number, key: boolean) => encodeShortEl([0x1f, 0x43, 0xb6, 0x75], concatBytes([
+    encodeShortEl([0xe7], new Uint8Array([tick])),
+    encodeShortEl([0xa3], new Uint8Array([0x82, 0, 0, 0x80, 1])),
+    encodeShortEl([0xa3], new Uint8Array([0x81, 0, 0, key ? 0x80 : 0, 2])),
+  ]));
+  const source = new Blob([header, cluster(0, true), cluster(40, false), cluster(80, true)], { type: 'video/webm' });
+  const repaired = await ensureSeekableWebm(source, 120);
+  const index = await inspectWebmMetadata(repaired.blob);
+  assert.equal(index.clusters.length, 3);
+  const cues = new Uint8Array(await repaired.blob.slice(index.clustersEndOffset).arrayBuffer());
+  const times = [];
+  for (let i = 0; i + 2 < cues.length; i++) {
+    if (cues[i] === 0xb3 && cues[i + 1] === 0x81) times.push(cues[i + 2]);
+  }
+  assert.deepEqual(times, [0, 80]);
+});
+
 test('BUG-07 malformed WebM bytes fail inspection safely without throwing', async () => {
   const garbage = new Blob([new Uint8Array([0x00, 0x11, 0x22, 0x33, 0x44, 0x55])], {
     type: 'video/webm',
