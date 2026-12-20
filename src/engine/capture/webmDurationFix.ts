@@ -367,7 +367,9 @@ export async function inspectWebmMetadata(blob: Blob): Promise<WebmInspection> {
           scanPos += Math.max(1, win.length - 16);
         }
         if (!foundNext) {
-          clustersEndOffset = segmentEnd;
+          // The final open-ended Cluster owns the remaining bytes. Advance the
+          // cursor too, or the post-loop boundary check drops its entire payload.
+          cPos = segmentEnd;
           break;
         }
       } else {

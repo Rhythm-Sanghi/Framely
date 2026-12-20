@@ -219,10 +219,11 @@ test('BUG-07 unknown-size Clusters, truncated final Cluster, and audio-only WebM
   const unknownClusterHdr = new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
   const tc0 = encodeShortEl([0xe7], new Uint8Array([0x00]));
   const tc1200 = encodeShortEl([0xe7], new Uint8Array([0x04, 0xb0]));
+  const lastBlock = encodeShortEl([0xa3], new Uint8Array([0x82, 0, 0, 0x80, 0xaa, 0xbb]));
   const segHdrUnknown = new Uint8Array([0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
 
   const audioUnknownClusterWebm = new Blob(
-    [ebmlHeader, segHdrUnknown, info, tracksAudio, unknownClusterHdr, tc0, unknownClusterHdr, tc1200],
+    [ebmlHeader, segHdrUnknown, info, tracksAudio, unknownClusterHdr, tc0, unknownClusterHdr, tc1200, lastBlock],
     { type: 'audio/webm' }
   );
   const pre = await inspectWebmMetadata(audioUnknownClusterWebm);
@@ -237,6 +238,20 @@ test('BUG-07 unknown-size Clusters, truncated final Cluster, and audio-only WebM
   assert.equal(postAudio.hasDuration, true);
   assert.equal(postAudio.hasCues, true);
   assert.equal(postAudio.clusters.every((c) => !c.sizeUnknown), true);
+  assert.equal(postAudio.clusters[1].timecodeTicks, 1200);
+  // A short MediaRecorder stream may consist entirely of one open-ended Cluster.
+  for (const prefix of [[], [unknownClusterHdr, tc0]]) {
+    const original = new Blob(
+      [ebmlHeader, segHdrUnknown, info, tracksAudio, ...prefix, unknownClusterHdr, tc1200, lastBlock],
+      { type: 'audio/webm' }
+    );
+    const repaired = await ensureSeekableWebm(original, 2000);
+    assert.equal(repaired.repaired, true);
+    const index = await inspectWebmMetadata(repaired.blob);
+    const last = index.clusters[index.clusters.length - 1];
+    const body = repaired.blob.slice(last.fileOffset + last.headerLen, index.clustersEndOffset);
+    assert.deepEqual(new Uint8Array(await body.arrayBuffer()), concatBytes([tc1200, lastBlock]));
+  }
 
   // Truncated finite trailing Cluster: claims 50,000 bytes but ends after 2 bytes
   const truncatedCluster = new Uint8Array([0x1f, 0x43, 0xb6, 0x75, 0x41, 0x38, 0xe7, 0x81, 0x05]);
