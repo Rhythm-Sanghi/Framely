@@ -426,6 +426,7 @@ export function ProjectLibrary({
               <div>
                 <h3>{session.hasAudioOnly ? 'Recover unsaved voice recording' : 'Recover unsaved recording'}</h3>
                 <p>{new Date(session.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })} · {formatStorageSize(session.totalBytes)}</p>
+                <p>Recovery depends on the saved parts. If it fails, they stay here until you discard them.</p>
               </div>
               <div className="library-session-actions">
                 <Button variant="primary" loading={isRecovering && recoveringId === session.sessionId}

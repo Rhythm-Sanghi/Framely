@@ -2,9 +2,8 @@ import {
   appendRecordingChunk,
   assembleSessionChunks,
   clearSessionChunks,
-  deleteMediaBlob,
-  saveMediaBlob,
-  saveProject,
+  saveRecordingTransaction,
+  type MediaBlobRecord,
 } from '../../db/database';
 import {
   acquireRecordingSessionLock,
@@ -968,7 +967,7 @@ export class StudioRecorderSession {
     const mergedBookmarks = [...persistedBookmarks, ...this.bookmarks].filter(
       (b, idx, arr) => arr.findIndex((x) => x.id === b.id) === idx
     );
-    let screenBlobId: string | undefined;
+    const media: Omit<MediaBlobRecord, 'createdAt'>[] = [];
     let webcamBlobId: string | undefined;
     let fixedScreenBlob: Blob | undefined;
     let assembledMime = this.screenMime;
@@ -1015,8 +1014,8 @@ export class StudioRecorderSession {
       });
 
       const idPrefix = this.mode === 'camera' ? 'media_cam_primary' : 'media_screen';
-      screenBlobId = `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await saveMediaBlob(screenBlobId, fixedScreenBlob, assembledScreen.mimeType);
+      const screenBlobId = `${idPrefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      media.push({ id: screenBlobId, blob: fixedScreenBlob, mimeType: assembledScreen.mimeType });
 
       if (this.mode === 'screen') {
         const assembledWebcam = await assembleSessionChunks(this.sessionId, 'webcam', this.webcamMime);
@@ -1027,7 +1026,7 @@ export class StudioRecorderSession {
           const camDurationMs = camMeta.durationMs > 200 ? camMeta.durationMs : durationMs;
           const { blob: fixedCamBlob } = await fixWebmDuration(assembledWebcam.blob, camDurationMs);
           webcamBlobId = `media_cam_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-          await saveMediaBlob(webcamBlobId, fixedCamBlob, assembledWebcam.mimeType);
+          media.push({ id: webcamBlobId, blob: fixedCamBlob, mimeType: assembledWebcam.mimeType });
         }
       }
 
@@ -1085,15 +1084,12 @@ export class StudioRecorderSession {
       };
 
       const project = ensureProjectDefaults(rawProject);
-      await saveProject(project);
-      await clearSessionChunks(this.sessionId, { force: true });
+      await saveRecordingTransaction(project, media, this.sessionId);
       clearSessionModeTag(this.sessionId);
       clearSessionBookmarksTag(this.sessionId);
       void requestPersistentStorageOnce();
       return project;
     } catch (err) {
-      if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
-      if (webcamBlobId) await deleteMediaBlob(webcamBlobId).catch(() => {});
       if (fixedScreenBlob) {
         const msg = err instanceof Error ? err.message : 'Failed to save recording locally.';
         throw new RecordingFinalizationError(msg, {
@@ -1291,152 +1287,14 @@ export async function recoverOrphanedRecordingSession(sessionId: string): Promis
       audioMeta?.mimeType || 'audio/webm',
       audioMeta?.durationMs
     );
-    if (!recoveredAudio) {
-      await clearSessionChunks(sessionId);
-      clearSessionModeTag(sessionId);
-      clearSessionBookmarksTag(sessionId);
-      clearAudioSessionMetaTag(sessionId);
-      return null;
-    }
+    // An unavailable decoder or incomplete track is not consent to discard.
+    if (!recoveredAudio) return null;
 
     const now = Date.now();
     const audioBlobId = `media_audio_recovered_${now}_${Math.random().toString(36).slice(2, 7)}`;
-    try {
-      await saveMediaBlob(audioBlobId, recoveredAudio.blob, recoveredAudio.mimeType);
-      const project = ensureProjectDefaults({
-        id: `proj_rec_${now}_${Math.random().toString(36).slice(2, 7)}`,
-        title: `Recovered Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-        createdAt: now,
-        updatedAt: now,
-        media: {
-          screenBlobId: audioBlobId,
-          captureSource: 'audio',
-          width: 1280,
-          height: 720,
-          durationMs: recoveredAudio.durationMs,
-          hasAudio: true,
-          mimeType: recoveredAudio.mimeType,
-        },
-        clips: [
-          {
-            id: `clip_${Math.random().toString(36).slice(2, 9)}`,
-            sourceStartMs: 0,
-            sourceEndMs: recoveredAudio.durationMs,
-            speed: 1,
-          },
-        ],
-        zoomSegments: [],
-        canvasStyle: { ...DEFAULT_CANVAS_STYLE },
-        webcamConfig: { ...DEFAULT_WEBCAM_CONFIG, enabled: false },
-        audioConfig: { ...DEFAULT_AUDIO_CONFIG },
-        cursorConfig: { ...DEFAULT_CURSOR_CONFIG, enabled: false },
-      });
-      await saveProject(project);
-      await clearSessionChunks(sessionId);
-      clearSessionModeTag(sessionId);
-      clearSessionBookmarksTag(sessionId);
-      clearAudioSessionMetaTag(sessionId);
-      void requestPersistentStorageOnce();
-      return project;
-    } catch (err) {
-      await deleteMediaBlob(audioBlobId).catch(() => {});
-      throw err;
-    }
-  }
-
-  let screenBlobId: string | undefined;
-  let webcamBlobId: string | undefined;
-
-  try {
-    const probe = await probeVideoMetadata(assembledScreen.blob);
-    const estDurationMs = probe.durationMs > 200 ? probe.durationMs : 4000;
-    const { blob: fixedScreen } = await fixWebmDuration(assembledScreen.blob, estDurationMs);
-    const finalMeta = await probeVideoMetadata(fixedScreen);
-    const durationMs = finalMeta.durationMs > 200 ? finalMeta.durationMs : estDurationMs;
-
-    screenBlobId = `media_recovered_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    await saveMediaBlob(screenBlobId, fixedScreen, assembledScreen.mimeType);
-
-    const assembledWebcam = await assembleSessionChunks(sessionId, 'webcam', 'video/webm');
-    if (assembledWebcam && assembledWebcam.blob.size > 0) {
-      const { blob: fixedCam } = await fixWebmDuration(assembledWebcam.blob, durationMs);
-      webcamBlobId = `media_cam_recovered_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      await saveMediaBlob(webcamBlobId, fixedCam, assembledWebcam.mimeType);
-    }
-
-    const recoveredMode = readSessionMode(sessionId);
-    const recoveredBookmarks = readSessionBookmarks(sessionId);
-    const isCameraOnly = recoveredMode === 'camera';
-    const isPortraitRecovered = (finalMeta.height || 1080) > (finalMeta.width || 1920);
-    const now = Date.now();
     const project = ensureProjectDefaults({
       id: `proj_rec_${now}_${Math.random().toString(36).slice(2, 7)}`,
-      title: `Recovered ${isCameraOnly ? 'Camera ' : ''}Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
-      createdAt: now,
-      updatedAt: now,
-      media: {
-        screenBlobId,
-        webcamBlobId: isCameraOnly ? undefined : webcamBlobId,
-        captureSource: isCameraOnly ? 'camera' : 'screen',
-        width: finalMeta.width || 1920,
-        height: finalMeta.height || 1080,
-        durationMs,
-        hasAudio: finalMeta.hasAudio,
-        mimeType: assembledScreen.mimeType,
-      },
-      clips: [
-        {
-          id: `clip_${Math.random().toString(36).slice(2, 9)}`,
-          sourceStartMs: 0,
-          sourceEndMs: durationMs,
-          speed: 1,
-        },
-      ],
-      zoomSegments: [],
-      canvasStyle: {
-        ...DEFAULT_CANVAS_STYLE,
-        aspectRatio: isPortraitRecovered ? 'auto' : DEFAULT_CANVAS_STYLE.aspectRatio,
-      },
-      webcamConfig: {
-        ...DEFAULT_WEBCAM_CONFIG,
-        enabled: !isCameraOnly && Boolean(webcamBlobId),
-      },
-      audioConfig: { ...DEFAULT_AUDIO_CONFIG },
-      chapters: recoveredBookmarks
-        .filter((b) => b.timeMs <= durationMs)
-        .sort((a, b) => a.timeMs - b.timeMs),
-      cursorConfig: isCameraOnly ? { ...DEFAULT_CURSOR_CONFIG, enabled: false } : undefined,
-    });
-
-    await saveProject(project);
-    await clearSessionChunks(sessionId);
-    clearSessionModeTag(sessionId);
-    clearSessionBookmarksTag(sessionId);
-    clearAudioSessionMetaTag(sessionId);
-    void requestPersistentStorageOnce();
-    return project;
-  } catch (err) {
-    if (screenBlobId) await deleteMediaBlob(screenBlobId).catch(() => {});
-    if (webcamBlobId) await deleteMediaBlob(webcamBlobId).catch(() => {});
-    throw err;
-  }
-}
-
-export async function createStandaloneVoiceProject(opts: {
-  blob: Blob;
-  mimeType: string;
-  durationMs: number;
-  title?: string;
-}): Promise<Project> {
-  const now = Date.now();
-  const audioBlobId = `media_audio_${now}_${Math.random().toString(36).slice(2, 7)}`;
-  await saveMediaBlob(audioBlobId, opts.blob, opts.mimeType);
-  try {
-    const project = ensureProjectDefaults({
-      id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
-      title:
-        opts.title?.trim() ||
-        `Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+      title: `Recovered Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
       createdAt: now,
       updatedAt: now,
       media: {
@@ -1444,15 +1302,15 @@ export async function createStandaloneVoiceProject(opts: {
         captureSource: 'audio',
         width: 1280,
         height: 720,
-        durationMs: Math.max(250, Math.round(opts.durationMs)),
+        durationMs: recoveredAudio.durationMs,
         hasAudio: true,
-        mimeType: opts.mimeType,
+        mimeType: recoveredAudio.mimeType,
       },
       clips: [
         {
           id: `clip_${Math.random().toString(36).slice(2, 9)}`,
           sourceStartMs: 0,
-          sourceEndMs: Math.max(250, Math.round(opts.durationMs)),
+          sourceEndMs: recoveredAudio.durationMs,
           speed: 1,
         },
       ],
@@ -1462,13 +1320,140 @@ export async function createStandaloneVoiceProject(opts: {
       audioConfig: { ...DEFAULT_AUDIO_CONFIG },
       cursorConfig: { ...DEFAULT_CURSOR_CONFIG, enabled: false },
     });
-    await saveProject(project);
+    await saveRecordingTransaction(project, [{ id: audioBlobId, blob: recoveredAudio.blob, mimeType: recoveredAudio.mimeType }], sessionId);
+    clearSessionModeTag(sessionId);
+    clearSessionBookmarksTag(sessionId);
+    clearAudioSessionMetaTag(sessionId);
     void requestPersistentStorageOnce();
     return project;
-  } catch (err) {
-    await deleteMediaBlob(audioBlobId).catch(() => {});
-    throw err;
   }
+
+  const media: Omit<MediaBlobRecord, 'createdAt'>[] = [];
+  let webcamBlobId: string | undefined;
+
+  const probe = await probeVideoMetadata(assembledScreen.blob);
+  if (!probe.hasVideoTrack) return null;
+  const estDurationMs = probe.durationMs > 200 ? probe.durationMs : 4000;
+  const { blob: fixedScreen } = await fixWebmDuration(assembledScreen.blob, estDurationMs);
+  const finalMeta = await probeVideoMetadata(fixedScreen);
+  const durationMs = finalMeta.durationMs > 200 ? finalMeta.durationMs : estDurationMs;
+
+  const screenBlobId = `media_recovered_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  media.push({ id: screenBlobId, blob: fixedScreen, mimeType: assembledScreen.mimeType });
+
+  const assembledWebcam = await assembleSessionChunks(sessionId, 'webcam', 'video/webm');
+  if (assembledWebcam && assembledWebcam.blob.size > 0) {
+    const { blob: fixedCam } = await fixWebmDuration(assembledWebcam.blob, durationMs);
+    webcamBlobId = `media_cam_recovered_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    media.push({ id: webcamBlobId, blob: fixedCam, mimeType: assembledWebcam.mimeType });
+  }
+
+  const recoveredMode = readSessionMode(sessionId);
+  const recoveredBookmarks = readSessionBookmarks(sessionId);
+  const isCameraOnly = recoveredMode === 'camera';
+  const isPortraitRecovered = (finalMeta.height || 1080) > (finalMeta.width || 1920);
+  const now = Date.now();
+  const project = ensureProjectDefaults({
+    id: `proj_rec_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    title: `Recovered ${isCameraOnly ? 'Camera ' : ''}Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+    createdAt: now,
+    updatedAt: now,
+    media: {
+      screenBlobId,
+      webcamBlobId: isCameraOnly ? undefined : webcamBlobId,
+      captureSource: isCameraOnly ? 'camera' : 'screen',
+      width: finalMeta.width || 1920,
+      height: finalMeta.height || 1080,
+      durationMs,
+      hasAudio: finalMeta.hasAudio,
+      mimeType: assembledScreen.mimeType,
+    },
+    clips: [
+      {
+        id: `clip_${Math.random().toString(36).slice(2, 9)}`,
+        sourceStartMs: 0,
+        sourceEndMs: durationMs,
+        speed: 1,
+      },
+    ],
+    zoomSegments: [],
+    canvasStyle: {
+      ...DEFAULT_CANVAS_STYLE,
+      aspectRatio: isPortraitRecovered ? 'auto' : DEFAULT_CANVAS_STYLE.aspectRatio,
+    },
+    webcamConfig: {
+      ...DEFAULT_WEBCAM_CONFIG,
+      enabled: !isCameraOnly && Boolean(webcamBlobId),
+    },
+    audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+    chapters: recoveredBookmarks
+      .filter((b) => b.timeMs <= durationMs)
+      .sort((a, b) => a.timeMs - b.timeMs),
+    cursorConfig: isCameraOnly ? { ...DEFAULT_CURSOR_CONFIG, enabled: false } : undefined,
+  });
+
+  await saveRecordingTransaction(project, media, sessionId);
+  clearSessionModeTag(sessionId);
+  clearSessionBookmarksTag(sessionId);
+  clearAudioSessionMetaTag(sessionId);
+  void requestPersistentStorageOnce();
+  return project;
+}
+
+export async function saveVoiceNote(
+  project: Project,
+  blobId: string,
+  note: { sessionId: string; blob: Blob; mimeType: string },
+  expectedUpdatedAt?: number
+): Promise<void> {
+  await saveRecordingTransaction(project, [{ id: blobId, blob: note.blob, mimeType: note.mimeType }],
+    note.sessionId, expectedUpdatedAt);
+  clearSessionModeTag(note.sessionId);
+  clearAudioSessionMetaTag(note.sessionId);
+}
+
+export async function createStandaloneVoiceProject(opts: {
+  sessionId: string;
+  blob: Blob;
+  mimeType: string;
+  durationMs: number;
+  title?: string;
+}): Promise<Project> {
+  const now = Date.now();
+  const audioBlobId = `media_audio_${now}_${Math.random().toString(36).slice(2, 7)}`;
+  const project = ensureProjectDefaults({
+    id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    title:
+      opts.title?.trim() ||
+      `Voice Recording ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+    createdAt: now,
+    updatedAt: now,
+    media: {
+      screenBlobId: audioBlobId,
+      captureSource: 'audio',
+      width: 1280,
+      height: 720,
+      durationMs: Math.max(250, Math.round(opts.durationMs)),
+      hasAudio: true,
+      mimeType: opts.mimeType,
+    },
+    clips: [
+      {
+        id: `clip_${Math.random().toString(36).slice(2, 9)}`,
+        sourceStartMs: 0,
+        sourceEndMs: Math.max(250, Math.round(opts.durationMs)),
+        speed: 1,
+      },
+    ],
+    zoomSegments: [],
+    canvasStyle: { ...DEFAULT_CANVAS_STYLE },
+    webcamConfig: { ...DEFAULT_WEBCAM_CONFIG, enabled: false },
+    audioConfig: { ...DEFAULT_AUDIO_CONFIG },
+    cursorConfig: { ...DEFAULT_CURSOR_CONFIG, enabled: false },
+  });
+  await saveVoiceNote(project, audioBlobId, opts);
+  void requestPersistentStorageOnce();
+  return project;
 }
 
 /**
@@ -1702,7 +1687,7 @@ export class StudioAudioRecorderSession {
     this.recorder.resume();
   }
 
-  async stop(): Promise<{ blob: Blob; mimeType: string; durationMs: number }> {
+  async stop(): Promise<{ sessionId: string; blob: Blob; mimeType: string; durationMs: number }> {
     const trackedDurationMs = Math.max(250, Math.round(this.getElapsedMs()));
     const rec = this.recorder;
     if (rec && rec.state !== 'inactive') {
@@ -1730,20 +1715,21 @@ export class StudioAudioRecorderSession {
       if (!sid) {
         throw new Error('No audio recording session was started.');
       }
+      if (this.chunkWriteError) {
+        throw new Error('Could not save all microphone audio. Recording stopped. Check Projects for any saved parts.');
+      }
       const assembled = await assemblePlayableAudioChunks(sid, this.mimeType, trackedDurationMs);
       if (!assembled) {
-        if (this.chunkWriteError) throw this.chunkWriteError;
         throw new Error('No playable microphone audio data was recorded.');
       }
       const durationMs =
         Math.abs(assembled.durationMs - trackedDurationMs) > 1500
           ? trackedDurationMs
           : assembled.durationMs;
-      await clearSessionChunks(sid, { force: true });
-      clearSessionModeTag(sid);
-      clearAudioSessionMetaTag(sid);
+      // Stopping returns an editable note, not a persisted project. Keep its
+      // chunks for reload/recovery until Open in Studio or Attach commits.
       void requestPersistentStorageOnce();
-      return { blob: assembled.blob, mimeType: assembled.mimeType, durationMs };
+      return { sessionId: sid, blob: assembled.blob, mimeType: assembled.mimeType, durationMs };
     } finally {
       this.sessionLock?.release();
       this.sessionLock = null;

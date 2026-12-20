@@ -1,0 +1,192 @@
+import { chromium, expect, test, type Page } from '@playwright/test';
+
+const voiceTest = test.extend({
+  page: async ({ baseURL }, use) => {
+    const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+    try {
+      await use(await browser.newPage({ baseURL, permissions: ['microphone'] }));
+    } finally {
+      await browser.close();
+    }
+  },
+});
+
+async function counts(page: Page) {
+  return page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('ScreenStudioWebDB');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const stores = ['recordingChunks', 'mediaBlobs', 'projects'];
+    const tx = db.transaction(stores);
+    const totals = await Promise.all(stores.map(name => new Promise<number>((resolve, reject) => {
+      const req = tx.objectStore(name).count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    })));
+    db.close();
+    return { chunks: totals[0], media: totals[1], projects: totals[2] };
+  });
+}
+
+async function recordNote(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-audio').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect(page.getByTestId('recording-control-bar')).toBeVisible();
+  await expect.poll(async () => (await counts(page)).chunks).toBeGreaterThan(0);
+  await page.getByTestId('recording-stop-btn').click();
+  await expect(page.getByTestId('recorded-audio-note-card')).toBeVisible();
+}
+
+voiceTest('a stopped voice note survives reload until a project owns its audio', async ({ page }) => {
+  await recordNote(page);
+  await page.reload();
+  const recovery = page.getByTestId('project-library-recovery');
+  await expect(recovery).toBeVisible({ timeout: 5000 });
+  await recovery.getByRole('button', { name: /recover project/i }).click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
+});
+
+test('unreadable recovery data survives until explicit discard', async ({ page }) => {
+  await page.goto('/#local-projects');
+  await expect(page.getByTestId('project-library-empty')).toBeAttached();
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('ScreenStudioWebDB');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('recordingChunks', 'readwrite');
+      tx.objectStore('recordingChunks').add({
+        sessionId: 'incomplete', index: 0, track: 'audio', timestamp: Date.now(),
+        dataBuffer: new Uint8Array([1, 2, 3]).buffer, mimeType: 'audio/webm',
+      });
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  const recovery = page.getByTestId('project-library-recovery');
+  await recovery.getByRole('button', { name: /recover project/i }).click();
+  await expect(page.getByText(/No playable chunks|could not play/i).first()).toBeVisible({ timeout: 8000 });
+  expect(await counts(page)).toEqual({ chunks: 1, media: 0, projects: 0 });
+  await recovery.getByRole('button', { name: 'Discard' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Discard recording', exact: true }).click();
+  await expect.poll(() => counts(page)).toEqual({ chunks: 0, media: 0, projects: 0 });
+});
+
+voiceTest('failed chunk cleanup cannot leave a saved project pointing at deleted media', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-audio').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect(page.getByTestId('recording-control-bar')).toBeVisible();
+  await expect.poll(async () => (await counts(page)).chunks).toBeGreaterThan(0);
+  await page.reload();
+  const recovery = page.getByTestId('project-library-recovery');
+  await expect(recovery).toBeVisible();
+  const before = await counts(page);
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (key) {
+      if (this.name === 'recordingChunks') throw new DOMException('Cleanup interrupted', 'AbortError');
+      return original.call(this, key);
+    };
+  });
+  await recovery.getByRole('button', { name: /recover project/i }).click();
+  await expect(page.getByText(/Cleanup interrupted|Recovery failed/i).first()).toBeVisible({ timeout: 8000 });
+  expect(await counts(page)).toEqual(before);
+  await page.reload();
+  await recovery.getByRole('button', { name: /recover project/i }).click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
+});
+
+voiceTest('microphone disconnection finalizes a recoverable voice note without a second stop', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const original = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async options => {
+      const stream = await original(options);
+      const track = stream.getAudioTracks()[0];
+      if (track) window.addEventListener('disconnect-mic', () => {
+        track.dispatchEvent(new Event('ended'));
+        track.stop();
+      }, { once: true });
+      return stream;
+    };
+  });
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-audio').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect.poll(async () => (await counts(page)).chunks).toBeGreaterThan(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('disconnect-mic')));
+  await expect(page.getByTestId('recorded-audio-note-card')).toBeVisible({ timeout: 8000 });
+  await page.getByTestId('open-voice-in-studio-btn').click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
+});
+
+voiceTest('a mid-recording quota failure stops the mic and keeps the written prefix', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.getByTestId('capture-mode-audio').click();
+  await page.getByTestId('countdown-opt-0').click();
+  await page.getByTestId('recording-start-btn').click();
+  await expect(page.getByTestId('recording-control-bar')).toBeVisible();
+  await expect.poll(async () => (await counts(page)).chunks).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (value, key) {
+      if (this.name === 'recordingChunks') throw new DOMException('Full disk', 'QuotaExceededError');
+      return add.call(this, value, key);
+    };
+  });
+  await expect(page.getByTestId('recording-control-bar')).toHaveCount(0, { timeout: 7000 });
+  await expect(page.getByText(/could not save all/i).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('project-library-recovery')).toBeVisible();
+  await page.getByRole('button', { name: /recover project/i }).click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  expect(await counts(page)).toEqual({ chunks: 0, media: 1, projects: 1 });
+});
+
+voiceTest('attaching a voice note cannot overwrite a newer project revision', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('input[type=file][accept*=".framely"]').setInputFiles('tests/fixtures/export-with-audio.mp4');
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  await page.getByTitle('Back to Projects').click();
+  await expect(page.locator('.library-open')).toBeVisible();
+  await recordNote(page);
+  await expect(page.getByLabel('Target project for voiceover')).toBeVisible();
+  const before = await counts(page);
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('ScreenStudioWebDB');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('projects', 'readwrite');
+      const store = tx.objectStore('projects');
+      const read = store.getAll();
+      read.onsuccess = () => {
+        const current = read.result[0];
+        store.put({ ...current, title: 'Newer edit', updatedAt: current.updatedAt + 5000 });
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
+  await page.getByRole('button', { name: 'Add to Project Timeline' }).click();
+  await expect(page.getByText(/target project changed/i)).toBeVisible();
+  expect(await counts(page)).toEqual(before);
+  await page.getByTestId('open-voice-in-studio-btn').click();
+  await expect(page.locator('canvas[data-media-ready=true]').first()).toBeVisible();
+  await page.getByTitle('Back to Projects').click();
+  await expect(page.getByText('Newer edit', { exact: true }).first()).toBeVisible();
+  expect(await counts(page)).toEqual({ chunks: 0, media: 2, projects: 2 });
+});

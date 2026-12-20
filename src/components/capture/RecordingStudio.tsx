@@ -39,6 +39,7 @@ import {
 } from '../../engine/capture/capabilities';
 import {
   createStandaloneVoiceProject,
+  saveVoiceNote,
   estimateRemainingRecordingSeconds,
   listInputDevices,
   parseRecordingQualityPreset,
@@ -71,7 +72,7 @@ import {
 } from '../../engine/capture/desktopBridgeClient';
 import { acquireScreenWakeLock } from '../../engine/export/exportClock';
 import { applySharedPresetToProject } from '../../engine/presets/presetUrlCodec';
-import { getFreeStorageStatus, listProjects, loadMediaBlob, saveMediaBlob, saveProject } from '../../db/database';
+import { getFreeStorageStatus, listProjects, loadMediaBlob, saveProject } from '../../db/database';
 import { getStoragePersistenceStatus, type StoragePersistenceStatus } from '../../engine/storage/storagePersistence';
 import { useStagedPresetStore } from '../../store/useStagedPresetStore';
 import { useProjectStoreBase as useProjectStore } from '../../store/useProjectStoreBase';
@@ -241,6 +242,7 @@ export function RecordingStudio() {
   const [micLoopbackState, setMicLoopbackState] = useState<'idle' | 'recording' | 'playing'>('idle');
   const [activeAudioModeRecording, setActiveAudioModeRecording] = useState(false);
   const [recordedAudioNote, setRecordedAudioNote] = useState<{
+    sessionId: string;
     blob: Blob;
     url: string;
     mimeType: string;
@@ -905,14 +907,17 @@ export function RecordingStudio() {
             noiseSuppression,
           },
           () => {
+            if (audioSessionRef.current !== audioSession) return;
             addToast('Microphone input was disconnected; saving captured audio.', 'error');
             void handleStopRecording();
           },
           (err) => {
-            addToast(err.message, 'error');
+            if (audioSessionRef.current !== audioSession) return;
             setDeviceWarning(err.message);
+            void handleStopRecording();
           },
           (err) => {
+            if (audioSessionRef.current !== audioSession) return;
             addToast(err.message, 'error');
             setDeviceWarning(err.message);
             void handleStopRecording();
@@ -1119,7 +1124,9 @@ export function RecordingStudio() {
     }
 
     const work = (async () => {
-      if (activeAudioModeRecording && audioSessionRef.current) {
+      // Device and storage callbacks are registered before React enters recording mode.
+      // Consult the live session so a disconnect can finalize the note on its own.
+      if (audioSessionRef.current?.getSessionId()) {
         const audioSession = audioSessionRef.current;
         setFinalizationStage('stopping');
         try {
@@ -1272,6 +1279,7 @@ export function RecordingStudio() {
     setIsOpeningVoiceStudio(true);
     try {
       const voiceProj = await createStandaloneVoiceProject({
+        sessionId: recordedAudioNote.sessionId,
         blob: recordedAudioNote.blob,
         mimeType: recordedAudioNote.mimeType,
         durationMs: recordedAudioNote.durationMs,
@@ -1360,11 +1368,10 @@ export function RecordingStudio() {
   };
 
   const handleAttachVoiceoverToProject = async () => {
-    if (!recordedAudioNote || !targetAttachProjectId) return;
+    if (!recordedAudioNote || !targetAttachProjectId || isOpeningVoiceStudio) return;
     const target = recentProjects.find((p) => p.id === targetAttachProjectId);
     if (!target) return;
     const blobId = `media_vo_standalone_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    await saveMediaBlob(blobId, recordedAudioNote.blob, recordedAudioNote.mimeType);
     const updated: Project = {
       ...target,
       updatedAt: Date.now(),
@@ -1379,12 +1386,19 @@ export function RecordingStudio() {
         },
       ],
     };
-    await saveProject(updated);
-    URL.revokeObjectURL(recordedAudioNote.url);
-    setRecordedAudioNote(null);
-    setProject(updated);
-    setView('editor');
-    addToast(`Added voiceover to "${updated.title}".`, 'success');
+    setIsOpeningVoiceStudio(true);
+    try {
+      await saveVoiceNote(updated, blobId, recordedAudioNote, target.updatedAt);
+      URL.revokeObjectURL(recordedAudioNote.url);
+      setRecordedAudioNote(null);
+      setProject(updated);
+      setView('editor');
+      addToast(`Added voiceover to "${updated.title}".`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Could not attach voiceover. Your note is still available.', 'error');
+    } finally {
+      setIsOpeningVoiceStudio(false);
+    }
   };
 
   const handleImportFallbackFile = async (file: File) => {
@@ -2309,7 +2323,7 @@ export function RecordingStudio() {
                         </option>
                       ))}
                     </select>
-                    <Button size="sm" variant="secondary" onClick={() => void handleAttachVoiceoverToProject()}>
+                    <Button size="sm" variant="secondary" disabled={isOpeningVoiceStudio} onClick={() => void handleAttachVoiceoverToProject()}>
                       Add to Project Timeline
                     </Button>
                   </div>

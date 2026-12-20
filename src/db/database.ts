@@ -217,13 +217,45 @@ export async function saveImportedArchiveTransaction(
   project: Project,
   mediaRecords: MediaBlobRecord[]
 ): Promise<number> {
+  return saveProjectWithMedia(project, mediaRecords);
+}
+
+// Consume a recording only in the transaction that makes its project usable.
+// If quota, a conflicting edit or chunk cleanup aborts, the original remains.
+export async function saveRecordingTransaction(
+  project: Project,
+  media: Omit<MediaBlobRecord, 'createdAt'>[],
+  sessionId: string,
+  expectedUpdatedAt?: number
+): Promise<void> {
+  await saveProjectWithMedia(project, media.map(record => ({ ...record, createdAt: Date.now() })),
+    { sessionId, expectedUpdatedAt });
+}
+
+async function saveProjectWithMedia(
+  project: Project,
+  mediaRecords: MediaBlobRecord[],
+  recording?: { sessionId: string; expectedUpdatedAt?: number }
+): Promise<number> {
   let savedTs = project.updatedAt;
   const writeTx = async (recordsToWrite: MediaBlobRecord[]) => {
-    await db.transaction('rw', db.projects, db.mediaBlobs, async () => {
+    const tables = recording ? [db.projects, db.mediaBlobs, db.recordingChunks] : [db.projects, db.mediaBlobs];
+    await db.transaction('rw', tables, async () => {
+      if (recording) {
+        const chunks = db.recordingChunks.where('sessionId').equals(recording.sessionId);
+        if (!(await chunks.count())) throw new Error('Recording already saved or discarded. Check Projects.');
+        if (recording.expectedUpdatedAt !== undefined) {
+          const target = await db.projects.get(project.id);
+          if (target?.updatedAt !== recording.expectedUpdatedAt) {
+            throw new Error('The target project changed or was deleted. Open this voice note in Studio to save it separately.');
+          }
+        }
+      }
       if (recordsToWrite.length > 0) {
         await db.mediaBlobs.bulkPut(recordsToWrite);
       }
-      savedTs = await putProject(project);
+      savedTs = await putProject(project, recording?.expectedUpdatedAt);
+      if (recording) await db.recordingChunks.where('sessionId').equals(recording.sessionId).delete();
     });
   };
   try {
@@ -240,6 +272,7 @@ export async function saveImportedArchiveTransaction(
     }
   }
   notifyDataSync('projects-changed');
+  if (recording) notifyDataSync('session-changed');
   return savedTs;
 }
 

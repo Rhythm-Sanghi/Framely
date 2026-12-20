@@ -239,7 +239,7 @@ export function LandingPage({ libraryReturn }: { libraryReturn: React.RefObject<
         addToast('Recovered unsaved recording session.', 'success');
       } else {
         await refreshProjectsAndStorage();
-        addToast('No playable chunks found in session.', 'info');
+        addToast('No playable chunks found. Stored data was kept. Try again or choose Discard to remove it.', 'error');
       }
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Recovery failed', 'error');
