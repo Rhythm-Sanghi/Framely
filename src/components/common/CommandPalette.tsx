@@ -25,11 +25,6 @@ import {
 } from 'lucide-react';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { LOOK_RECIPES } from '../../engine/presets/lookRecipes';
-import {
-  exportFramelyArchive,
-  projectHasPrivacyOverlays,
-} from '../../engine/storage/projectArchive';
-import { ArchiveDisclosureDialog } from './ArchiveDisclosureDialog';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import type { InspectorTab } from '../../types/project';
 
@@ -77,14 +72,12 @@ function scoreMatch(item: PaletteItem, query: string): number {
   return score;
 }
 
-export function CommandPalette() {
+export function CommandPalette({ onSaveArchive }: { onSaveArchive: () => void }) {
   const isOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const setOpen = useProjectStore((s) => s.setCommandPaletteOpen);
   const project = useProjectStore((s) => s.project);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [pendingArchiveConfirm, setPendingArchiveConfirm] = useState(false);
-  const [isExportingArchive, setIsExportingArchive] = useState(false);
   const { theme } = useFramelyTheme();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -327,22 +320,7 @@ export function CommandPalette() {
         description: 'Bundle project JSON + recorded blobs into an offline .framely file',
         keywords: 'archive backup save file zip',
         icon: Archive,
-        run: async () => {
-          const st = useProjectStore.getState();
-          if (!st.project) return;
-          if (projectHasPrivacyOverlays(st.project)) {
-            setPendingArchiveConfirm(true);
-            return;
-          }
-          const { blob, filename } = await exportFramelyArchive(st.project);
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-          st.addToast(`Exported portable archive ${filename}`, 'success');
-        },
+        run: onSaveArchive,
       },
       {
         id: 'act-undo',
@@ -459,7 +437,7 @@ export function CommandPalette() {
     }));
 
     return [...actions, ...recipes, ...tabs];
-  }, [project]);
+  }, [project, onSaveArchive]);
 
   const filtered = useMemo(() => {
     const scored = items
@@ -486,38 +464,7 @@ export function CommandPalette() {
     else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
   }, [activeIndex, filtered]);
 
-  const executeArchiveConfirm = async () => {
-    const st = useProjectStore.getState();
-    if (!st.project) return;
-    setIsExportingArchive(true);
-    try {
-      const { blob, filename } = await exportFramelyArchive(st.project);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      st.addToast(`Exported portable archive ${filename}`, 'success');
-    } finally {
-      setIsExportingArchive(false);
-      setPendingArchiveConfirm(false);
-    }
-  };
-
-  if ((!isOpen && !pendingArchiveConfirm) || !project) return null;
-
-  if (!isOpen && pendingArchiveConfirm) {
-    return (
-      <ArchiveDisclosureDialog
-        open
-        projectTitle={project.title}
-        loading={isExportingArchive}
-        onCancel={() => setPendingArchiveConfirm(false)}
-        onConfirm={() => void executeArchiveConfirm()}
-      />
-    );
-  }
+  if (!isOpen || !project) return null;
 
   const executeItem = (item: PaletteItem) => {
     setOpen(false);
