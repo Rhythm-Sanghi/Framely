@@ -23,6 +23,9 @@ for (const theme of ['light', 'dark'] as const) {
       for (const key of ['End', 'ArrowDown', 'ArrowUp', 'Home']) {
         await input.press(key);
         const selected = dialog.getByRole('option', { selected: true });
+        const options = dialog.getByRole('option');
+        const target = key === 'End' || key === 'ArrowUp' ? options.last() : options.first();
+        await expect(target).toHaveAttribute('aria-selected', 'true');
         await expect(selected).toBeInViewport({ ratio: 0.98 });
         expect(await input.getAttribute('aria-activedescendant')).toBe(await selected.getAttribute('id'));
       }

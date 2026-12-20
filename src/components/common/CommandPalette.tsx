@@ -89,7 +89,6 @@ export function CommandPalette() {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const keyboardNavigation = useRef(true);
   useDialogFocus(isOpen, () => setOpen(false), dialogRef, closeRef);
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -480,7 +479,7 @@ export function CommandPalette() {
   useLayoutEffect(() => {
     const list = listRef.current;
     const option = list?.children[activeIndex];
-    if (!keyboardNavigation.current || !list || !option) return;
+    if (!list || !option) return;
     const row = option.getBoundingClientRect();
     const bounds = list.getBoundingClientRect();
     if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
@@ -558,9 +557,8 @@ export function CommandPalette() {
             aria-controls="command-palette-list"
             aria-activedescendant={filtered[activeIndex] ? `command-opt-${filtered[activeIndex].id}` : undefined}
             value={query}
-            onChange={(e) => { keyboardNavigation.current = true; setQuery(e.target.value); }}
+            onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              keyboardNavigation.current = true;
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setActiveIndex((prev) =>
@@ -616,7 +614,6 @@ export function CommandPalette() {
                   tabIndex={-1}
                 aria-selected={isSelected}
                 data-testid={`command-item-${item.id}`}
-                onMouseMove={() => { keyboardNavigation.current = false; setActiveIndex(idx); }}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => executeItem(item)}
                 className={`w-full px-4 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
