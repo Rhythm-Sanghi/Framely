@@ -125,3 +125,34 @@ test('M07 text, help and running export retain keyboard ownership', async ({ pag
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('editor-project-title')).toHaveText('Disposable draft');
 });
+
+test('caption corrections track undo and video cuts are explicit', async ({ page }) => {
+  await demo(page);
+  await page.getByTestId('inspector-tab-captions').click();
+  const original = 'FramelyRecordingAndEditingWorkshopWithPracticalExamplesForBeginners';
+  await page.getByTestId('srt-file-input').setInputFiles({
+    name: 'editing.srt', mimeType: 'text/plain',
+    buffer: Buffer.from('1\n00:00:00,200 --> 00:00:02,000\n' + original + '\n\n2\n00:00:02,100 --> 00:00:05,000\nKeep this section\n'),
+  });
+  const word = page.getByTestId('transcript-word').first();
+  await word.click();
+  const input = page.locator('#caption-word-text');
+  await input.fill('Workshop');
+  await input.press('Control+e');
+  await input.press('Control+k');
+  await expect(input).toBeFocused();
+  await input.press('Enter');
+  await expect(word).toHaveText('Workshop');
+  await page.keyboard.press('Control+z');
+  await expect(word).toHaveText(original);
+  await expect(input).toHaveValue(original);
+  expect(await word.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.keyboard.press('Control+y');
+  await expect(input).toHaveValue('Workshop');
+  const clock = page.getByTestId('transport-total-time');
+  const before = await clock.innerText();
+  await page.getByRole('button', { name: 'Cut from video' }).click();
+  await expect(clock).not.toHaveText(before);
+  await page.keyboard.press('Control+z');
+  await expect(clock).toHaveText(before);
+});
