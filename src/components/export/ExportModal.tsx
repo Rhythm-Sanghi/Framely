@@ -315,7 +315,8 @@ export function ExportModal() {
     if (isExporting) abortRef.current?.abort();
     setOpen(false);
   };
-  useDialogFocus(isOpen, handleClose, dialogRef, closeRef);
+  // Escape must not silently abort work. Keep the explicit cancellation controls.
+  useDialogFocus(isOpen, () => { if (!isExporting) handleClose(); }, dialogRef, closeRef);
 
   useEffect(() => {
     if (isOpen && !dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();

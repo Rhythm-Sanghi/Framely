@@ -259,6 +259,11 @@ export function App() {
         {view === 'editor' && (
           <EditorWorkspace
             timelineSlot={(openTool) => <TimelineDock onOpenTool={openTool} />}
+            paletteSlot={(onSaveArchive) => isCommandPaletteOpen && (
+              <Suspense fallback={null}>
+                <CommandPalette onSaveArchive={onSaveArchive} />
+              </Suspense>
+            )}
             exportModalSlot={
               isExportModalOpen ? (
                 <Suspense fallback={null}>
@@ -282,11 +287,6 @@ export function App() {
       {isSupportModalOpen && (
         <Suspense fallback={null}>
           <SupportModal />
-        </Suspense>
-      )}
-      {view === 'editor' && isCommandPaletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette />
         </Suspense>
       )}
       {view === 'editor' && isThumbnailModalOpen && (

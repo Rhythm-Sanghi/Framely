@@ -36,13 +36,14 @@ export function ArchiveDisclosureDialog({
           Privacy overlays (Solid Mask, Privacy Blur, and Mosaic Box) are non-destructive and
           render cleanly into exported MP4, WebM, GIF, or PNG outputs without altering source clips.
         </p>
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
-          <Button variant="secondary" size="sm" disabled={loading} onClick={onCancel}>
+        <div className="flex flex-col min-[360px]:flex-row min-[360px]:justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+          <Button variant="secondary" size="sm" className="max-sm:min-h-11" disabled={loading} onClick={onCancel}>
             Cancel
           </Button>
           <Button
             variant="primary"
             size="sm"
+            className="max-sm:min-h-11"
             loading={loading}
             data-testid="confirm-unredacted-archive-btn"
             iconLeft={<Archive className="w-3.5 h-3.5" />}

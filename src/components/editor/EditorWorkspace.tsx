@@ -1,6 +1,7 @@
 import './studio.css';
+import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
 import { useFramelyTheme } from '../../hooks/useFramelyTheme';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
@@ -20,9 +21,6 @@ import { EditorToolbar } from './EditorToolbar';
 const QuickTourModal = lazy(() =>
   import('./QuickTourModal').then((m) => ({ default: m.QuickTourModal }))
 );
-const ArchiveDisclosureDialog = lazy(() =>
-  import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
-);
 const LocalAiModal = lazy(() =>
   import('../common/LocalAiModal').then((m) => ({ default: m.LocalAiModal }))
 );
@@ -30,9 +28,11 @@ const LocalAiModal = lazy(() =>
 export function EditorWorkspace({
   timelineSlot,
   exportModalSlot,
+  paletteSlot,
   onScreenVideoReady,
 }: {
   timelineSlot?: (openTool: (tab: InspectorTab) => void) => ReactNode;
+  paletteSlot?: (onSaveArchive: () => void) => ReactNode;
   exportModalSlot?: ReactNode;
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
 }) {
@@ -65,7 +65,13 @@ export function EditorWorkspace({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
-  const [confirmUnredactedArchive, setConfirmUnredactedArchive] = useState(false);
+  const [pendingArchiveId, setPendingArchiveId] = useState<string | null>(null);
+  const archiveJob = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    setPendingArchiveId(null);
+    setIsArchiving(false);
+    return () => { archiveJob.current = null; };
+  }, [project?.id]);
   const [isReturning, setIsReturning] = useState(false);
   const [isResolvingConflict, setIsResolvingConflict] = useState(false);
   const [confirmOverwriteConflict, setConfirmOverwriteConflict] = useState(false);
@@ -138,7 +144,9 @@ export function EditorWorkspace({
   useEffect(() => {
     if (!portraitFocused) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) {
+      if (document.querySelector('[aria-modal="true"]') ||
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+      if (event.key === 'Escape') {
         event.preventDefault();
         leavePortraitFocus();
         workspaceRef.current?.querySelector<HTMLButtonElement>('[data-testid="portrait-focus-toggle"]')?.focus();
@@ -320,28 +328,38 @@ export function EditorWorkspace({
   };
 
   const executeSaveArchive = async () => {
+    // Guard same-tick activation and discard late results after switching projects.
+    if (archiveJob.current || useProjectStore.getState().project?.id !== project.id) return;
+    const job = Symbol();
+    archiveJob.current = job;
+    const current = () => archiveJob.current === job && useProjectStore.getState().project?.id === project.id;
     setIsArchiving(true);
     try {
       const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
+      if (!current()) return;
       const { blob, filename } = await exportFramelyArchive(project);
+      if (!current()) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      try { a.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
+      setPendingArchiveId(null);
       addToast(`Exported portable archive ${filename}`, 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
+      if (current()) addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
     } finally {
-      setIsArchiving(false);
-      setConfirmUnredactedArchive(false);
+      if (archiveJob.current === job) {
+        archiveJob.current = null;
+        setIsArchiving(false);
+      }
     }
   };
 
   const handleSaveArchive = async () => {
+    if (archiveJob.current || pendingArchiveId) return;
     if (projectHasPrivacyOverlays(project)) {
-      setConfirmUnredactedArchive(true);
+      setPendingArchiveId(project.id);
       return;
     }
     await executeSaveArchive();
@@ -753,16 +771,15 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {confirmUnredactedArchive && (
-        <Suspense fallback={null}>
-          <ArchiveDisclosureDialog
-            open={confirmUnredactedArchive}
-            projectTitle={project.title}
-            loading={isArchiving}
-            onCancel={() => setConfirmUnredactedArchive(false)}
-            onConfirm={() => void executeSaveArchive()}
-          />
-        </Suspense>
+      {paletteSlot?.(handleSaveArchive)}
+      {pendingArchiveId === project.id && (
+        <ArchiveDisclosureDialog
+          open
+          projectTitle={project.title}
+          loading={isArchiving}
+          onCancel={() => setPendingArchiveId(null)}
+          onConfirm={() => void executeSaveArchive()}
+        />
       )}
 
       {isAiModelsModalOpen && (
