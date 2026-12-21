@@ -2,7 +2,7 @@ name: Framely CI
 
 on:
   push:
-    branches: [main, 'release/**', 'refine/**', 'improve/**', 'hotfix/**']
+    branches: [main, 'release/**', 'refine/**', 'improve/**', 'hotfix/**', 'fix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -131,3 +131,4 @@ jobs:
         run: |
           xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npx playwright test -g "Test 1:|Test 41:" --project=firefox --project=webkit
           xvfb-run --auto-servernum --server-args="-screen 0 1366x768x24" npx playwright test -g "Test 21:" --project=firefox
+
