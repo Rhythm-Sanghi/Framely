@@ -89,6 +89,14 @@ test.describe('responsive editor', () => {
     expect(box.x + box.width).toBeLessThanOrEqual((await next.boundingBox())!.x + 0.1);
     await first.tap();
     await expect(first).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'More timeline actions' }).tap();
+    await page.getByText('Zoom in on selected clip', { exact: true }).tap();
+    await expect.poll(async () => (await first.boundingBox())!.width).toBeGreaterThan(75);
+    await expect(first).toBeInViewport();
+    await expect(first).toHaveAttribute('aria-pressed', 'true');
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await zoom.press('Home');
     await next.press('Enter');
     await expect(next).toHaveAttribute('aria-pressed', 'true');
     await first.dblclick();

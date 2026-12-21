@@ -675,6 +675,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     }
   };
 
+  const zoomForTrim = (durationMs: number) =>
+    Math.min(360, Math.ceil(90000 / Math.max(1, durationMs)));
+
   const activateRange = (event: React.KeyboardEvent, select: () => void) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
@@ -933,6 +936,18 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   );
 
   if (selectedClip && !selectedZoomId && !selectedLayoutId && !selectedAnnotationId) {
+    // Touch users cannot rely on the double-click hint in a hover title.
+    if (selectedClipId && selectedClipIds.length <= 1 && timelineZoom < 360) {
+      const bounds = getClipTimelineBounds(project.clips, project.clips.indexOf(selectedClip));
+      const duration = bounds.endMs - bounds.startMs;
+      if (duration * pxPerMs < 44) {
+        moreItems.unshift({
+          id: 'zoom-selected',
+          label: 'Zoom in on selected clip',
+          onSelect: () => setTimelineZoom(zoomForTrim(duration)),
+        });
+      }
+    }
     for (const speed of SPEEDS) {
       moreItems.push({
         id: `speed-${speed}`,
@@ -1566,7 +1581,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     data-testid={`timeline-clip-${idx}`}
                     data-density={narrow ? 'narrow' : compact ? 'compact' : undefined}
                     title={`${clipLabel} · ${(durationMs / 1000).toFixed(2)} s${narrow ? ' · Double-click to zoom in' : ''}`}
-                    onDoubleClick={narrow ? () => setTimelineZoom(Math.min(360, Math.ceil(90000 / durationMs))) : undefined}
+                    onDoubleClick={narrow ? () => setTimelineZoom(zoomForTrim(durationMs)) : undefined}
                     role="button"
                     tabIndex={0}
                     aria-label={[clipLabel, speedLabel, frameStatus, clip.isFreeze && `Freeze clip ${idx + 1}`].filter(Boolean).join(' ')}
