@@ -180,3 +180,15 @@ test.describe('Phase 5: Marketing, SEO, Docs, Metadata & Public Route Verificati
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   });
 });
+
+test('Studio excludes the editor and restores the landing page indexing policy on exit', async ({ page }) => {
+  await page.goto('/');
+  const directives = page.locator('meta[name="robots"]');
+  const initial = await directives.evaluateAll(nodes => nodes.map(n => n.getAttribute('content')));
+  await page.getByRole('button', { name: 'Try the demo', exact: true }).first().click();
+  await expect(page.getByTestId('timeline-clip-0')).toBeVisible();
+  await expect(directives.last()).toHaveAttribute('content', /noindex/);
+  await page.getByTitle('Back to Projects').click();
+  await expect(page.getByRole('button', { name: 'Try the demo', exact: true }).first()).toBeVisible();
+  await expect.poll(() => directives.evaluateAll(nodes => nodes.map(n => n.getAttribute('content')))).toEqual(initial);
+});

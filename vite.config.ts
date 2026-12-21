@@ -602,6 +602,11 @@ function enforcePreviewNoindexAndCanonical(): Plugin {
     try {
       return new URL(site).hostname !== 'framely.works';
     } catch {
+      // A malformed production URL previously shipped a site-wide preview directive.
+      // Never recover by making an ambiguous build indexable.
+      if (workersBranch === 'main' || pagesBranch === 'main') {
+        throw new Error('Invalid site URL on main. Use a plain absolute URL for CF_PAGES_URL or VITE_SITE_URL.');
+      }
       return true;
     }
   };
