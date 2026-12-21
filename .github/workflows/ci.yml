@@ -2,7 +2,7 @@ name: Framely CI
 
 on:
   push:
-    branches: [main, 'release/**', 'refine/**', 'improve/**', 'hotfix/**']
+    branches: [main, 'release/**', 'refine/**', 'improve/**', 'hotfix/**', 'fix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:

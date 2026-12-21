@@ -301,7 +301,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
         const oldPxPerMs = timelineZoom / 1000;
         const cursorTimeMs = (el.scrollLeft + mouseX) / Math.max(0.001, oldPxPerMs);
         const factor = e.deltaY < 0 ? 1.14 : 0.88;
-        const nextZoom = Math.max(25, Math.min(240, Math.round(timelineZoom * factor)));
+        const nextZoom = Math.max(20, Math.min(360, Math.round(timelineZoom * factor)));
         if (nextZoom !== timelineZoom) {
           setTimelineZoom(nextZoom);
           requestAnimationFrame(() => {
@@ -675,6 +675,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
     }
   };
 
+  const zoomForTrim = (durationMs: number) =>
+    Math.min(360, Math.ceil(90000 / Math.max(1, durationMs)));
+
   const activateRange = (event: React.KeyboardEvent, select: () => void) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
@@ -834,7 +837,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
   // Generate ruler ticks
   const stepSec =
-    timelineZoom >= 150 ? 1 : timelineZoom >= 75 ? 2 : timelineZoom >= 35 ? 5 : 10;
+    timelineZoom >= 80 ? 1 : timelineZoom >= 40 ? 2 : 5;
   const totalSec = Math.ceil(totalDurationMs / 1000);
   const ticks: number[] = [];
   for (let s = 0; s <= totalSec; s += stepSec) {
@@ -933,6 +936,18 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
   );
 
   if (selectedClip && !selectedZoomId && !selectedLayoutId && !selectedAnnotationId) {
+    // Touch users cannot rely on the double-click hint in a hover title.
+    if (selectedClipId && selectedClipIds.length <= 1 && timelineZoom < 360) {
+      const bounds = getClipTimelineBounds(project.clips, project.clips.indexOf(selectedClip));
+      const duration = bounds.endMs - bounds.startMs;
+      if (duration * pxPerMs < 44) {
+        moreItems.unshift({
+          id: 'zoom-selected',
+          label: 'Zoom in on selected clip',
+          onSelect: () => setTimelineZoom(zoomForTrim(duration)),
+        });
+      }
+    }
     for (const speed of SPEEDS) {
       moreItems.push({
         id: `speed-${speed}`,
@@ -1447,7 +1462,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                   style={{ left: `${sec * timelineZoom}px` }}
                   className="absolute top-0 bottom-0 border-l border-[var(--border-subtle)] pl-1.5 text-[11px] font-mono tabular-nums text-[var(--text-secondary)] flex items-center pointer-events-none"
                 >
-                  {sec}s
+                  {sec < 60 ? sec + 's' : Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0')}
                 </div>
               ))}
 
@@ -1512,7 +1527,11 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
               {project.clips.map((clip, idx) => {
                 const bounds = getClipTimelineBounds(project.clips, idx);
                 const leftPx = bounds.startMs * pxPerMs;
-                const widthPx = Math.max(18, (bounds.endMs - bounds.startMs) * pxPerMs);
+                const durationMs = bounds.endMs - bounds.startMs;
+                // Padding and handle hit boxes must stay within the time interval.
+                const widthPx = Math.max(1, durationMs * pxPerMs);
+                const compact = widthPx < 80 || (clip.speed !== 1 && widthPx < 112);
+                const narrow = widthPx < 44;
                 const inMultiSel =
                   selectedClipIds.length > 0
                     ? selectedClipIds.includes(clip.id)
@@ -1560,6 +1579,9 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                   <div
                     key={clip.id}
                     data-testid={`timeline-clip-${idx}`}
+                    data-density={narrow ? 'narrow' : compact ? 'compact' : undefined}
+                    title={`${clipLabel} · ${(durationMs / 1000).toFixed(2)} s${narrow ? ' · Double-click to zoom in' : ''}`}
+                    onDoubleClick={narrow ? () => setTimelineZoom(zoomForTrim(durationMs)) : undefined}
                     role="button"
                     tabIndex={0}
                     aria-label={[clipLabel, speedLabel, frameStatus, clip.isFreeze && `Freeze clip ${idx + 1}`].filter(Boolean).join(' ')}
@@ -1578,7 +1600,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                         startClipReorderDrag(event, clip.id);
                       }
                     }}
-                    style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
+                    style={{ left: `${leftPx}px`, width: `${widthPx}px`, paddingInline: compact ? 0 : undefined }}
                     className={`group absolute top-1.5 bottom-1.5 rounded-[var(--radius-sm)] border overflow-hidden flex items-center justify-between px-2.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--border-focus)] ${
                       clip.isFreeze
                         ? isSelected
@@ -1610,15 +1632,20 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
 
                     {/* Left Trim Handle */}
                     <div
+                      data-trim-handle=""
                       onPointerDown={(e) => startClipTrim(e, clip.id, 'left')}
                       className="relative z-10 w-3 sm:w-2 -ml-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors before:content-[''] before:absolute before:inset-y-0 before:-inset-x-1.5"
                     />
-                    <span className="relative z-10 text-xs font-medium text-[var(--text-primary)] truncate rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 px-1.5 py-0.5 flex items-center gap-1">
+                    {compact && widthPx >= 12 + String(idx + 1).length * 7 && (
+                      <span aria-hidden="true" data-number={idx + 1}
+                        className="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 text-white text-xs font-medium tabular-nums before:content-[attr(data-number)]" />
+                    )}
+                    <span className={compact ? 'sr-only' : 'relative z-10 text-xs font-medium text-[var(--text-primary)] truncate rounded-[var(--radius-xs)] bg-[var(--bg-canvas)]/85 px-1.5 py-0.5 flex items-center gap-1'}>
                       {clip.isFreeze && <Snowflake className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />}
                       {clipLabel}
                     </span>
                     {speedLabel && (
-                      <span className="relative z-10 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white shadow-sm">
+                      <span className={compact ? 'sr-only' : 'relative z-10 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--action-primary)] text-white shadow-sm'}>
                         {' '}{speedLabel}
                       </span>
                     )}
@@ -1629,6 +1656,7 @@ export function TimelineDock({ onOpenTool }: { onOpenTool: (tab: 'camera' | 'ove
                     )}
                     {/* Right Trim Handle */}
                     <div
+                      data-trim-handle=""
                       onPointerDown={(e) => startClipTrim(e, clip.id, 'right')}
                       className="relative z-10 w-3 sm:w-2 -mr-2.5 self-stretch bg-white/10 group-hover:bg-[var(--text-accent)]/65 hover:!bg-[var(--text-accent)] cursor-ew-resize touch-none shrink-0 transition-colors before:content-[''] before:absolute before:inset-y-0 before:-inset-x-1.5"
                     />

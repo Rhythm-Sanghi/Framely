@@ -1,6 +1,6 @@
 {
   "name": "framely",
-  "version": "2.2.0",
+  "version": "2.2.1-rc.1",
   "description": "Framely — Open-source 100% client-side screen recorder and polished demo video studio",
   "private": true,
   "type": "module",

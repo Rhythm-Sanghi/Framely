@@ -7,7 +7,6 @@ import {
   Search,
   Sparkles,
   Split,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import { loadMediaBlob } from '../../db/database';
@@ -473,7 +472,7 @@ export function TranscriptPanel() {
             {visibleWords.map((w) => {
               const isActive = sourceTimeMs >= w.startMs && sourceTimeMs < w.endMs;
               return (
-                <span key={w.id} className="group inline-flex items-center rounded-[var(--radius-xs)] bg-[var(--bg-elevated)]">
+                <span key={w.id} className="inline-flex min-w-0 max-w-full rounded-[var(--radius-xs)] bg-[var(--bg-elevated)]">
                   <button
                     type="button"
                     data-testid="transcript-word"
@@ -483,7 +482,7 @@ export function TranscriptPanel() {
                       setEditingWordId(w.id);
                     }}
                     onDoubleClick={() => document.getElementById('caption-word-text')?.focus()}
-                    className={`px-2 py-1 rounded-[var(--radius-xs)] text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
+                    className={`min-w-0 [overflow-wrap:anywhere] text-left px-2 py-1 rounded-[var(--radius-xs)] text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
                       editingWordId === w.id
                         ? 'bg-[var(--bg-selected)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--border-focus)]'
                         : isActive
@@ -494,15 +493,6 @@ export function TranscriptPanel() {
                     }`}
                   >
                     {w.word}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteTranscriptWordsAndCut([w.id])}
-                    aria-label={`Delete word ${w.word}`}
-                    className={`px-1.5 text-[var(--status-error-text)] hover:text-white cursor-pointer ${editingWordId === w.id ? 'inline-flex' : 'hidden group-hover:inline-flex'}`}
-                    title="Delete word & cut from video"
-                  >
-                    <Trash2 className="w-2.5 h-2.5" strokeWidth={1.75} />
                   </button>
                 </span>
               );
@@ -515,6 +505,7 @@ export function TranscriptPanel() {
                 {editingWord.timing === 'phrase' ? 'Selected phrase' : 'Selected word'}
               </label>
               <input
+                key={editingWord.word}
                 id="caption-word-text"
                 defaultValue={editingWord.word}
                 onBlur={(event) => {
@@ -565,6 +556,15 @@ export function TranscriptPanel() {
                   }}
                 >
                   Merge Next
+                </Button>
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  className="min-h-9 text-[var(--status-error-text)]"
+                  iconLeft={<Scissors className="w-3.5 h-3.5" />}
+                  onClick={() => deleteTranscriptWordsAndCut([editingWord.id])}
+                >
+                  Cut from video
                 </Button>
               </div>
             </div>

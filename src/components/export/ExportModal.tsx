@@ -52,7 +52,7 @@ import {
   removeExportHistoryEntry,
   type ExportHistoryEntry,
 } from '../../engine/export/exportHistory';
-import { sanitizeExportFilename } from '../../engine/export/filenameUtils';
+import { exportStem, visualExportStem, sanitizeExportFilename } from '../../engine/export/filenameUtils';
 import { exportAnimatedGif, type GifExportSettings } from '../../engine/export/gifExporter';
 import { exportCompositeImageFrame, type ImageExportFormat } from '../../engine/export/imageExporter';
 import type { OutputValidationResult } from '../../engine/export/outputValidator';
@@ -249,7 +249,7 @@ export function ExportModal() {
       setIsPlaying(false);
       setAllowSilentFallback(false);
       setPendingFallback(null);
-      setOutputFilename((prev) => prev || project.title || 'framely-export');
+      setOutputFilename('');
       const totalSec = (getEffectiveProjectDurationMs(project) / 1000).toFixed(1);
       setRangeEndSec(totalSec);
       setImageFrameSec((currentTimeMs / 1000).toFixed(2));
@@ -315,7 +315,8 @@ export function ExportModal() {
     if (isExporting) abortRef.current?.abort();
     setOpen(false);
   };
-  useDialogFocus(isOpen, handleClose, dialogRef, closeRef);
+  // Escape must not silently abort work. Keep the explicit cancellation controls.
+  useDialogFocus(isOpen, () => { if (!isExporting) handleClose(); }, dialogRef, closeRef);
 
   useEffect(() => {
     if (isOpen && !dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();
@@ -390,7 +391,14 @@ export function ExportModal() {
     project.captionConfig?.enabled && includeCaptions && activeTranscriptCues > 0
   );
 
-  const effectiveFilenameStem = outputFilename.trim() || projectTitle || 'framely-export';
+  const customName = outputFilename.trim();
+  const defaultStem = category === 'audio' ? exportStem(projectTitle, 'audio')
+    : category === 'image' ? visualExportStem(projectTitle, dimensions)
+    : category !== 'video' || format === 'batch' ? exportStem(projectTitle)
+    : format === 'gif' ? visualExportStem(projectTitle,
+        resolveOutputDimensions(project, { resolution: '720p', aspectRatioOverride }), gifWidth)
+    : visualExportStem(projectTitle, dimensions);
+  const effectiveFilenameStem = customName || defaultStem;
   const expectedExt =
     category === 'audio'
       ? audioFormat === 'webm-opus'
@@ -476,7 +484,7 @@ export function ExportModal() {
           resolution,
           aspectRatioOverride,
           includeCaptions,
-          outputFilename: `${effectiveFilenameStem}-thumbnail`,
+          outputFilename: exportStem(customName || projectTitle, 'thumbnail'),
         },
         controller.signal
       );
@@ -532,7 +540,7 @@ export function ExportModal() {
       const fallbackExt = res.extension === 'webm' ? '.webm' : '.mp4';
       const base = dot > 0 ? res.filename.slice(0, dot) : res.filename;
       const ext = dot > 0 ? res.filename.slice(dot) : fallbackExt;
-      res = { ...res, filename: `${base}-${suffix}${ext}` };
+      res = { ...res, filename: exportStem(base, suffix) + ext };
     }
     return res;
   };
@@ -658,7 +666,7 @@ export function ExportModal() {
             resolution,
             aspectRatioOverride,
             includeCaptions,
-            outputFilename: `${effectiveFilenameStem}-frame`,
+            outputFilename: effectiveFilenameStem,
           },
           controller.signal
         );
@@ -754,7 +762,7 @@ export function ExportModal() {
                   allowSilentFallback,
                 },
                 controller.signal,
-                '16x9',
+                '16x9-1080p',
                 confirmedWebmFallback
               ),
           });
@@ -775,7 +783,7 @@ export function ExportModal() {
                   allowSilentFallback,
                 },
                 controller.signal,
-                '9x16-vertical',
+                '9x16-vertical-1080p',
                 confirmedWebmFallback
               ),
           });
@@ -796,7 +804,7 @@ export function ExportModal() {
                   allowSilentFallback,
                 },
                 controller.signal,
-                '1x1-square',
+                '1x1-square-1080p',
                 confirmedWebmFallback
               ),
           });
@@ -832,7 +840,7 @@ export function ExportModal() {
                   timelineMs: currentTimeMs,
                   resolution,
                   includeCaptions,
-                  outputFilename: `${effectiveFilenameStem}-cover`,
+                  outputFilename: exportStem(effectiveFilenameStem, 'cover'),
                 },
                 controller.signal
               );
@@ -1038,8 +1046,11 @@ export function ExportModal() {
     const baseLabel =
       customLabel ??
       `${kind.toUpperCase()} · ${effAspect ?? project.canvasStyle.aspectRatio} · ${resolution.toUpperCase()} ${fps}fps (${resolvedRange.label})`;
-    const suffix = aspectOverride ? aspectOverride.replace(':', 'x') : undefined;
-    const stem = suffix ? `${effectiveFilenameStem}-${suffix}` : effectiveFilenameStem;
+    const stem = customName || (kind === 'audio' ? exportStem(projectTitle, 'audio')
+      : kind === 'subtitle' ? exportStem(projectTitle)
+      : visualExportStem(projectTitle, resolveOutputDimensions(project, {
+          resolution, aspectRatioOverride: effAspect,
+        })));
 
     const job: ExportQueueJob = {
       id,
@@ -1047,6 +1058,7 @@ export function ExportModal() {
       kind,
       status: 'queued',
       projectSnapshot: snapshot,
+      filenameStem: stem,
       ...(kind === 'mp4' || kind === 'webm'
         ? {
             videoSettings: {
@@ -1112,7 +1124,7 @@ export function ExportModal() {
           aspectRatioOverride,
           includeCaptions,
           range,
-          outputFilename: `${effectiveFilenameStem}-ch${idx + 1}-${ch.title}`,
+          outputFilename: exportStem((customName || projectTitle) + '-' + ch.title, 'ch' + (idx + 1) + '-' + dimensions.width + 'x' + dimensions.height),
           allowSilentFallback,
           preferredWebmCodec,
         },
@@ -1189,7 +1201,7 @@ export function ExportModal() {
               job.projectSnapshot,
               {
                 ...job.audioSettings,
-                outputFilename: `${job.projectSnapshot.title || 'framely'}-audio`,
+                outputFilename: job.filenameStem,
               },
               (p) =>
                 setProgress({
@@ -1224,7 +1236,7 @@ export function ExportModal() {
             });
             out = {
               blob: subRes.blob,
-              filename: subRes.filename,
+              filename: sanitizeExportFilename(job.filenameStem, job.subtitleSettings.format),
               extension: job.subtitleSettings.format,
               elapsedMs: subRes.elapsedMs,
             };
@@ -1618,7 +1630,7 @@ export function ExportModal() {
                       type="text"
                       value={outputFilename}
                       onChange={(e) => setOutputFilename(e.target.value)}
-                      placeholder={project.title || 'framely-export'}
+                      placeholder={defaultStem}
                       className="w-full min-h-9 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)]"
                     />
                   </div>

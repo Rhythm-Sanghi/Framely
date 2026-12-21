@@ -78,3 +78,19 @@
   --playhead-color: #ca204d;
   --workbench: #e6e4e2;
 }
+
+/* A compact clip keeps its center available for selection and reordering. */
+.studio-shell [data-density] [data-trim-handle] {
+  position: absolute;
+  inset-block: 0;
+  width: min(8px, 18%);
+  margin: 0;
+}
+.studio-shell [data-density] [data-trim-handle]::before { content: none }
+.studio-shell [data-density] [data-trim-handle]:last-child { right: 0 }
+.studio-shell [data-density] [data-trim-handle]:not(:last-child) { left: 0 }
+.studio-shell [data-density][aria-pressed=true] {
+  outline: 2px solid var(--brand-periwinkle);
+  outline-offset: -2px;
+  z-index: 11;
+}

@@ -16,10 +16,34 @@ export function useKeyboardShortcuts() {
       if (e.ctrlKey && e.altKey) return;
       const state = useProjectStore.getState();
 
-      // Command Palette toggle (works everywhere in editor, including inputs)
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const target = e.target as HTMLElement | null;
+      const isTextInput =
+        target &&
+        ((target instanceof HTMLInputElement &&
+          !['checkbox', 'radio', 'range', 'color', 'button', 'file'].includes(target.type)) ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      // Store flags cover lazy loading. Local dialogs (including backup consent)
+      // are mounted outside the shortcut handler and own all editor keys too.
+      const key = e.key.toLowerCase();
+      const primary = e.ctrlKey || e.metaKey;
+      const blocked = state.isExportModalOpen || state.isCommandPaletteOpen ||
+        state.isShortcutsModalOpen || state.isThumbnailModalOpen || state.isSupportModalOpen ||
+        state.isExtensionModalOpen || state.isAiModelsModalOpen || state.isWalkthroughOpen ||
+        state.isSyncConflictModalOpen || document.querySelector('[aria-modal="true"]');
+      const reserved = primary && ['k', 'e', 's'].includes(key);
+      if (blocked || (e.repeat && (reserved || (e.shiftKey && key === 'e')))) {
+        if (reserved) e.preventDefault();
+        return;
+      }
+
+      if (primary && !e.altKey && (key === 'k' || key === 'e')) {
         e.preventDefault();
-        state.setCommandPaletteOpen(!state.isCommandPaletteOpen);
+        if (isTextInput) return;
+        if (key === 'k') state.setCommandPaletteOpen(true);
+        else state.setExportModalOpen(true);
         return;
       }
 
@@ -36,25 +60,6 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Export modal shortcut (Ctrl/Cmd+E)
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'e') {
-        e.preventDefault();
-        state.setExportModalOpen(!state.isExportModalOpen);
-        return;
-      }
-
-      if (state.isCommandPaletteOpen) {
-        return;
-      }
-
-      const target = e.target as HTMLElement | null;
-      const isTextInput =
-        target &&
-        ((target instanceof HTMLInputElement &&
-          !['checkbox', 'radio', 'range', 'color', 'button', 'file'].includes(target.type)) ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
       if (isTextInput || (e.key === ' ' && target?.closest('button, [role=menuitem], [role=option]'))) {
         return;
       }
@@ -67,7 +72,7 @@ export function useKeyboardShortcuts() {
       // Shift+E quick export outside text inputs
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        state.setExportModalOpen(!state.isExportModalOpen);
+        state.setExportModalOpen(true);
         return;
       }
 

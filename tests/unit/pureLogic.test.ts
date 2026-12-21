@@ -7,7 +7,7 @@ import {
   getClipTimelineBounds,
   mapTimelineToSource,
 } from '../../src/engine/compositor/timelineMath.ts';
-import { sanitizeExportFilename } from '../../src/engine/export/filenameUtils.ts';
+import { sanitizeExportFilename, visualExportStem, exportStem } from '../../src/engine/export/filenameUtils.ts';
 import {
   decodePresetFromHash,
   encodePresetToHash,
@@ -184,4 +184,23 @@ test('supportConfig: preserves canonical Buy Me a Coffee, UPI, and repository UR
   const uri = buildUpiPayUri();
   assert.ok(uri.includes('pa=rhythmsanghi06%40pingpay'));
   assert.ok(uri.includes('pn=RHYTHM+SANGHI'));
+});
+
+test('export names preserve framing and resolution for long Unicode titles', () => {
+  for (const [aspectRatio, width, height, suffix] of [
+    ['16:9', 1920, 1080, '16x9-1080p'], ['9:16', 1080, 1920, '9x16-1080p'],
+    ['1:1', 1080, 1080, '1x1-1080p'], ['4:5', 720, 900, '4x5-720p'],
+    ['auto', 3840, 2160, '16x9-2160p'], ['custom', 960, 720, '960x720'],
+  ] as const) {
+    const dims = { aspectRatio, width, height };
+    assert.equal(visualExportStem('Meridian Lines', dims), 'Meridian-Lines-' + suffix);
+    const name = sanitizeExportFilename(visualExportStem('🎬'.repeat(100), dims), 'webm');
+    assert.ok(name.endsWith('-' + suffix + '.webm'));
+    assert.ok(new TextEncoder().encode(name).length <= 255);
+    assert.equal(name.includes('\uFFFD'), false);
+  }
+  assert.equal(visualExportStem('Clip', { width: 1280, height: 720, aspectRatio: '16:9' }, 480), 'Clip-480x270');
+  assert.equal(sanitizeExportFilename('CON', 'wav'), '_CON.wav');
+  assert.equal(sanitizeExportFilename('My Cut.MP4', 'mp4'), 'My-Cut.mp4');
+  assert.equal(exportStem('東京 / Lesson', 'audio'), '東京-Lesson-audio');
 });

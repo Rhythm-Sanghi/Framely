@@ -140,7 +140,7 @@ export function App() {
   useEffect(() => {
     const h = window.location.hostname;
     const isPreviewHost = h.endsWith('.workers.dev') || h.endsWith('.pages.dev');
-    if (!unknownPath && !isPreviewHost) return;
+    if (view === 'landing' && !unknownPath && !isPreviewHost) return;
     if (unknownPath) {
       document.title = 'Page not found — Framely';
     }
@@ -154,7 +154,7 @@ export function App() {
         document.title = 'Framely — Free Browser Screen Recorder & Video Editor';
       }
     };
-  }, [unknownPath]);
+  }, [unknownPath, view]);
 
   useEffect(() => {
     const applyHashPreset = async () => {
@@ -259,6 +259,11 @@ export function App() {
         {view === 'editor' && (
           <EditorWorkspace
             timelineSlot={(openTool) => <TimelineDock onOpenTool={openTool} />}
+            paletteSlot={(onSaveArchive) => isCommandPaletteOpen && (
+              <Suspense fallback={null}>
+                <CommandPalette onSaveArchive={onSaveArchive} />
+              </Suspense>
+            )}
             exportModalSlot={
               isExportModalOpen ? (
                 <Suspense fallback={null}>
@@ -282,11 +287,6 @@ export function App() {
       {isSupportModalOpen && (
         <Suspense fallback={null}>
           <SupportModal />
-        </Suspense>
-      )}
-      {view === 'editor' && isCommandPaletteOpen && (
-        <Suspense fallback={null}>
-          <CommandPalette />
         </Suspense>
       )}
       {view === 'editor' && isThumbnailModalOpen && (

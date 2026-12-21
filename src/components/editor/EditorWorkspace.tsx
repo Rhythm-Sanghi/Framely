@@ -1,6 +1,7 @@
 import './studio.css';
+import { ArchiveDisclosureDialog } from '../common/ArchiveDisclosureDialog';
 import { useFramelyTheme } from '../../hooks/useFramelyTheme';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { getCanvasDimensions } from '../../engine/compositor/timelineMath';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { clearFilmstripCache } from '../../engine/analysis/thumbnailStrip';
@@ -20,9 +21,6 @@ import { EditorToolbar } from './EditorToolbar';
 const QuickTourModal = lazy(() =>
   import('./QuickTourModal').then((m) => ({ default: m.QuickTourModal }))
 );
-const ArchiveDisclosureDialog = lazy(() =>
-  import('../common/ArchiveDisclosureDialog').then((m) => ({ default: m.ArchiveDisclosureDialog }))
-);
 const LocalAiModal = lazy(() =>
   import('../common/LocalAiModal').then((m) => ({ default: m.LocalAiModal }))
 );
@@ -30,9 +28,11 @@ const LocalAiModal = lazy(() =>
 export function EditorWorkspace({
   timelineSlot,
   exportModalSlot,
+  paletteSlot,
   onScreenVideoReady,
 }: {
   timelineSlot?: (openTool: (tab: InspectorTab) => void) => ReactNode;
+  paletteSlot?: (onSaveArchive: () => void) => ReactNode;
   exportModalSlot?: ReactNode;
   onScreenVideoReady?: (video: HTMLVideoElement | null) => void;
 }) {
@@ -65,7 +65,13 @@ export function EditorWorkspace({
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [isPolishing, setIsPolishing] = useState(false);
   const [isArchiving, setIsArchiving] = useState(false);
-  const [confirmUnredactedArchive, setConfirmUnredactedArchive] = useState(false);
+  const [pendingArchiveId, setPendingArchiveId] = useState<string | null>(null);
+  const archiveJob = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    setPendingArchiveId(null);
+    setIsArchiving(false);
+    return () => { archiveJob.current = null; };
+  }, [project?.id]);
   const [isReturning, setIsReturning] = useState(false);
   const [isResolvingConflict, setIsResolvingConflict] = useState(false);
   const [confirmOverwriteConflict, setConfirmOverwriteConflict] = useState(false);
@@ -78,7 +84,7 @@ export function EditorWorkspace({
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px), (max-width: 959px) and (max-height: 520px)').matches : false
   );
   const [isCompactLandscape, setIsCompactLandscape] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 960 && window.innerHeight <= 520 : false
@@ -138,7 +144,9 @@ export function EditorWorkspace({
   useEffect(() => {
     if (!portraitFocused) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) {
+      if (document.querySelector('[aria-modal="true"]') ||
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+      if (event.key === 'Escape') {
         event.preventDefault();
         leavePortraitFocus();
         workspaceRef.current?.querySelector<HTMLButtonElement>('[data-testid="portrait-focus-toggle"]')?.focus();
@@ -165,7 +173,7 @@ export function EditorWorkspace({
   }, [activeInspectorTab, selectedZoomId, selectedLayoutId, selectedAnnotationId]);
 
   useEffect(() => {
-    const mobileQuery = window.matchMedia('(max-width: 767px)');
+    const mobileQuery = window.matchMedia('(max-width: 767px), (max-width: 959px) and (max-height: 520px)');
     let wasMobile = mobileQuery.matches;
     const shortDesktop = window.matchMedia('(min-width: 960px) and (max-height: 700px)');
     let wasShort = shortDesktop.matches;
@@ -320,28 +328,38 @@ export function EditorWorkspace({
   };
 
   const executeSaveArchive = async () => {
+    // Guard same-tick activation and discard late results after switching projects.
+    if (archiveJob.current || useProjectStore.getState().project?.id !== project.id) return;
+    const job = Symbol();
+    archiveJob.current = job;
+    const current = () => archiveJob.current === job && useProjectStore.getState().project?.id === project.id;
     setIsArchiving(true);
     try {
       const { exportFramelyArchive } = await import('../../engine/storage/projectArchive');
+      if (!current()) return;
       const { blob, filename } = await exportFramelyArchive(project);
+      if (!current()) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      try { a.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
+      setPendingArchiveId(null);
       addToast(`Exported portable archive ${filename}`, 'success');
     } catch (err) {
-      addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
+      if (current()) addToast(err instanceof Error ? err.message : 'Archive export failed', 'error');
     } finally {
-      setIsArchiving(false);
-      setConfirmUnredactedArchive(false);
+      if (archiveJob.current === job) {
+        archiveJob.current = null;
+        setIsArchiving(false);
+      }
     }
   };
 
   const handleSaveArchive = async () => {
+    if (archiveJob.current || pendingArchiveId) return;
     if (projectHasPrivacyOverlays(project)) {
-      setConfirmUnredactedArchive(true);
+      setPendingArchiveId(project.id);
       return;
     }
     await executeSaveArchive();
@@ -425,7 +443,7 @@ export function EditorWorkspace({
       )}
 
       {/* Main Editor Body: Contextual Tool Rail + Preview Stage + Inspector (+ Side-by-Side Timeline on Compact Landscape) */}
-      <div className={`flex-1 flex flex-col ${isCompactLandscape ? '' : 'md:flex-row'} min-h-0`}>
+      <div className="flex-1 flex flex-col md:flex-row min-h-0">
         {!portraitFocused && <ToolRail
           inspectorOpen={inspectorOpen}
           onOpenInspector={() => setInspectorOpen(true)}
@@ -508,7 +526,7 @@ export function EditorWorkspace({
       {/* Dismissible Mobile Inspector Bottom Sheet (preserves preview height) */}
       {inspectorOpen && isMobileViewport && !portraitFocused && (
         <div
-          className="fixed inset-0 z-40 flex flex-col justify-end bg-black/50 md:hidden"
+          className="fixed inset-0 z-40 flex flex-col justify-end bg-black/50"
           onClick={closeInspector}
           data-testid="mobile-inspector-backdrop"
         >
@@ -571,7 +589,7 @@ export function EditorWorkspace({
       )}
 
       {/* Compact Studio Shortcut & Telemetry Bar (Desktop/Tablet) */}
-      {!portraitFocused && <footer className="hidden md:flex h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
+      {!portraitFocused && !isCompactLandscape && <footer className="hidden md:flex h-[26px] border-t border-[var(--divider-subtle)] bg-[var(--bg-canvas)] px-3.5 items-center justify-between text-xs text-[var(--text-muted)] shrink-0 select-none">
         <div className="hidden min-w-0 items-center gap-3 truncate sm:flex">
           {isCroppingSource ? (
             <span className="text-[var(--status-success-text)] font-medium">
@@ -753,16 +771,15 @@ export function EditorWorkspace({
         </div>
       )}
 
-      {confirmUnredactedArchive && (
-        <Suspense fallback={null}>
-          <ArchiveDisclosureDialog
-            open={confirmUnredactedArchive}
-            projectTitle={project.title}
-            loading={isArchiving}
-            onCancel={() => setConfirmUnredactedArchive(false)}
-            onConfirm={() => void executeSaveArchive()}
-          />
-        </Suspense>
+      {paletteSlot?.(handleSaveArchive)}
+      {pendingArchiveId === project.id && (
+        <ArchiveDisclosureDialog
+          open
+          projectTitle={project.title}
+          loading={isArchiving}
+          onCancel={() => setPendingArchiveId(null)}
+          onConfirm={() => void executeSaveArchive()}
+        />
       )}
 
       {isAiModelsModalOpen && (

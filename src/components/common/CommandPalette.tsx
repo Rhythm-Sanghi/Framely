@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFramelyTheme } from '../../hooks/useFramelyTheme';
+import { useDialogFocus } from '../ui/Overlay';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Wand2,
@@ -23,11 +25,6 @@ import {
 } from 'lucide-react';
 import { computeMagicPolish } from '../../engine/automation/magicPolish';
 import { LOOK_RECIPES } from '../../engine/presets/lookRecipes';
-import {
-  exportFramelyArchive,
-  projectHasPrivacyOverlays,
-} from '../../engine/storage/projectArchive';
-import { ArchiveDisclosureDialog } from './ArchiveDisclosureDialog';
 import { getEditedDurationMs, useProjectStore } from '../../store/useProjectStore';
 import type { InspectorTab } from '../../types/project';
 
@@ -75,28 +72,17 @@ function scoreMatch(item: PaletteItem, query: string): number {
   return score;
 }
 
-export function CommandPalette() {
+export function CommandPalette({ onSaveArchive }: { onSaveArchive: () => void }) {
   const isOpen = useProjectStore((s) => s.isCommandPaletteOpen);
   const setOpen = useProjectStore((s) => s.setCommandPaletteOpen);
   const project = useProjectStore((s) => s.project);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [pendingArchiveConfirm, setPendingArchiveConfirm] = useState(false);
-  const [isExportingArchive, setIsExportingArchive] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevFocus = document.activeElement as HTMLElement | null;
-    setQuery('');
-    setActiveIndex(0);
-    requestAnimationFrame(() => inputRef.current?.focus());
-    return () => {
-      if (prevFocus && prevFocus.isConnected) {
-        prevFocus.focus();
-      }
-    };
-  }, [isOpen]);
+  const { theme } = useFramelyTheme();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(isOpen, () => setOpen(false), dialogRef, closeRef);
 
   const items = useMemo<PaletteItem[]>(() => {
     if (!project) return [];
@@ -334,22 +320,7 @@ export function CommandPalette() {
         description: 'Bundle project JSON + recorded blobs into an offline .framely file',
         keywords: 'archive backup save file zip',
         icon: Archive,
-        run: async () => {
-          const st = useProjectStore.getState();
-          if (!st.project) return;
-          if (projectHasPrivacyOverlays(st.project)) {
-            setPendingArchiveConfirm(true);
-            return;
-          }
-          const { blob, filename } = await exportFramelyArchive(st.project);
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = filename;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 4000);
-          st.addToast(`Exported portable archive ${filename}`, 'success');
-        },
+        run: onSaveArchive,
       },
       {
         id: 'act-undo',
@@ -466,7 +437,7 @@ export function CommandPalette() {
     }));
 
     return [...actions, ...recipes, ...tabs];
-  }, [project]);
+  }, [project, onSaveArchive]);
 
   const filtered = useMemo(() => {
     const scored = items
@@ -482,38 +453,18 @@ export function CommandPalette() {
     setActiveIndex(0);
   }, [query]);
 
-  const executeArchiveConfirm = async () => {
-    const st = useProjectStore.getState();
-    if (!st.project) return;
-    setIsExportingArchive(true);
-    try {
-      const { blob, filename } = await exportFramelyArchive(st.project);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      st.addToast(`Exported portable archive ${filename}`, 'success');
-    } finally {
-      setIsExportingArchive(false);
-      setPendingArchiveConfirm(false);
-    }
-  };
+  // Scroll only the results. Pointer hover must never pull a row away from the user.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const option = list?.children[activeIndex];
+    if (!list || !option) return;
+    const row = option.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [activeIndex, filtered]);
 
-  if ((!isOpen && !pendingArchiveConfirm) || !project) return null;
-
-  if (!isOpen && pendingArchiveConfirm) {
-    return (
-      <ArchiveDisclosureDialog
-        open
-        projectTitle={project.title}
-        loading={isExportingArchive}
-        onCancel={() => setPendingArchiveConfirm(false)}
-        onConfirm={() => void executeArchiveConfirm()}
-      />
-    );
-  }
+  if (!isOpen || !project) return null;
 
   const executeItem = (item: PaletteItem) => {
     setOpen(false);
@@ -527,22 +478,25 @@ export function CommandPalette() {
   return (
     <div
       data-testid="command-palette-overlay"
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-start justify-center pt-[14vh] px-4"
+      data-theme={theme}
+      className="framely-surface fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center pt-[min(14dvh,6rem)] pb-3 px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Command Palette"
         style={{ boxShadow: 'var(--shadow-dialog)' }}
-        className="w-full max-w-xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden flex flex-col"
+        className="max-h-full w-full max-w-xl rounded-[var(--radius-lg)] bg-[var(--bg-panel)] border border-[var(--border-subtle)] overflow-hidden flex flex-col"
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--divider-subtle)]">
+        <div className="flex items-center shrink-0 gap-2 pl-4 pr-2 py-1.5 border-b border-[var(--divider-subtle)]">
           <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
           <input
-            ref={inputRef}
+            data-autofocus
+            aria-label="Search commands"
             data-testid="command-palette-input"
             type="text"
             role="combobox"
@@ -552,11 +506,7 @@ export function CommandPalette() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                setOpen(false);
-              } else if (e.key === 'ArrowDown') {
+              if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setActiveIndex((prev) =>
                   filtered.length === 0 ? 0 : (prev + 1) % filtered.length
@@ -578,73 +528,78 @@ export function CommandPalette() {
                 if (chosen) executeItem(chosen);
               }
             }}
-            placeholder="Type a command, look recipe, or inspector tab..."
-            className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            placeholder="Search commands"
+            className="min-w-0 flex-1 rounded-[var(--radius-xs)] bg-transparent px-1 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
-          <kbd className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-secondary)]">
-            ESC
-          </kbd>
+          <button
+            type="button"
+            ref={closeRef}
+            aria-label="Close command palette"
+            onClick={() => setOpen(false)}
+            className="size-11 grid place-items-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <span className="text-xs font-medium">Esc</span>
+          </button>
         </div>
 
         <div
+          tabIndex={-1}
+          ref={listRef}
           id="command-palette-list"
           role="listbox"
           aria-label="Commands"
           className="max-h-80 overflow-y-auto py-1.5 divide-y divide-[var(--divider-subtle)]"
         >
-          {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-              No matching commands for &ldquo;{query}&rdquo;
-            </div>
-          ) : (
-            filtered.map((item, idx) => {
-              const Icon = item.icon;
-              const isSelected = idx === activeIndex;
-              return (
-                <button
-                  key={item.id}
-                  id={`command-opt-${item.id}`}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  data-testid={`command-item-${item.id}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => executeItem(item)}
-                  className={`w-full px-4 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                    isSelected ? 'bg-[var(--action-primary)]/18' : 'hover:bg-[var(--bg-interactive)]'
+          {filtered.map((item, idx) => {
+            const Icon = item.icon;
+            const isSelected = idx === activeIndex;
+            return (
+              <div
+                key={item.id}
+                id={`command-opt-${item.id}`}
+                role="option"
+                  tabIndex={-1}
+                aria-selected={isSelected}
+                data-testid={`command-item-${item.id}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => executeItem(item)}
+                className={`w-full px-4 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                  isSelected ? 'bg-[var(--action-primary)]/18' : 'hover:bg-[var(--bg-interactive)]'
+                }`}
+              >
+                <div
+                  className={`w-7 h-7 rounded-[var(--radius-sm)] flex items-center justify-center shrink-0 border ${
+                    isSelected
+                      ? 'bg-[var(--action-primary)]/20 border-[var(--action-primary)]/60 text-[var(--text-accent)]'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                   }`}
                 >
-                  <div
-                    className={`w-7 h-7 rounded-[var(--radius-sm)] flex items-center justify-center shrink-0 border ${
-                      isSelected
-                        ? 'bg-[var(--action-primary)]/20 border-[var(--action-primary)]/60 text-[var(--text-accent)]'
-                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-[var(--text-primary)] min-w-0 [overflow-wrap:anywhere]">
+                      {item.label}
+                    </span>
+                    <span className="hidden sm:inline text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0">
+                      {item.category}
+                    </span>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-                        {item.label}
-                      </span>
-                      <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)] shrink-0">
-                        {item.category}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.description}</p>
-                  </div>
-                  {item.shortcut ? (
-                    <kbd className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-primary)] shrink-0">
-                      {item.shortcut}
-                    </kbd>
-                  ) : (
-                    isSelected && <CornerDownLeft className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
-                  )}
-                </button>
-              );
-            })
-          )}
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.description}</p>
+                </div>
+                {item.shortcut ? (
+                  <kbd className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[10px] font-mono text-[var(--text-primary)] shrink-0">
+                    {item.shortcut}
+                  </kbd>
+                ) : (
+                  isSelected && <CornerDownLeft className="w-3.5 h-3.5 text-[var(--text-accent)] shrink-0" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div role="status" className="text-center text-sm text-[var(--text-secondary)]">
+          {filtered.length === 0 && <p className="px-4 pb-5">No matching commands. Try another search.</p>}
         </div>
       </div>
     </div>
