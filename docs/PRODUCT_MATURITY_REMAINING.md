@@ -1,4 +1,21 @@
-# Studio backlog after Sprint 2
+# Studio backlog after Sprint 3
+
+This section supersedes the estimates and candidate state below. Release review starts from main 9e51e16, then PR 6 at 0592261 and the three Studio commits through fb99390. Keep the reviews independent.
+
+**Confirmed and fixed on the Studio branch.** M17 export ambiguity and queue consistency, M18 landscape occlusion, M20 overlapping clip targets and M21 inconsistent zoom bounds. M19 framing guidance also shipped in preview. Earlier privacy and keyboard fixes are inherited. No new P0 defect reproduced. A single Library readiness timeout passed on retry and remains a reliability observation.
+
+| Rank | Remaining work | Acceptance evidence |
+|---|---|---|
+| 1 · Physical release gate | Real speech, capture permissions, device removal, system audio, native playback and downloads | Complete the Windows, Mac Safari, iPhone Safari and Android Chrome checks below. Include thumb trimming, rotation, software keyboard and screen reader checks. |
+| 2 · 2.2.1 | Review privacy consent, keyboard isolation, correction state, landscape and filenames first. Include timeline changes only after real touch verification. | Run release CI on the chosen combined commit, test older archives, cancel and recovery, and get owner approval. Retain rollback. |
+| 3 · Usability | Very short clips remain small finger targets and long edits can outrun Fit. | Compare a touch zoom affordance with current controls on the 96-cut fixture. Check horizontal scrolling, snap feedback, waveform legibility and drag precision before expanding scope. |
+| 4 · Usability | Confirm portrait captions and webcam clearance, long unbroken words, mixed scripts, active words and source gain. | Compare real exports to preview at each aspect. Listen at matched levels before suggesting clipping feedback or cleanup changes. |
+| 5 · Reliability | Repeat Library readiness and profile an hour of distinct long sources, undo and exports. | Hold cache and workload constant. Track decoder lifetime, GPU memory and history separately. Require a reproducible trend before tuning. |
+| 6 · Future | Evaluate opt-in per-aspect layouts and long timeline navigation. | Validate a prototype with creators and preserve existing project defaults. Defer schema or pipeline changes. |
+
+Meridian is an independent publication decision. Keep the old campaign until rights, editable archive contents and the final player pass private review. See PRODUCT_MATURITY_AUDIT.md for production hashes and test limitations.
+
+## Historical backlog after Sprint 2
 
 M04, M07 and M13–16 are resolved on the improvement branch. Final read-only verification found an independent release change. GitHub reports PRs 4 and 5 merged at 9e51e16. The public JS bundle identifies Framely v2.2.0. The current main tree has the same src and tests as 911d3f2, plus creative review files and documentation elsewhere. Neither maturity sprint is on main. Treat the previous NO-GO as an acceptance record, not a current deployment status. No new device or rights sign-off was supplied. Verify live behavior and deployment provenance with the owner before any follow-up release. Estimates are engineering or review time, excluding device availability and owner scheduling.
 

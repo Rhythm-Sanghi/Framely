@@ -52,3 +52,13 @@ The export.cjs probe imported feature-manual-zoom-cursor.mp4, corrected an SRT w
 ### Independent main update
 
 At final verification, origin/main was 9e51e16 and GitHub reported PRs 4 and 5 merged at that commit. The public bundle identified v2.2.0. This does not establish the exact Worker revision or approval status. The improvement branch shares ancestor 911d3f2 with main. Neither sprint has been integrated into main. Only the improvement branch was pushed during this work. Treat any 2.2 recommendation as follow-up patch scope.
+
+## Sprint 3 · Studio experience
+
+Compared 0592261 with fb99390 on improve/framely-studio-experience. Earlier sprint counts above are historical. PR 6 remains independent.
+
+- 662fa28 resolves M17. Automatic names follow the actual output. A 720p portrait MP4, audio and subtitle queue produced Meridian-Lines-9x16-720p.mp4, Meridian-Lines-audio.wav and Meridian-Lines.srt. An explicit 東京 final.png produced 東京-final.png. Filesystem normalization still applies. Matching extensions are stripped once, Unicode stems are bounded and device names protected. GIFs use pixel dimensions. Batch and quick thumbnail workflows retain their established identifiers.
+- 539d9c9 resolves M18 and addresses M19. The compact landscape workspace keeps controls beside the canvas. Frame explains Fit, Fill, Center and manual adjustments without changing stored transforms.
+- fb99390 resolves M20 and M21. Clip targets follow duration, narrow clips support double-click zoom, accessible labels remain available, and the ruler adapts to density. Wheel and slider limits agree.
+
+No database, recording, encoding or rendering changes. For local review open ../maturity-s3/index.html next to the checkout. The gallery and private integration plan remain outside Git. Hosted review is available through the [Studio preview](https://improve-framely-studio-experience-framely.rhythmsanghi06.workers.dev/).

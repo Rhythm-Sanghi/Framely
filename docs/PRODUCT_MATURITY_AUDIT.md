@@ -51,3 +51,56 @@ Base 615c3e1. The owner approved M04 and M07. Both now pass. This review used di
 - Audio. Exercised Strong enhancement, A/B bypass, noise-floor diagnostics and the deterministic DSP fixture. The generated signal cannot establish natural speech quality, physical lip sync, analog clipping or every mixed-source balance. No timing or DSP changes.
 - Library. Checked pinning, search, sort, long titles, keyboard return, duplication, delete confirmation and archive restore. Saved duration survived repeated reopen. Prior acceptance covers interrupted recording recovery. No new exhaustive thumbnail or storage-pressure audit.
 - Export. Exercised cancellation and retry, queue snapshots, history, aspect changes, exact image sizes, MP4 decode and privacy mask rendering. Compared the same imported edit at 720p Draft, 30 fps in both aspects. The names matched across aspects. Save to distinct paths to distinguish deliverables. Completion and downloads were observed. Progress percentages were not calibrated against remaining wall time.
+
+## Sprint 3 · release reconciliation
+
+After 7ec3eff, creative handoff 4ea8dbc and the PR 5 merge at 9e51e16 reached the maturity branch through 0592261. No src or tests delta in that interval. PRs 4 and 5 merged. [PR 6](https://github.com/Rhythm-Sanghi/Framely/pull/6) was open, ready for review, clean and mergeable with 11 commits, 12 files, +536/−200. Actions 50671232570 and 50671228906 passed all six jobs, including OPFS and browser checks. Workers preview passed. The four worktrees were inspected. Existing untracked creative review material was left in place.
+
+The public v2.2.0 bundle at framely.works and the immutable 6f45ac4f Worker URL both served index-BxJZ154_.js, SHA-256 19f1db4f8380fe5e79aa723d9937abf9bd74567f85a6bbf3049cc6a15aad9fee. The main check for 9e51e16 links build b0f9baf6-bddd-4e32-9e00-73a468d25b58 to Worker 6f45ac4f-ef8e-4d69-86ce-1ff2de9954f9. Wrangler returned authentication error 10000 for deployment status. The bundle matches, but active traffic allocation remains unverified.
+
+### Production placements
+
+All five homepage MP4 hashes match the prior public campaign files. SHA-256 prefixes below identify the inspected responses. The creator route also matches the older file. Merging the creative package supplied review material without wiring the selected media into production.
+
+| Intended | Live placement | Hash prefix |
+|---|---|---|
+| Meridian focus, 12.5 s | studio-edit.mp4, 15 s, manifest current | 4f82ee2761b6 |
+| Auto-Zoom | feature-manual-zoom-cursor.mp4 | acb052094b0c |
+| Captions | feature-caption-edit.mp4 | 2a6c9ee8f19c |
+| Studio Looks | feature-layout.mp4, camera split | 2aa7b7cd6b0f |
+| Timeline trim and Export lesson | Neither has its own demo | — |
+| Formats | feature-reframing.mp4 | 29d7ee1c9479 |
+| Creator aspect example | feature-aspect-ratios.mp4 | 4f22525bf61b |
+
+Try the demo still opens Publish a Framely release clip. The existing hero has 18 px rounding and a new-tab action during playback. The shared V4 player, revised edge treatment and fullscreen strip are absent. A simulated phone without screen sharing received built-in recorder and import guidance plus Copy desktop link. Keep media acceptance separate from product release.
+
+### Reproductions and review
+
+- M17. Exporting two shapes suggested one title. Queue audio and subtitle paths could rebuild a name independently. The hosted PR 6 demo showed the bare title, while the new preview suggested Publish-a-Framely-release-clip-16x9-1080p. Two different shapes now require zero manual filename edits. Identical settings may still repeat names.
+- M18. At 844 × 390, the rail pushed a 142 × 80 preview down to y=334 behind the timeline. Now 317 × 178 at y=130.5. The 1366 × 768 canvas stayed 567 × 319. Also inspected 640 × 400 and 390 × 844, both themes. Compact viewport coverage approximates zoom.
+- M19 is a guidance opportunity. On a wide tutorial, fitting preserves content with margins and filling may cut out details. Center retains scale. Reviewed 16:9, 9:16, 1:1 and 4:5. Check captions, webcam and zoom focus independently after a crop. No automatic composition change.
+- M20. From Home split the sample after 8 and 21 more right-arrow steps. Select all clips and duplicate five times, then Fit. The first two intervals needed 5.33 and 14 px but each occupied 22 px. The first center hit the next trim handle. Both centers now select their own clip. Narrow clips expose duration and a zoom shortcut. Fit still bottoms out at 20 px/s, so long edits require scrolling.
+- M21. Modified wheel zoom previously clamped at 25–240 while the slider allowed 20–360. They now share the slider range. Ruler labels use 1, 2 or 5 second spacing and minute notation. No independent evidence for changing playhead, snapping, waveform or track behavior.
+
+### Workflows and verification
+
+Disposable demo cuts, simulated camera, privacy overlays, custom framing and reload, multi-format batch and cancel, archive rollback, palette focus, consent, Library search, sort, pin, rename, duplication, deletion and archive return were exercised. Reviewed sample entry and existing storage and recovery affordances. No new onboarding step. Caption search, multilingual SRT import, correction, undo and redo passed targeted checks. Synthetic mic voiceover, Strong comparison, volume and mute were exercised. Both 5.6 s downloads decoded with audio RMS 0.15745 at 1280 × 720 and 720 × 1280. This checks signal presence only. Natural speech, long multilingual wrapping, precise word timing and hardware behavior need human review.
+
+Lint, typecheck, build, 82 unit tests and performance budget passed. Initial shell 159941 bytes gzip. An interrupted Chromium selection recorded 14 passes and a Library readiness timeout. A follow-up selection passed 16 including the retry in 4.8 s and an extra responsive case. Total 30 distinct Chromium passes plus 7 Firefox and 7 WebKit control regressions. No skips in these completed selections. This was targeted coverage. [Actions 50672341197](https://github.com/Rhythm-Sanghi/Framely/actions/runs/50672341197) and the Workers preview passed at fb99390. Local gallery checks decoded 20 pairs at two widths and loaded both videos.
+
+### Windows memory sample
+
+An initial concurrent attempt timed out. The isolated run used separate projects for caption edit, manual zoom and camera layout. Browser process IDs came from CDP, private bytes and working sets from Windows. Heap is the page after requested garbage collection. GPU process private bytes are included in private totals. Values in MiB except live page object URL count.
+
+| Checkpoint | Private | Working set | GPU private | JS | URLs |
+|---|---:|---:|---:|---:|---:|
+| Start | 90 | 252 | 20 | 3.1 | 0 |
+| Wide export | 232 | 1048 | 23 | 7.8 | 1 |
+| Portrait export | 235 | 1048 | 22 | 7.9 | 1 |
+| Library | 184 | 1016 | 22 | 7.9 | 0 |
+| Switch round 1 | 196 | 1062 | 22 | 8.2 | 0 |
+| Switch round 2 | 202 | 1066 | 22 | 8.4 | 0 |
+| Switch round 3 | 198 | 1064 | 21 | 8.5 | 0 |
+| Idle | 198 | 1001 | 21 | 8.5 | 0 |
+
+Each warm round opened all three projects, played briefly and returned to Library. Working sets can double count shared pages. Process counts changed from four to five. Decoder allocations, VRAM, worker URLs and undo history were not isolated. The short run establishes neither a leak nor a speedup. No cleanup policy changed.
